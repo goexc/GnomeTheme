@@ -20,7 +20,7 @@ use crate::shell::{
         draw_nine_slice_subrect, draw_pango_aligned, draw_pango_text, path_rounded_rect,
         render_to_memory_buffer,
     },
-    desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DesktopContextMenu},
+    desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DesktopContextMenu, DesktopIconSize},
     i18n::{Lang, t},
     icon_theme::load_theme_icon,
     settings::AeroSettings,
@@ -145,7 +145,17 @@ pub struct ShellUiCache {
     peek_buf: Option<MemoryRenderBuffer>,
     last_tb_menu_sig: String,
     tb_menu_buf: Option<MemoryRenderBuffer>,
-    last_ctx_key: Option<(Option<usize>, bool, Lang)>,
+    last_ctx_key: Option<(
+        Option<usize>,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        DesktopIconSize,
+        Lang,
+    )>,
     ctx_buf: Option<MemoryRenderBuffer>,
 }
 
@@ -919,7 +929,15 @@ impl ShellUiCache {
             menu.is_jump_list as u8, menu.rect.size.w, menu.rect.size.h, menu.hovered_idx
         );
         for it in &menu.items {
-            sig.push_str(&format!("{}:{}:{}|", it.checked as u8, it.is_header as u8, it.label));
+            let pin_flag = match it.pin_toggle {
+                None => 0u8,
+                Some((_, _, false)) => 1,
+                Some((_, _, true)) => 2,
+            };
+            sig.push_str(&format!(
+                "{}:{}:{}:{}|",
+                it.checked as u8, it.is_header as u8, pin_flag, it.label
+            ));
         }
         if sig == self.last_tb_menu_sig && self.tb_menu_buf.is_some() {
             return self.tb_menu_buf.as_ref();
@@ -987,6 +1005,7 @@ impl ShellUiCache {
                     );
                 }
                 let text_x = if menu.is_jump_list { 20.0 } else { 36.0 };
+                let right_pad = if it.pin_toggle.is_some() { 38 } else { 12 };
                 draw_pango_text(
                     f,
                     cr,
@@ -994,9 +1013,45 @@ impl ShellUiCache {
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.1",
                     text_x,
                     ry + 5.0,
-                    w - text_x as i32 - 12,
+                    (w - text_x as i32 - right_pad).max(32),
                     (0.08, 0.11, 0.16, 0.98),
                 );
+                if let Some((_, _, pinned)) = &it.pin_toggle {
+                    let row_hov = menu.hovered_idx == Some(idx);
+                    if *pinned || row_hov {
+                        let pcx = w as f64 - 22.0;
+                        let pcy = ry + TaskbarPopupMenu::ROW_H as f64 * 0.5;
+                        if row_hov {
+                            path_rounded_rect(f, cr, w as f64 - 33.0, ry + 3.0, 22.0, TaskbarPopupMenu::ROW_H as f64 - 6.0, 3.0);
+                            (f.set_rgba)(cr, 0.66, 0.84, 0.98, 0.88);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.28, 0.58, 0.88, 0.94);
+                            (f.set_lw)(cr, 1.0);
+                            (f.stroke)(cr);
+                        }
+                        if *pinned {
+                            (f.set_rgba)(cr, 0.08, 0.40, 0.78, 0.96);
+                            (f.rect)(cr, pcx - 3.0, pcy - 5.0, 6.0, 4.0);
+                            (f.fill)(cr);
+                            (f.set_lw)(cr, 1.6);
+                            (f.move_to)(cr, pcx - 4.5, pcy - 1.0);
+                            (f.line_to)(cr, pcx + 4.5, pcy - 1.0);
+                            (f.move_to)(cr, pcx, pcy - 1.0);
+                            (f.line_to)(cr, pcx, pcy + 5.5);
+                            (f.stroke)(cr);
+                        } else {
+                            (f.set_rgba)(cr, 0.34, 0.46, 0.58, 0.88);
+                            (f.set_lw)(cr, 1.3);
+                            (f.rect)(cr, pcx - 2.5, pcy - 4.5, 5.0, 3.5);
+                            (f.stroke)(cr);
+                            (f.move_to)(cr, pcx - 4.0, pcy - 1.0);
+                            (f.line_to)(cr, pcx + 4.0, pcy - 1.0);
+                            (f.move_to)(cr, pcx, pcy - 1.0);
+                            (f.line_to)(cr, pcx, pcy + 4.5);
+                            (f.stroke)(cr);
+                        }
+                    }
+                }
             }
         });
         self.last_tb_menu_sig = sig;
@@ -1008,7 +1063,17 @@ impl ShellUiCache {
         menu: &DesktopContextMenu,
         lang: Lang,
     ) -> Option<&MemoryRenderBuffer> {
-        let key = (menu.hovered_idx, menu.target_icon.is_some(), lang);
+        let key = (
+            menu.hovered_idx,
+            menu.target_icon.is_some(),
+            menu.is_recycle_bin,
+            menu.trash_has_items,
+            menu.has_clipboard,
+            menu.auto_arrange,
+            menu.align_to_grid,
+            menu.icon_size,
+            lang,
+        );
         if self.last_ctx_key == Some(key) && self.ctx_buf.is_some() {
             return self.ctx_buf.as_ref();
         }
@@ -1027,9 +1092,11 @@ impl ShellUiCache {
             (f.set_rgba)(cr, 0.84, 0.84, 0.84, 0.92);
             (f.fill)(cr);
 
-            for (idx, (_, label_key)) in items.iter().enumerate() {
+            for (idx, (act, label_key)) in items.iter().enumerate() {
                 let ry = (CTX_PAD_Y + (idx as i32) * CTX_ROW_H) as f64;
-                if menu.hovered_idx == Some(idx) {
+                let enabled = menu.is_item_enabled(*act);
+                let checked = menu.is_item_checked(*act);
+                if enabled && menu.hovered_idx == Some(idx) {
                     (f.rect)(cr, 3.0, ry + 1.0, w as f64 - 6.0, CTX_ROW_H as f64 - 2.0);
                     (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.88);
                     (f.fill_preserve)(cr);
@@ -1037,6 +1104,23 @@ impl ShellUiCache {
                     (f.set_lw)(cr, 1.0);
                     (f.stroke)(cr);
                 }
+                if checked {
+                    draw_pango_text(
+                        f,
+                        cr,
+                        "✓",
+                        "Segoe UI, Sans Bold 9.5",
+                        9.0,
+                        ry + 5.0,
+                        18,
+                        (0.08, 0.34, 0.66, 0.98),
+                    );
+                }
+                let text_col = if enabled {
+                    (0.08, 0.10, 0.14, 0.98)
+                } else {
+                    (0.54, 0.56, 0.60, 0.92)
+                };
                 draw_pango_text(
                     f,
                     cr,
@@ -1045,7 +1129,7 @@ impl ShellUiCache {
                     36.0,
                     ry + 6.0,
                     w - 44,
-                    (0.08, 0.10, 0.14, 0.98),
+                    text_col,
                 );
             }
         });

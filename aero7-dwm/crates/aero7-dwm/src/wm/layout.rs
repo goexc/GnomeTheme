@@ -262,7 +262,7 @@ impl Aero7DwmState {
     pub fn apply_window_rect(
         &mut self,
         window: &Window,
-        target: Rectangle<i32, Logical>,
+        mut target: Rectangle<i32, Logical>,
         maximized: bool,
         snapped: Option<AeroSnapZone>,
     ) {
@@ -282,6 +282,8 @@ impl Aero7DwmState {
         let from_rect = Rectangle::new(cur_loc, cur_size);
 
         let meta = self.window_meta.entry(key).or_default();
+        // Enforce Wayland / ICCCM WM_GETMINMAXINFO (min_size / max_size) on ALL configure targets!
+        target.size = clamp_size_to_constraints(target.size, meta.min_size, meta.max_size);
         // Win32 `WINDOWPLACEMENT::rcNormalPosition` parity: preserve `normal_rect` strictly from
         // the unmaximized/unsnapped/unstretched state so chained Snap -> Maximize -> Restore never loses it!
         if (maximized || snapped.is_some())
@@ -436,8 +438,31 @@ impl Aero7DwmState {
     }
 }
 
+/// Clamp a requested window size against Wayland `xdg_toplevel` / ICCCM `WM_NORMAL_HINTS`
+/// `(min_size, max_size)` constraints (`0` on an axis means unbounded on that axis).
+pub fn clamp_size_to_constraints(
+    size: Size<i32, Logical>,
+    min_size: Option<Size<i32, Logical>>,
+    max_size: Option<Size<i32, Logical>>,
+) -> Size<i32, Logical> {
+    let min_w = min_size.map(|s| s.w).filter(|&w| w > 0).unwrap_or(120).max(1);
+    let min_h = min_size.map(|s| s.h).filter(|&h| h > 0).unwrap_or(96).max(1);
+    let max_w = max_size
+        .map(|s| s.w)
+        .filter(|&w| w > 0)
+        .map(|w| w.max(min_w))
+        .unwrap_or(i32::MAX);
+    let max_h = max_size
+        .map(|s| s.h)
+        .filter(|&h| h > 0)
+        .map(|h| h.max(min_h))
+        .unwrap_or(i32::MAX);
+    Size::from((size.w.clamp(min_w, max_w), size.h.clamp(min_h, max_h)))
+}
+
 /// Pure keyboard-driven interactive Move/Size step helper (used when Window System Menu -> Move / Size
 /// is controlled via Arrow keys, Enter, and Esc).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn compute_keyboard_move_or_resize_step(
     cur: Rectangle<i32, Logical>,
     dx: i32,
@@ -445,14 +470,21 @@ pub fn compute_keyboard_move_or_resize_step(
     is_resize: bool,
     min_size: Size<i32, Logical>,
 ) -> Rectangle<i32, Logical> {
+    compute_keyboard_move_or_resize_step_clamped(cur, dx, dy, is_resize, Some(min_size), None)
+}
+
+/// Keyboard-driven interactive Move/Size step enforcing BOTH `min_size` and `max_size` (`WM_GETMINMAXINFO`).
+pub fn compute_keyboard_move_or_resize_step_clamped(
+    cur: Rectangle<i32, Logical>,
+    dx: i32,
+    dy: i32,
+    is_resize: bool,
+    min_size: Option<Size<i32, Logical>>,
+    max_size: Option<Size<i32, Logical>>,
+) -> Rectangle<i32, Logical> {
     if is_resize {
-        Rectangle::new(
-            cur.loc,
-            Size::from((
-                (cur.size.w + dx).max(min_size.w.max(120)),
-                (cur.size.h + dy).max(min_size.h.max(96)),
-            )),
-        )
+        let raw = Size::from(((cur.size.w + dx).max(1), (cur.size.h + dy).max(1)));
+        Rectangle::new(cur.loc, clamp_size_to_constraints(raw, min_size, max_size))
     } else {
         Rectangle::new(Point::from((cur.loc.x + dx, cur.loc.y + dy)), cur.size)
     }
@@ -494,5 +526,42 @@ mod tests {
         assert_eq!(moved, Rectangle::new(Point::from((216, 104)), Size::from((600, 400))));
         let resized = compute_keyboard_move_or_resize_step(orig, -500, -500, true, Size::from((260, 160)));
         assert_eq!(resized, Rectangle::new(Point::from((200, 120)), Size::from((260, 160))));
+    }
+
+    #[test]
+    fn test_wayland_min_max_size_clamp_and_keyboard_resize_bounds() {
+        // Clamps within both min_size and max_size
+        let mn = Some(Size::from((320, 240)));
+        let mx = Some(Size::from((800, 600)));
+        assert_eq!(
+            clamp_size_to_constraints(Size::from((100, 100)), mn, mx),
+            Size::from((320, 240))
+        );
+        assert_eq!(
+            clamp_size_to_constraints(Size::from((1920, 1080)), mn, mx),
+            Size::from((800, 600))
+        );
+
+        // Per-axis 0 means unconstrained on that axis!
+        assert_eq!(
+            clamp_size_to_constraints(
+                Size::from((1400, 900)),
+                Some(Size::from((300, 0))),
+                Some(Size::from((0, 600))),
+            ),
+            Size::from((1400, 600))
+        );
+
+        // Fixed-size window stays locked at exact dimensions during keyboard resize!
+        let fixed = Rectangle::new(Point::from((100, 100)), Size::from((360, 480)));
+        let stepped = compute_keyboard_move_or_resize_step_clamped(
+            fixed,
+            64,
+            -64,
+            true,
+            Some(Size::from((360, 480))),
+            Some(Size::from((360, 480))),
+        );
+        assert_eq!(stepped.size, Size::from((360, 480)));
     }
 }

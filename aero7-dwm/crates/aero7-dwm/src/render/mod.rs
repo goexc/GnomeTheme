@@ -50,6 +50,7 @@ use crate::{
         anim::WindowAnim,
         blur::{
             AERO_SHADOW_PAD_ACTIVE_PX, AERO_SHADOW_PAD_BACKDROP_PX, AeroBlurPipeline,
+            compute_title_avail_w, rect_intersects_output, translate_rect_to_output,
         },
         cursor::{CursorRenderCache, push_cursor_elements},
         shell_pass::{
@@ -136,6 +137,8 @@ impl AeroShaders {
                 UniformName::new("u_glass_balances", UniformType::_4f),
                 UniformName::new("u_maximized", UniformType::_1f),
                 UniformName::new("u_draw_proc_orb", UniformType::_1f),
+                UniformName::new("u_edge", UniformType::_1f),
+                UniformName::new("u_opaque", UniformType::_1f),
             ],
         )?;
 
@@ -205,6 +208,7 @@ impl AeroShaders {
                 UniformName::new("u_glass_balances", UniformType::_4f),
                 UniformName::new("u_maximized", UniformType::_1f),
                 UniformName::new("u_draw_proc_orb", UniformType::_1f),
+                UniformName::new("u_edge", UniformType::_1f),
             ],
         )?;
         let aero_glass_panel = renderer.compile_custom_texture_shader(
@@ -881,6 +885,8 @@ pub fn build_frame_elements(
             renderer,
             output,
             shaders,
+            title_cache,
+            skin_cache,
             wallpaper_tex.as_ref(),
             desktop_icons_buf.as_ref(),
             blur_dirty,
@@ -894,7 +900,7 @@ pub fn build_frame_elements(
             }
         }
     } else {
-        blur_pipeline.capture_needed_thumbnails(state, renderer, shaders);
+        blur_pipeline.capture_needed_thumbnails(state, renderer, shaders, title_cache, skin_cache);
         None
     };
 
@@ -1162,7 +1168,12 @@ pub fn build_frame_elements(
                         continue;
                     };
                     let bbox = win.geometry();
-                    let render_origin = loc - bbox.loc;
+                    let fs_rect = Rectangle::new(loc, bbox.size);
+                    if !rect_intersects_output(fs_rect, out_geo) {
+                        continue;
+                    }
+                    let local_loc = loc - out_geo.loc;
+                    let render_origin = local_loc - bbox.loc;
                     let win_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = win.render_elements(
                         renderer,
                         render_origin.to_physical_precise_round(scale),
@@ -1191,14 +1202,18 @@ pub fn build_frame_elements(
         scale,
     );
 
-    // 4a. Aero Snap Expanding Crystal Water Ripples (320ms)
+    // 4a. Aero Snap Expanding Crystal Water Ripples (320ms, output-local)
     for ripple in &state.snap_ripples {
         if let Some(prog) = ripple.progress(now) {
             let sz = 188;
-            let rect = Rectangle::new(
+            let global_rect = Rectangle::new(
                 Point::from((ripple.center.x - sz / 2, ripple.center.y - sz / 2)),
                 Size::from((sz, sz)),
             );
+            if !rect_intersects_output(global_rect, out_geo) {
+                continue;
+            }
+            let rect = translate_rect_to_output(global_rect, out_geo.loc);
             elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
                 shaders.snap_ripple.clone(),
                 rect,
@@ -1240,18 +1255,52 @@ pub fn build_frame_elements(
                     glass_balances,
                     scale,
                 );
+            } else {
+                // OpaqueBlend / non-FBO fallback: translucent outlined Win7 Snap preview rectangle!
+                let snap_pad = 10;
+                let elem_rect = Rectangle::new(
+                    Point::from((prect.loc.x - snap_pad, prect.loc.y - snap_pad)),
+                    Size::from((prect.size.w + snap_pad * 2, prect.size.h + snap_pad * 2)),
+                );
+                elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+                    shaders.aero_frame_fallback.clone(),
+                    elem_rect,
+                    None,
+                    0.46 * prog,
+                    vec![
+                        Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
+                        Uniform::new("u_shadow_pad", snap_pad as f32),
+                        Uniform::new("u_focused", 1.0f32),
+                        Uniform::new("u_maximized", 0.0f32),
+                        Uniform::new("u_hover_glow", [0.0f32; 3]),
+                        Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
+                        Uniform::new("u_radius", 8.0f32),
+                        Uniform::new("u_title_h", prect.size.h as f32),
+                        Uniform::new("u_bezel", 0.0f32),
+                        Uniform::new("u_ext_margins", [0.0f32; 4]),
+                        Uniform::new("u_has_ssd", 0.0f32),
+                        Uniform::new("u_tint_rgb", glass_chroma),
+                        Uniform::new("u_glass_balances", glass_balances),
+                        Uniform::new("u_draw_proc_caption", 0.0f32),
+                    ],
+                    Kind::Unspecified,
+                )));
             }
         }
     }
 
-    // 4c. 3D Perspective Closing Window Ghosts (150ms backward tilt + shrink + fade!)
+    // 4c. 3D Perspective Closing Window Ghosts (150ms backward tilt + shrink + fade, output-local!)
     for ghost in &state.closing_ghosts {
         let tr = ghost.evaluate(now);
         if tr.finished {
             continue;
         }
+        let global_dst = Rectangle::new(ghost.outer_rect.loc + tr.offset, ghost.outer_rect.size);
+        if !rect_intersects_output(global_dst, out_geo) {
+            continue;
+        }
         if let Some((snap_tex, snap_src)) = blur_pipeline.closing_snapshot_for(ghost.id) {
-            let dst = Rectangle::new(ghost.outer_rect.loc + tr.offset, ghost.outer_rect.size);
+            let dst = translate_rect_to_output(global_dst, out_geo.loc);
             push_window_anim_3d_quad(
                 &mut elements,
                 renderer,
@@ -1302,18 +1351,21 @@ pub fn build_frame_elements(
                     } else {
                         preview_rect
                     };
-                    push_window_anim_3d_quad(
-                        &mut elements,
-                        renderer,
-                        shaders,
-                        snap_tex,
-                        snap_src,
-                        outer_dst,
-                        0.0,
-                        1.0,
-                        0.98,
-                        scale,
-                    );
+                    if rect_intersects_output(outer_dst, out_geo) {
+                        let local_outer_dst = translate_rect_to_output(outer_dst, out_geo.loc);
+                        push_window_anim_3d_quad(
+                            &mut elements,
+                            renderer,
+                            shaders,
+                            snap_tex,
+                            snap_src,
+                            local_outer_dst,
+                            0.0,
+                            1.0,
+                            0.98,
+                            scale,
+                        );
+                    }
                 }
             }
             continue;
@@ -1341,13 +1393,26 @@ pub fn build_frame_elements(
         let uses_ssd = state.window_uses_ssd(&win);
         let is_max = state.is_window_maximized(&win);
 
+        // Multi-monitor viewport culling & translation: skip windows outside `out_geo` cleanly!
+        let global_outer = if is_minimize_anim {
+            Rectangle::new(loc, client_size)
+        } else if uses_ssd {
+            SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+        } else {
+            Rectangle::new(loc, client_size)
+        };
+        if !rect_intersects_output(global_outer, out_geo) {
+            continue;
+        }
+        let local_loc = loc - out_geo.loc;
+
         if is_wireframed {
             // M-99-4 DWM2-23: True ZERO-BLUR transparent crystal glass wireframe sheet!
             // Desktop wallpaper & icons remain 100% razor-sharp unblurred straight through every peeked window.
             let frame_rect = if uses_ssd {
-                SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+                SsdFrameGeometry::from_client_rect_ex(local_loc, client_size, is_max).outer
             } else {
-                Rectangle::new(loc, client_size)
+                Rectangle::new(local_loc, client_size)
             };
             // `STREAM/971` p=68 Peek wireframe glass border overlay when atlas is loaded!
             if let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex {
@@ -1392,11 +1457,11 @@ pub fn build_frame_elements(
             {
                 if let Some((snap_tex, snap_src)) = blur_pipeline.thumbnail_for(&win_key) {
                     let outer_dst = if is_minimize_anim {
-                        Rectangle::new(loc, client_size)
+                        Rectangle::new(local_loc, client_size)
                     } else if uses_ssd {
-                        SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+                        SsdFrameGeometry::from_client_rect_ex(local_loc, client_size, is_max).outer
                     } else {
-                        Rectangle::new(loc, client_size)
+                        Rectangle::new(local_loc, client_size)
                     };
                     push_window_anim_3d_quad(
                         &mut elements,
@@ -1416,7 +1481,7 @@ pub fn build_frame_elements(
         }
 
         let win_alpha = base_alpha;
-        let render_origin = loc - bbox.loc;
+        let render_origin = local_loc - bbox.loc;
         let win_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = win.render_elements(
             renderer,
             render_origin.to_physical_precise_round(scale),
@@ -1428,20 +1493,21 @@ pub fn build_frame_elements(
         }
 
         let is_focused = focused_key.as_ref() == Some(&win_key);
-        let frame_geo = SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max);
+        let frame_geo = SsdFrameGeometry::from_client_rect_ex(local_loc, client_size, is_max);
+        let btn_state = state.window_btn_state_uniform(&win);
 
         if uses_ssd {
             let title_text = state.window_title(&win);
             let app_id = state.window_app_id(&win);
-            let caption_cluster_w = CAPTION_CLOSE_W + CAPTION_MAX_W + CAPTION_MIN_W + CAPTION_RIGHT_INSET + 14;
-            let avail_w = frame_geo.outer.size.w - 16 - caption_cluster_w;
+            let has_icon = !app_id.trim().is_empty();
+            let avail_w = compute_title_avail_w(frame_geo.outer.size.w, is_max, btn_state);
             let dark_glass = crate::render::title_text::is_dark_title_glass(
                 is_max,
                 glass_chroma,
                 glass_balances[2],
             );
-            if avail_w >= 64 {
-                if let Some(title_buf) = title_cache.get_or_render_with_icon_ex(
+            if avail_w >= 24 {
+                if let Some((title_buf, text_w)) = title_cache.get_or_render_with_icon_measured(
                     &title_text,
                     Some(&app_id),
                     avail_w,
@@ -1460,6 +1526,31 @@ pub fn build_frame_elements(
                         Kind::Unspecified,
                     ) {
                         elements.push(AeroRenderElements::Title(title_el));
+                    }
+                    // Front-to-back: `STREAM/971` p=55 9-slice soft white mist BEHIND restored light-glass title text!
+                    if !is_max && !dark_glass && text_w > 0 {
+                        if let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex {
+                            if let Some((src55, sm55)) = skin_cache.dwm_atlas_manifest.part_state_rect(55, 0) {
+                                let pad_l = if has_icon { 28 } else { 12 };
+                                let x_off = (pad_l - 14).max(0);
+                                let mist_rect = Rectangle::new(
+                                    Point::from((title_loc.x + x_off, title_loc.y)),
+                                    Size::from(((text_w + 28).min((avail_w - x_off).max(24)), 34)),
+                                );
+                                push_dwm_atlas_sprite(
+                                    &mut elements,
+                                    renderer,
+                                    shaders,
+                                    atlas_tex,
+                                    atlas_sz,
+                                    src55,
+                                    sm55,
+                                    mist_rect,
+                                    win_alpha * if is_focused { 0.72 } else { 0.45 },
+                                    scale,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -1480,7 +1571,7 @@ pub fn build_frame_elements(
                                 let rh = br.size.h.min(client_size.h - br.loc.y);
                                 (rw > 0 && rh > 0).then(|| {
                                     Rectangle::new(
-                                        Point::from((loc.x + br.loc.x, loc.y + br.loc.y)),
+                                        Point::from((local_loc.x + br.loc.x, local_loc.y + br.loc.y)),
                                         Size::from((rw, rh)),
                                     )
                                 })
@@ -1501,13 +1592,12 @@ pub fn build_frame_elements(
                 let fr = if uses_ssd {
                     frame_geo.outer
                 } else {
-                    Rectangle::new(loc, client_size)
+                    Rectangle::new(local_loc, client_size)
                 };
                 vec![(fr, state.window_extended_margins(&win, client_size))]
             };
 
             let hover_glow = state.window_hover_glow(&win);
-            let btn_state = state.window_btn_state_uniform(&win);
             let corner_r = if is_max {
                 0.0
             } else {

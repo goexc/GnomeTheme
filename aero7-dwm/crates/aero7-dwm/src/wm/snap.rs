@@ -67,7 +67,7 @@ impl Aero7DwmState {
             return;
         };
         let is_max = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
-        if is_max {
+        if is_max || self.is_window_fixed_size(window) || !self.can_maximize_window(window) {
             return;
         }
         if let Some(prev) = self
@@ -120,6 +120,14 @@ impl Aero7DwmState {
         out_geo: Rectangle<i32, smithay::utils::Logical>,
         zone: AeroSnapZone,
     ) {
+        // Item 6 (`WM_GETMINMAXINFO`): Fixed-size windows (`min_size == max_size`) and non-maximizable
+        // windows cannot be maximized or Aero-snapped!
+        if self.is_window_fixed_size(window) {
+            return;
+        }
+        if zone == AeroSnapZone::Maximize && !self.can_maximize_window(window) {
+            return;
+        }
         let uses_ssd = self.window_uses_ssd(window);
         let (work_y, work_h) = self
             .shell
@@ -219,6 +227,9 @@ impl Aero7DwmState {
             .map(|m| m.maximized)
             .unwrap_or(false);
         if !is_max {
+            if !self.can_maximize_window(window) {
+                return;
+            }
             self.snap_window(window, AeroSnapZone::Maximize);
             crate::shell::flyouts::play_aero7_sound("window-maximize");
         } else {
@@ -239,7 +250,7 @@ impl Aero7DwmState {
             return;
         };
         let is_max = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
-        if !is_max {
+        if !is_max && self.can_maximize_window(window) {
             self.snap_window(window, AeroSnapZone::Maximize);
             crate::shell::flyouts::play_aero7_sound("window-maximize");
         }
@@ -336,37 +347,107 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
-    /// Win7 `Win+Home` Aero Shake: minimize all non-focused windows (or restore them on second press).
+    /// Win7 `Win+Home` / Titlebar Drag Aero Shake:
+    /// - Batch-minimizes all non-focused normal windows in ONE pass (skipping `is_override_redirect`
+    ///   & `skip_taskbar`), playing ONE sound with ZERO focus churn, recording `shake_owner`.
+    /// - Second shake on the same owner restores all `shake_minimized` windows with smooth
+    ///   `WindowAnim::handoff_minimize(..., false)` glide + `enforce_z_order()` keeping owner on top!
     pub fn toggle_aero_shake(&mut self) {
-        if !self.shell.shake_minimized.is_empty() {
-            let keys: Vec<AeroWindowKey> = self.shell.shake_minimized.drain(..).collect();
+        let focused = self.focused_window_key();
+        let can_restore = !self.shell.shake_minimized.is_empty()
+            && (self.shell.shake_owner.is_none() || self.shell.shake_owner == focused);
+        if can_restore {
+            let keys: Vec<AeroWindowKey> = std::mem::take(&mut self.shell.shake_minimized);
+            let owner_key = self.shell.shake_owner.take().or(focused);
+            let now = std::time::Instant::now();
+            let mut restored_count = 0usize;
             for k in keys {
-                if let Some(meta) = self.window_meta.get_mut(&k) {
-                    meta.minimized = false;
+                if let Some(win) = self.find_window_by_key(&k) {
+                    let slot = self.taskbar_slot_rect_for_window(&k);
+                    let cur_loc = self
+                        .space
+                        .element_location(&win)
+                        .unwrap_or_else(|| Point::from((140, 100)));
+                    let cur_sz = win.geometry().size;
+                    if let Some(meta) = self.window_meta.get_mut(&k) {
+                        meta.minimized = false;
+                        meta.anim = Some(WindowAnim::handoff_minimize(
+                            meta.anim.as_ref(),
+                            now,
+                            Rectangle::new(cur_loc, cur_sz),
+                            slot,
+                            false,
+                        ));
+                        restored_count += 1;
+                    }
                 }
             }
-            info!("Aero Shake (Win+Home): restored minimized windows");
+            if let Some(ref ok) = owner_key {
+                if let Some(owner_win) = self.find_window_by_key(ok) {
+                    self.space.raise_element(&owner_win, false);
+                }
+            }
+            self.enforce_z_order();
+            if restored_count > 0 {
+                crate::shell::flyouts::play_aero7_sound("window-unmaximize");
+            }
+            info!(restored = restored_count, "Aero Shake: glide-restored minimized windows keeping owner on top");
             self.mark_dirty();
             return;
         }
-        let focused = self.focused_window_key();
-        let others: Vec<_> = self
+
+        self.shell.shake_minimized.clear();
+        self.shell.shake_owner = None;
+        let Some(owner_key) = focused else {
+            return;
+        };
+
+        let candidates: Vec<(AeroWindowKey, bool, bool, bool)> = self
             .space
             .elements()
             .filter_map(|w| {
                 let k = Self::window_key(w)?;
-                if focused.as_ref() != Some(&k) && !self.is_window_minimized(w) {
-                    Some((k, w.clone()))
-                } else {
-                    None
-                }
+                let meta = self.window_meta.get(&k);
+                let is_min = meta.map(|m| m.minimized).unwrap_or(false);
+                let is_or = meta.map(|m| m.is_override_redirect).unwrap_or(false);
+                let skip_tb = meta.map(|m| m.flags.skip_taskbar).unwrap_or(false);
+                Some((k, is_min, is_or, skip_tb))
             })
             .collect();
-        for (k, w) in others {
-            self.shell.shake_minimized.push(k);
-            self.minimize_window(&w);
+        let to_min = filter_aero_shake_candidates(&owner_key, &candidates);
+        if to_min.is_empty() {
+            return;
         }
-        info!(count = self.shell.shake_minimized.len(), "Aero Shake (Win+Home): minimized background windows");
+
+        let now = std::time::Instant::now();
+        self.shell.shake_owner = Some(owner_key);
+        for k in &to_min {
+            if let Some(win) = self.find_window_by_key(k) {
+                let cur_loc = self
+                    .space
+                    .element_location(&win)
+                    .unwrap_or_else(|| Point::from((120, 96)));
+                let cur_sz = win.geometry().size;
+                let slot = self.taskbar_slot_rect_for_window(k);
+                let meta = self.window_meta.entry(k.clone()).or_default();
+                if !meta.maximized && meta.snapped.is_none() && cur_sz.w > 0 && cur_sz.h > 0 {
+                    meta.normal_rect = Some(Rectangle::new(cur_loc, cur_sz));
+                }
+                meta.needs_snapshot_refresh = true;
+                meta.minimized = true;
+                meta.anim = Some(WindowAnim::handoff_minimize(
+                    meta.anim.as_ref(),
+                    now,
+                    Rectangle::new(cur_loc, cur_sz),
+                    slot,
+                    true,
+                ));
+                self.shell.shake_minimized.push(k.clone());
+            }
+        }
+        crate::shell::flyouts::play_aero7_sound("window-minimize");
+        self.mark_dirty();
+        info!(count = self.shell.shake_minimized.len(), "Aero Shake: batch-minimized background windows");
     }
 
     /// Win7 `Win+M`: snapshot & minimize ONLY currently visible windows.
@@ -797,6 +878,35 @@ pub fn compute_adjacent_monitor_rect(
     Rectangle::new(Point::from((x, y)), Size::from((w, h)))
 }
 
+/// Pure eligibility filter for Aero Shake batch minimize:
+/// excludes the shaken `owner`, already minimized windows, `is_override_redirect` popups, and `skip_taskbar` tool windows.
+pub fn filter_aero_shake_candidates(
+    owner: &AeroWindowKey,
+    windows: &[(AeroWindowKey, bool, bool, bool)],
+) -> Vec<AeroWindowKey> {
+    windows
+        .iter()
+        .filter_map(|(k, is_min, is_or, skip_tb)| {
+            if k != owner && !*is_min && !*is_or && !*skip_tb {
+                Some(k.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// True when focusing `newly_focused` must invalidate the pending Aero Shake restore list.
+pub fn should_invalidate_aero_shake(
+    shake_owner: Option<&AeroWindowKey>,
+    newly_focused: Option<&AeroWindowKey>,
+) -> bool {
+    match (shake_owner, newly_focused) {
+        (Some(own), Some(nf)) => own != nf,
+        _ => false,
+    }
+}
+
 /// Pure eligibility predicate for hardware Fullscreen Direct Scanout.
 pub fn is_direct_scanout_eligible(
     is_fullscreen: bool,
@@ -891,5 +1001,33 @@ mod tests {
         let jumped = compute_adjacent_monitor_rect(cur, mon_l, mon_r);
         assert_eq!(jumped.loc, Point::from((2760, 120)));
         assert_eq!(jumped.size, Size::from((900, 600)));
+    }
+
+    #[test]
+    fn test_aero_shake_owner_filtering_and_manual_focus_invalidation() {
+        let owner = AeroWindowKey::X11(10);
+        let normal_b = AeroWindowKey::X11(11);
+        let already_min = AeroWindowKey::X11(12);
+        let or_popup = AeroWindowKey::X11(13);
+        let tool_skip = AeroWindowKey::X11(14);
+
+        let candidates = filter_aero_shake_candidates(
+            &owner,
+            &[
+                (owner.clone(), false, false, false),
+                (normal_b.clone(), false, false, false),
+                (already_min, true, false, false),
+                (or_popup, false, true, false),
+                (tool_skip, false, false, true),
+            ],
+        );
+        // Only non-owner, non-minimized, non-OR, non-skip_taskbar windows are batch-minimized!
+        assert_eq!(candidates, vec![normal_b.clone()]);
+
+        // Re-focusing the shaken owner keeps the pending restore list valid
+        assert!(!should_invalidate_aero_shake(Some(&owner), Some(&owner)));
+        // Manually focusing another window invalidates the pending Aero Shake restore list!
+        assert!(should_invalidate_aero_shake(Some(&owner), Some(&normal_b)));
+        assert!(!should_invalidate_aero_shake(None, Some(&normal_b)));
     }
 }

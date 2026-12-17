@@ -588,6 +588,16 @@ impl Aero7DwmState {
         {
             return true;
         }
+        if self.shell.superbar.peek_wireframe_candidate.is_some() {
+            return true;
+        }
+        if self.shell.flyout.active == Some(ActiveFlyout::Volume)
+            && (self.shell.flyout.vu_smoothed > 0.005
+                || (!self.shell.dbus_bridge.audio.muted
+                    && self.shell.dbus_bridge.audio.peak_level > 0.005))
+        {
+            return true;
+        }
         if self.shell.start_menu.open && self.shell.start_menu.jumplist_hover_candidate.is_some() {
             return true;
         }
@@ -713,6 +723,7 @@ impl Aero7DwmState {
                 self.peek_leave_deadline = None;
                 if self.shell.superbar.hovered_group_id.take().is_some() {
                     self.shell.superbar.peek_wireframe_window = None;
+                    self.shell.superbar.peek_wireframe_candidate = None;
                     self.damage.mark_dirty();
                 }
             }
@@ -866,6 +877,20 @@ impl Aero7DwmState {
             * 1000.0;
         self.last_tick = now;
 
+        // Track 1A: Synchronize PipeWire VU peak monitoring & smooth Volume flyout VU decay
+        self.shell.sync_vu_monitoring();
+        if self.shell.flyout.active == Some(ActiveFlyout::Volume) {
+            let target_peak = self.shell.dbus_bridge.audio.peak_level;
+            let muted = self.shell.dbus_bridge.audio.muted;
+            if self.shell.flyout.step_audio_vu(target_peak, muted, dt_ms) {
+                self.damage.mark_dirty();
+            }
+        }
+        // Track 1A: Lightweight ~2s Trash directory mtime stat (syncs Recycle Bin full/empty icon)
+        if self.shell.desktop.poll_trash_status_if_due(now) {
+            self.damage.mark_dirty();
+        }
+
         let out = self.primary_output_size();
         let any_demands_attention = self
             .window_meta
@@ -892,6 +917,15 @@ impl Aero7DwmState {
         let groups_for_hover = self.compute_superbar_groups();
         if self.shell.superbar.step_tile_hovers(&groups_for_hover, dt_ms) {
             self.damage.mark_dirty();
+        }
+        // Track 1A: Advance 380ms single-window Peek card hover dwell even when cursor stays still
+        if self.shell.superbar.peek_wireframe_candidate.is_some() {
+            let target = self
+                .current_peek_bar_layout(&groups_for_hover)
+                .and_then(|pl| pl.hovered_wireframe_target(self.pointer_location));
+            if self.shell.superbar.step_peek_card_dwell(target, now) {
+                self.damage.mark_dirty();
+            }
         }
         // Item 8: 500ms hover dwell on far-right Show Desktop sliver activates live Peek wireframe
         let hovering_show_desktop = !self.session_lock.is_locked()
@@ -938,6 +972,7 @@ impl Aero7DwmState {
             let keep_jl = matches!(
                 hit,
                 crate::shell::start_menu::StartMenuHit::JumpListItem(_)
+                    | crate::shell::start_menu::StartMenuHit::JumpListPinToggle(_)
                     | crate::shell::start_menu::StartMenuHit::InsideMenu
             ) || matches!(
                 hit,
@@ -950,6 +985,10 @@ impl Aero7DwmState {
                 now,
                 self.shell.settings.language,
             ) {
+                if let Some(key) = self.shell.start_menu.active_jumplist_key.clone() {
+                    let pinned = self.shell.superbar.pinned_jumplist_for(&key);
+                    self.shell.start_menu.set_jumplist_pinned_files(pinned);
+                }
                 self.damage.mark_dirty();
             }
             if self.shell.start_menu.step_avatar_morph(hov_place, dt_ms) {
@@ -1092,20 +1131,12 @@ impl Aero7DwmState {
             .as_ref()
             .and_then(|k| self.window_meta.get(k))
             .map(|m| {
-                // M-99-5 DWM2-10: Respect explicit `aero_dwm_v1` v2 caption_button_mask first!
-                if let Some(mask) = m.caption_mask {
-                    return (
-                        if mask.minimize { 1.0f32 } else { 0.0f32 },
-                        if mask.maximize { 1.0f32 } else { 0.0f32 },
-                        if mask.close { 1.0f32 } else { 0.0f32 },
-                    );
-                }
-                // Non-resizable fixed dialogs (min_size == max_size) automatically disable Maximize
-                let fixed_sz = match (m.min_size, m.max_size) {
-                    (Some(mn), Some(mx)) if mn.w > 0 && mn.h > 0 && mn == mx => true,
-                    _ => false,
-                };
-                (1.0f32, if fixed_sz { 0.0f32 } else { 1.0f32 }, 1.0f32)
+                let mask = m.effective_caption_mask();
+                (
+                    if mask.minimize { 1.0f32 } else { 0.0f32 },
+                    if mask.maximize { 1.0f32 } else { 0.0f32 },
+                    if mask.close { 1.0f32 } else { 0.0f32 },
+                )
             })
             .unwrap_or((1.0, 1.0, 1.0));
         [pressed, en_min, en_max, en_close]
@@ -1388,6 +1419,20 @@ impl Aero7DwmState {
             .and_then(|k| self.window_meta.get(&k))
             .map(|m| m.maximized)
             .unwrap_or(false)
+    }
+
+    pub fn is_window_fixed_size(&self, window: &Window) -> bool {
+        Self::window_key(window)
+            .and_then(|k| self.window_meta.get(&k))
+            .map(|m| m.is_fixed_size())
+            .unwrap_or(false)
+    }
+
+    pub fn can_maximize_window(&self, window: &Window) -> bool {
+        Self::window_key(window)
+            .and_then(|k| self.window_meta.get(&k))
+            .map(|m| m.can_maximize())
+            .unwrap_or(true)
     }
 
     /// True if any visible (non-minimized) window is maximized (triggers Win7 Superbar dark glass shift).

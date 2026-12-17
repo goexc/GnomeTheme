@@ -231,6 +231,10 @@ impl Aero7DwmState {
         self.win_m_minimized.retain(|k| k != key);
         self.show_desktop_minimized.retain(|k| k != key);
         self.shell.shake_minimized.retain(|k| k != key);
+        if self.shell.shake_owner.as_ref() == Some(key) {
+            self.shell.shake_owner = None;
+            self.shell.shake_minimized.clear();
+        }
     }
 
     /// Return the highest-priority focusable (non-minimized, non-override-redirect) window in MRU order.
@@ -416,6 +420,14 @@ impl Aero7DwmState {
                 self.record_mru_focus(k);
             }
         }
+        // Item 8: Invalidate Aero Shake restore batch whenever another window is manually focused/activated!
+        if crate::wm::snap::should_invalidate_aero_shake(
+            self.shell.shake_owner.as_ref(),
+            target_key.as_ref(),
+        ) {
+            self.shell.shake_minimized.clear();
+            self.shell.shake_owner = None;
+        }
         self.show_desktop_active = false;
         self.desktop_focused = false;
         self.space.raise_element(window, true);
@@ -452,6 +464,51 @@ impl Aero7DwmState {
             kbd.set_focus(self, surface, serial);
         }
         self.mark_dirty();
+    }
+
+    /// Win7 `Alt+Esc` / `Shift+Alt+Esc` instant Z-order cycle without any switcher overlay:
+    /// - Forward (`reverse == false`): demotes active window to bottom of `ZBand::Normal` and focuses next.
+    /// - Reverse (`reverse == true`): pulls bottom-most window of `ZBand::Normal` to top and focuses it.
+    pub fn cycle_z_order_instant(&mut self, reverse: bool, serial: Serial) {
+        let mut normal_keys: Vec<AeroWindowKey> = Vec::new();
+        for w in self.space.elements() {
+            let Some(k) = Self::window_key(w) else {
+                continue;
+            };
+            let meta = self.window_meta.get(&k);
+            let eligible = meta
+                .map(|m| {
+                    !m.minimized
+                        && !m.is_override_redirect
+                        && !m.flags.skip_taskbar
+                        && !m.keep_below
+                        && m.z_band() == ZBand::Normal
+                })
+                .unwrap_or(true);
+            if eligible {
+                normal_keys.push(k);
+            }
+        }
+        if normal_keys.is_empty() {
+            return;
+        }
+        let active = self.focused_window_key();
+        let (new_order, next_focus) = compute_alt_esc_cycle(&normal_keys, active.as_ref(), reverse);
+        for key in &new_order {
+            if let Some(win) = self.find_window_by_key(key) {
+                self.space.raise_element(&win, false);
+                if let Some(x11) = win.x11_surface() {
+                    if let Some(ref mut xwm) = self.xwm {
+                        let _ = xwm.raise_window(x11);
+                    }
+                }
+            }
+        }
+        if let Some(ref next_key) = next_focus {
+            if let Some(next_win) = self.find_window_by_key(next_key) {
+                self.focus_window(&next_win, serial);
+            }
+        }
     }
 
     #[allow(dead_code)]
@@ -539,6 +596,39 @@ pub fn update_mru_stack(stack: &mut Vec<AeroWindowKey>, key: &AeroWindowKey) {
     stack.insert(0, key.clone());
 }
 
+/// Pure Win7 `Alt+Esc` / `Shift+Alt+Esc` Z-order cycle solver over bottom-to-top visible
+/// `ZBand::Normal` window keys. Returns `(new_bottom_to_top_order, next_focused_key)`.
+pub fn compute_alt_esc_cycle(
+    normal_bottom_to_top: &[AeroWindowKey],
+    active: Option<&AeroWindowKey>,
+    reverse: bool,
+) -> (Vec<AeroWindowKey>, Option<AeroWindowKey>) {
+    if normal_bottom_to_top.is_empty() {
+        return (Vec::new(), None);
+    }
+    if normal_bottom_to_top.len() == 1 {
+        let only = normal_bottom_to_top[0].clone();
+        let next = if active == Some(&only) { None } else { Some(only.clone()) };
+        return (vec![only], next);
+    }
+    let mut order = normal_bottom_to_top.to_vec();
+    if reverse {
+        // Shift+Alt+Esc: pull bottom-most window to top and focus it
+        let bottom = order.remove(0);
+        order.push(bottom.clone());
+        (order, Some(bottom))
+    } else {
+        // Alt+Esc: demote active window (or current topmost) to bottom and focus the new topmost
+        let pos = active
+            .and_then(|ak| order.iter().position(|k| k == ak))
+            .unwrap_or(order.len() - 1);
+        let demoted = order.remove(pos);
+        order.insert(0, demoted);
+        let next = order.last().cloned();
+        (order, next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,5 +681,26 @@ mod tests {
                 popup,
             ]
         );
+    }
+
+    #[test]
+    fn test_alt_esc_and_shift_alt_esc_instant_z_order_cycle() {
+        let a = AeroWindowKey::X11(1);
+        let b = AeroWindowKey::X11(2);
+        let c = AeroWindowKey::X11(3);
+        // Bottom-to-top Z-order: [a, b, c] with active = c (topmost)
+        let (fwd_order, fwd_next) = compute_alt_esc_cycle(&[a.clone(), b.clone(), c.clone()], Some(&c), false);
+        assert_eq!(fwd_order, vec![c.clone(), a.clone(), b.clone()]);
+        assert_eq!(fwd_next, Some(b.clone()));
+
+        // Shift+Alt+Esc pulls bottommost window (`a`) to the top and activates it
+        let (rev_order, rev_next) = compute_alt_esc_cycle(&[a.clone(), b.clone(), c.clone()], Some(&c), true);
+        assert_eq!(rev_order, vec![b.clone(), c.clone(), a.clone()]);
+        assert_eq!(rev_next, Some(a.clone()));
+
+        // Single window stays unchanged with no focus target
+        let (one_order, one_next) = compute_alt_esc_cycle(&[a.clone()], Some(&a), false);
+        assert_eq!(one_order, vec![a]);
+        assert_eq!(one_next, None);
     }
 }

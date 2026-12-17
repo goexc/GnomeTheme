@@ -20,9 +20,14 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import io
 import json
+import math
 import os
+import queue
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -908,6 +913,303 @@ class TestDispatcherAndNdjsonRoundtrip(unittest.TestCase):
         snap = disp.emit_snapshot(force=True)
         self.assertEqual(snap[-1]["type"], "settings_changed")
         self.assertIs(snap[-1]["values"]["enable-blur"], True)
+
+
+class TestAudioVuMonitoring(unittest.TestCase):
+    @staticmethod
+    def _make_pcm_chunk(sample_val: int, count: int = 640) -> bytes:
+        return struct.pack(f"<{count}h", *([sample_val] * count))
+
+    def test_compute_pcm16_peak_values_and_edge_cases(self) -> None:
+        self.assertEqual(bridge.compute_pcm16_peak(b""), 0.0)
+        self.assertEqual(bridge.compute_pcm16_peak(b"\x7f"), 0.0)
+        self.assertEqual(bridge.compute_pcm16_peak(b"\x00\x00" * 640), 0.0)
+
+        # Half-scale constant -> exact 0.5
+        half_pcm = self._make_pcm_chunk(16384, 640)
+        self.assertAlmostEqual(bridge.compute_pcm16_peak(half_pcm), 0.5, places=6)
+
+        # Odd trailing byte is ignored cleanly without raising
+        self.assertAlmostEqual(bridge.compute_pcm16_peak(half_pcm + b"\xff"), 0.5, places=6)
+
+        # Full-scale negative & positive
+        self.assertEqual(bridge.compute_pcm16_peak(self._make_pcm_chunk(-32768, 64)), 1.0)
+        pos_full = bridge.compute_pcm16_peak(self._make_pcm_chunk(32767, 64))
+        self.assertGreater(pos_full, 0.9999)
+        self.assertLessEqual(pos_full, 1.0)
+
+        # Full-scale 400Hz sine wave @ 8kHz (640 samples = 80ms) -> RMS ~ 1/sqrt(2) = 0.7071
+        sine_samples = [
+            int(round(32767 * math.sin(2.0 * math.pi * 400.0 * i / 8000.0)))
+            for i in range(640)
+        ]
+        sine_pcm = struct.pack("<640h", *sine_samples)
+        self.assertAlmostEqual(bridge.compute_pcm16_peak(sine_pcm), math.sqrt(0.5), places=3)
+
+        # Strictly monotonic across quiet < medium < loud
+        quiet = bridge.compute_pcm16_peak(self._make_pcm_chunk(2000, 128))
+        med = bridge.compute_pcm16_peak(self._make_pcm_chunk(12000, 128))
+        loud = bridge.compute_pcm16_peak(self._make_pcm_chunk(28000, 128))
+        self.assertTrue(0.0 < quiet < med < loud <= 1.0)
+
+    def test_build_vu_capture_commands_discovery(self) -> None:
+        with mock.patch.object(
+            bridge.shutil,
+            "which",
+            side_effect=lambda name: f"/usr/bin/{name}" if name in ("pw-cat", "parec") else None,
+        ):
+            cmds = bridge.build_vu_capture_commands()
+        self.assertEqual(len(cmds), 2)
+        self.assertEqual(
+            cmds[0],
+            [
+                "/usr/bin/pw-cat",
+                "--record",
+                "--target",
+                "@DEFAULT_AUDIO_SINK@",
+                "--format",
+                "s16",
+                "--rate",
+                "8000",
+                "--channels",
+                "1",
+                "-",
+            ],
+        )
+        self.assertEqual(
+            cmds[1],
+            [
+                "/usr/bin/parec",
+                "--format=s16le",
+                "--rate=8000",
+                "--channels=1",
+                "-d",
+                "@DEFAULT_SINK@.monitor",
+            ],
+        )
+
+        with mock.patch.object(bridge.shutil, "which", return_value=None):
+            self.assertEqual(bridge.build_vu_capture_commands(), [])
+
+    def test_vu_monitor_delta_threshold_decay_and_zero_overhead_when_disabled(self) -> None:
+        spawned: list[Any] = []
+        emitted: list[dict[str, Any]] = []
+        done_ev = threading.Event()
+
+        class _QueuedStdout:
+            def __init__(self, chunks: list[bytes]) -> None:
+                self._q: queue.Queue[bytes] = queue.Queue()
+                for c in chunks:
+                    self._q.put(c)
+                self._q.put(b"")
+                self.closed = False
+
+            def read(self, _n: int) -> bytes:
+                if self.closed:
+                    return b""
+                item = self._q.get()
+                return item
+
+            def close(self) -> None:
+                self.closed = True
+                self._q.put(b"")
+
+        class _FakeProc:
+            def __init__(self, chunks: list[bytes]) -> None:
+                self.stdout = _QueuedStdout(chunks)
+                self.terminated = False
+                self.killed = False
+                self.waited = 0
+                self._rc: int | None = None
+
+            def poll(self) -> int | None:
+                return self._rc
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self._rc = -15
+                self.stdout.close()
+
+            def kill(self) -> None:
+                self.killed = True
+                self._rc = -9
+                self.stdout.close()
+
+            def wait(self, timeout: float | None = None) -> int:
+                _ = timeout
+                self.waited += 1
+                if self._rc is None:
+                    self._rc = 0
+                return self._rc
+
+        # Sequence: silence -> 0.50 (emit) -> 0.506 (<0.015 skip) -> 0.010 (>=0.015 emit) -> 0.0 (decay emit!)
+        chunks = [
+            self._make_pcm_chunk(0, 640),
+            self._make_pcm_chunk(16384, 640),
+            self._make_pcm_chunk(16580, 640),
+            self._make_pcm_chunk(328, 640),
+            self._make_pcm_chunk(0, 640),
+        ]
+
+        def _fake_popen(_cmd: list[str], **_kw: Any) -> Any:
+            proc = _FakeProc(chunks)
+            spawned.append(proc)
+            return proc
+
+        def _on_peak(ev: dict[str, Any]) -> None:
+            emitted.append(ev)
+            if len(emitted) >= 3:
+                done_ev.set()
+
+        mon = bridge.AudioVuMonitor(
+            on_peak=_on_peak,
+            command_resolver=lambda: [["/usr/bin/pw-cat", "--record"]],
+            popen_factory=_fake_popen,
+            chunk_bytes=1280,
+            delta_threshold=0.015,
+            min_emit_interval_s=0.0,
+        )
+        # Disabled by default -> zero spawns, zero threads
+        self.assertFalse(mon.enabled)
+        self.assertEqual(spawned, [])
+        self.assertIsNone(mon._thread)
+
+        mon.set_enabled(True)
+        self.assertTrue(mon.enabled)
+        self.assertTrue(done_ev.wait(timeout=2.0), f"Expected 3 audio_peak events, got {emitted}")
+
+        mon.set_enabled(False)
+        self.assertFalse(mon.enabled)
+        self.assertEqual(len(spawned), 1)
+        self.assertGreaterEqual(spawned[0].waited, 1)
+
+        peaks = [e["peak"] for e in emitted]
+        self.assertEqual(len(peaks), 3)
+        self.assertAlmostEqual(peaks[0], 0.5, places=3)
+        self.assertAlmostEqual(peaks[1], 0.01, places=3)
+        self.assertEqual(peaks[2], 0.0)
+        for ev in emitted:
+            self.assertEqual(ev["event"], "audio_peak")
+            self.assertEqual(ev["type"], "audio_peak")
+
+    def test_vu_monitor_force_kill_fallback_and_real_subprocess_zero_zombie_cleanup(self) -> None:
+        # 1. Verify TimeoutExpired on terminate() escalates to kill() + wait()
+        class _StubbornProc:
+            def __init__(self) -> None:
+                self.stdout = io.BytesIO(b"")
+                self.terminated = False
+                self.killed = False
+                self.wait_calls = 0
+
+            def poll(self) -> int | None:
+                return None if not self.killed else -9
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def kill(self) -> None:
+                self.killed = True
+
+            def wait(self, timeout: float | None = None) -> int:
+                self.wait_calls += 1
+                if self.wait_calls == 1:
+                    raise subprocess.TimeoutExpired(cmd=["pw-cat"], timeout=timeout or 0.5)
+                return -9
+
+        stubborn = _StubbornProc()
+        bridge.AudioVuMonitor._terminate_and_reap(stubborn)  # type: ignore[arg-type]
+        self.assertTrue(stubborn.terminated)
+        self.assertTrue(stubborn.killed)
+        self.assertEqual(stubborn.wait_calls, 2)
+
+        # 2. Real child subprocess over full NDJSON socketpair roundtrip: enable -> audio_peak -> disable/quit -> reaped!
+        helper_code = (
+            "import struct, sys, time\n"
+            "chunk = struct.pack('<640h', *([16384] * 640))\n"
+            "out = sys.stdout.buffer\n"
+            "while True:\n"
+            "    try:\n"
+            "        out.write(chunk)\n"
+            "        out.flush()\n"
+            "        time.sleep(0.05)\n"
+            "    except (BrokenPipeError, OSError):\n"
+            "        break\n"
+        )
+        real_procs: list[subprocess.Popen[bytes]] = []
+
+        def _real_popen(cmd: list[str], **kw: Any) -> subprocess.Popen[bytes]:
+            p = subprocess.Popen(cmd, **kw)
+            real_procs.append(p)
+            return p
+
+        mon = bridge.AudioVuMonitor(
+            command_resolver=lambda: [[sys.executable, "-u", "-c", helper_code]],
+            popen_factory=_real_popen,
+            chunk_bytes=1280,
+            delta_threshold=0.015,
+            min_emit_interval_s=0.0,
+        )
+        disp = bridge.BridgeProtocolDispatcher(
+            set_vu_monitoring=mon.set_enabled,
+        )
+        mon.set_callback(lambda ev: disp.emit_event(ev, force=True))
+
+        peer_comp, peer_bridge = socket.socketpair()
+        transport = bridge.NdjsonSocketTransport(peer_bridge)
+        worker = threading.Thread(
+            target=bridge.run_transport_loop,
+            args=(transport, disp),
+            kwargs={"send_initial_snapshot": False},
+            daemon=True,
+        )
+        worker.start()
+        try:
+            # Invalid payload logged & ignored without spawning
+            with self.assertLogs(bridge.LOG, level="WARNING"):
+                disp.handle_command({"cmd": "set_vu_monitoring", "enabled": "invalid_bool"})
+            self.assertEqual(real_procs, [])
+
+            # Enable VU monitoring over NDJSON socketpair -> receive real audio_peak ~ 0.5
+            peer_comp.sendall(b'{"cmd":"set_vu_monitoring","enabled":true}\n')
+            msgs = _read_ndjson_until(
+                peer_comp,
+                lambda items: any(m.get("event") == "audio_peak" and m.get("peak", 0.0) > 0.4 for m in items),
+                timeout_s=4.0,
+            )
+            vu_evs = [m for m in msgs if m.get("event") == "audio_peak"]
+            self.assertTrue(vu_evs, f"Expected audio_peak NDJSON event, got {msgs}")
+            self.assertAlmostEqual(vu_evs[0]["peak"], 0.5, places=3)
+            self.assertEqual(len(real_procs), 1)
+
+            # Disable VU monitoring -> child immediately terminated & reaped + decay-to-zero emitted
+            peer_comp.sendall(b'{"cmd":"set_vu_monitoring","enabled":false}\n')
+            decay_msgs = _read_ndjson_until(
+                peer_comp,
+                lambda items: any(m.get("event") == "audio_peak" and m.get("peak") == 0.0 for m in items),
+                timeout_s=3.0,
+            )
+            self.assertTrue(
+                any(m.get("event") == "audio_peak" and m.get("peak") == 0.0 for m in decay_msgs),
+                f"Expected zero-decay event on disable, got {decay_msgs}",
+            )
+            self.assertIsNotNone(real_procs[0].poll(), "Child VU subprocess must be terminated & reaped")
+
+            # Re-enable, then send `quit` -> must terminate & reap child on bridge exit too!
+            peer_comp.sendall(b'{"cmd":"set_vu_monitoring","enabled":true}\n')
+            _read_ndjson_until(
+                peer_comp,
+                lambda items: any(m.get("event") == "audio_peak" and m.get("peak", 0.0) > 0.4 for m in items),
+                timeout_s=4.0,
+            )
+            self.assertEqual(len(real_procs), 2)
+            peer_comp.sendall(b'{"cmd":"quit"}\n')
+            worker.join(timeout=3.0)
+            self.assertFalse(worker.is_alive())
+            self.assertIsNotNone(real_procs[1].poll(), "Child VU subprocess must be reaped on quit")
+        finally:
+            mon.stop()
+            transport.close()
+            peer_comp.close()
 
 
 if __name__ == "__main__":

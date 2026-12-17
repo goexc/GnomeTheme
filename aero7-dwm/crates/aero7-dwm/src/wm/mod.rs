@@ -116,6 +116,38 @@ impl AeroWindowMeta {
         }
     }
 
+    /// True when `min_size` and `max_size` lock both axes to identical positive dimensions
+    /// (`WM_GETMINMAXINFO` fixed-size dialogs such as Calculator / Run).
+    pub fn is_fixed_size(&self) -> bool {
+        match (self.min_size, self.max_size) {
+            (Some(mn), Some(mx)) => mn.w > 0 && mn.h > 0 && mn.w == mx.w && mn.h == mx.h,
+            _ => false,
+        }
+    }
+
+    /// True when this window is eligible to maximize (not fixed-size and allowed by `caption_mask`).
+    pub fn can_maximize(&self) -> bool {
+        if self.is_fixed_size() {
+            return false;
+        }
+        self.caption_mask.map(|m| m.maximize).unwrap_or(true)
+    }
+
+    /// Effective caption button mask unifying explicit `aero_dwm_v1` v2 overrides with
+    /// `WM_GETMINMAXINFO` fixed-size constraints (`min_size == max_size` always disables Maximize).
+    pub fn effective_caption_mask(&self) -> CaptionButtonMask {
+        let mut mask = self.caption_mask.unwrap_or(CaptionButtonMask {
+            minimize: true,
+            maximize: true,
+            close: true,
+            help: false,
+        });
+        if self.is_fixed_size() {
+            mask.maximize = false;
+        }
+        mask
+    }
+
     /// Start, update, or stop Win7 taskbar attention flashing (`count` finite pulses and/or `continuous`).
     pub fn set_flash(&mut self, count: u32, continuous: bool, now: Instant) {
         if count == 0 && !continuous {
@@ -198,6 +230,8 @@ impl AeroWindowMeta {
 pub struct ActiveWindowDrag {
     pub window: Window,
     pub start_pointer: Point<f64, Logical>,
+    /// Previous motion sample pointer position (used for Win7 multi-monitor inner-edge snap speed).
+    pub last_pointer: Point<f64, Logical>,
     pub start_loc: Point<i32, Logical>,
     /// Pre-drag geometry & window state restored cleanly on `Escape` cancel.
     pub orig_rect: Rectangle<i32, Logical>,
@@ -228,6 +262,7 @@ impl ActiveWindowDrag {
         Self {
             window,
             start_pointer,
+            last_pointer: start_pointer,
             start_loc,
             orig_rect,
             orig_maximized,
@@ -473,5 +508,37 @@ mod tests {
         assert!(ZBand::Normal < ZBand::Topmost);
         assert!(ZBand::Topmost < ZBand::Fullscreen);
         assert!(ZBand::Fullscreen < ZBand::Popup);
+    }
+
+    #[test]
+    fn test_fixed_size_window_blocks_maximize_and_updates_effective_caption_mask() {
+        let mut meta = AeroWindowMeta::default();
+        assert!(!meta.is_fixed_size());
+        assert!(meta.can_maximize());
+        assert!(meta.effective_caption_mask().maximize);
+
+        // Calculator-like fixed dialog: min_size == max_size
+        meta.min_size = Some(Size::from((340, 460)));
+        meta.max_size = Some(Size::from((340, 460)));
+        assert!(meta.is_fixed_size());
+        assert!(!meta.can_maximize());
+        assert!(!meta.effective_caption_mask().maximize);
+        assert!(meta.effective_caption_mask().minimize);
+        assert!(meta.effective_caption_mask().close);
+
+        // Single-axis max_size with w=0 is NOT fixed-size
+        meta.max_size = Some(Size::from((0, 460)));
+        assert!(!meta.is_fixed_size());
+        assert!(meta.can_maximize());
+
+        // Explicit caption_mask disabling maximize still blocks maximize
+        meta.max_size = None;
+        meta.caption_mask = Some(CaptionButtonMask {
+            minimize: true,
+            maximize: false,
+            close: true,
+            help: false,
+        });
+        assert!(!meta.can_maximize());
     }
 }

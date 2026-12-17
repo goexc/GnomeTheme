@@ -25,7 +25,7 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 surface::WaylandSurfaceRenderElement,
             },
-            gles::{GlesRenderer, GlesTexture, Uniform, element::PixelShaderElement},
+            gles::{GlesFrame, GlesRenderer, GlesTexture, Uniform, element::PixelShaderElement},
         },
     },
     desktop::Window,
@@ -34,8 +34,16 @@ use smithay::{
 };
 
 use crate::{
-    config::{AERO_BEZEL_PX, AERO_CORNER_RADIUS_PX, AERO_TITLEBAR_H_PX, SsdFrameGeometry},
-    render::{AeroShaders, anim::WindowAnim},
+    config::{
+        AERO_BEZEL_PX, AERO_CORNER_RADIUS_PX, AERO_TITLEBAR_H_PX, CAPTION_CLOSE_W, CAPTION_MAX_W,
+        CAPTION_MIN_W, CAPTION_RIGHT_INSET, SsdFrameGeometry,
+    },
+    render::{
+        AeroShaders,
+        anim::WindowAnim,
+        skin::AeroSkinCache,
+        title_text::{TitleTextCache, is_dark_title_glass},
+    },
     state::Aero7DwmState,
     wm::AeroWindowKey,
 };
@@ -451,6 +459,344 @@ fn rect_contains_rect(outer: Rectangle<i32, Logical>, inner: Rectangle<i32, Logi
         && inner.loc.y + inner.size.h <= outer.loc.y + outer.size.h
 }
 
+/// Translate a global logical rectangle into output-local viewport coordinates (`rect.loc - out_loc`).
+pub fn translate_rect_to_output(
+    rect: Rectangle<i32, Logical>,
+    out_loc: Point<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    Rectangle::new(rect.loc - out_loc, rect.size)
+}
+
+/// Return `true` when a global logical rectangle intersects `out_geo` (strictly positive overlap).
+pub fn rect_intersects_output(
+    rect: Rectangle<i32, Logical>,
+    out_geo: Rectangle<i32, Logical>,
+) -> bool {
+    rect.size.w > 0
+        && rect.size.h > 0
+        && out_geo.size.w > 0
+        && out_geo.size.h > 0
+        && rect.loc.x < out_geo.loc.x + out_geo.size.w
+        && rect.loc.x + rect.size.w > out_geo.loc.x
+        && rect.loc.y < out_geo.loc.y + out_geo.size.h
+        && rect.loc.y + rect.size.h > out_geo.loc.y
+}
+
+/// Compute exact available SSD titlebar width between the left bezel and the active caption cluster.
+pub fn compute_title_avail_w(frame_w: i32, is_max: bool, btn_state: [f32; 4]) -> i32 {
+    let right_inset = if is_max { 6 } else { CAPTION_RIGHT_INSET };
+    let lone_close = btn_state[1] <= 0.5 && btn_state[2] <= 0.5;
+    let cluster_w = if lone_close {
+        CAPTION_CLOSE_W
+    } else {
+        CAPTION_CLOSE_W + CAPTION_MAX_W + CAPTION_MIN_W
+    } + right_inset
+        + 12;
+    let left_inset = if is_max { 4 } else { AERO_BEZEL_PX };
+    (frame_w - left_inset - cluster_w).max(0)
+}
+
+fn scale_logical_rect_to_phys(
+    rect: Rectangle<i32, Logical>,
+    scale: Scale<f64>,
+) -> Rectangle<i32, Physical> {
+    Rectangle::new(
+        Point::from((
+            (rect.loc.x as f64 * scale.x).round() as i32,
+            (rect.loc.y as f64 * scale.y).round() as i32,
+        )),
+        Size::from((
+            (rect.size.w as f64 * scale.x).round().max(1.0) as i32,
+            (rect.size.h as f64 * scale.y).round().max(1.0) as i32,
+        )),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_atlas_sprite_to_frame(
+    frame: &mut GlesFrame<'_, '_>,
+    shaders: &AeroShaders,
+    atlas_tex: &GlesTexture,
+    atlas_sz: Size<i32, BufferCoord>,
+    src_rect: [f32; 4],
+    margins: [f32; 4],
+    dst_logical: Rectangle<i32, Logical>,
+    opacity: f32,
+    target_scale: Scale<f64>,
+    damage: &[Rectangle<i32, Physical>],
+) {
+    if dst_logical.size.w <= 0 || dst_logical.size.h <= 0 || opacity <= 0.004 {
+        return;
+    }
+    let dst_phys = scale_logical_rect_to_phys(dst_logical, target_scale);
+    let src_full = Rectangle::from_size(Size::from((atlas_sz.w as f64, atlas_sz.h as f64)));
+    let _ = frame.render_texture_from_to(
+        atlas_tex,
+        src_full,
+        dst_phys,
+        damage,
+        &[],
+        Transform::Normal,
+        1.0,
+        Some(&shaders.aero_atlas_9slice),
+        &[
+            Uniform::new("u_atlas_size", [atlas_sz.w as f32, atlas_sz.h as f32]),
+            Uniform::new("u_src_rect", src_rect),
+            Uniform::new("u_dst_size", [dst_logical.size.w as f32, dst_logical.size.h as f32]),
+            Uniform::new("u_margins", margins),
+            Uniform::new("u_opacity", opacity.clamp(0.0, 1.0)),
+        ],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_dwm_atlas_title_mist_to_frame(
+    frame: &mut GlesFrame<'_, '_>,
+    shaders: &AeroShaders,
+    skin_cache: &AeroSkinCache,
+    title_loc: Point<i32, Logical>,
+    avail_w: i32,
+    text_w: i32,
+    has_icon: bool,
+    is_focused: bool,
+    target_scale: Scale<f64>,
+    damage: &[Rectangle<i32, Physical>],
+) {
+    if text_w <= 0 {
+        return;
+    }
+    let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex else {
+        return;
+    };
+    let Some((src55, sm55)) = skin_cache.dwm_atlas_manifest.part_state_rect(55, 0) else {
+        return;
+    };
+    let pad_l = if has_icon { 28 } else { 12 };
+    let x_off = (pad_l - 14).max(0);
+    let mist_w = (text_w + 28).min((avail_w - x_off).max(24));
+    let mist_rect = Rectangle::new(
+        Point::from((title_loc.x + x_off, title_loc.y)),
+        Size::from((mist_w, 34)),
+    );
+    draw_atlas_sprite_to_frame(
+        frame,
+        shaders,
+        atlas_tex,
+        atlas_sz,
+        src55,
+        sm55,
+        mist_rect,
+        if is_focused { 0.72 } else { 0.45 },
+        target_scale,
+        damage,
+    );
+}
+
+/// Draw authentic Win7 `STREAM/971` caption cluster & top/side bevels directly into an offscreen
+/// `GlesFrame` (`scene_tex` or live thumbnail FBO) in back-to-front order.
+#[allow(clippy::too_many_arguments)]
+fn draw_dwm_atlas_caption_cluster_to_frame(
+    frame: &mut GlesFrame<'_, '_>,
+    shaders: &AeroShaders,
+    skin_cache: &AeroSkinCache,
+    frame_rect: Rectangle<i32, Logical>,
+    is_focused: bool,
+    is_max: bool,
+    hover_glow: [f32; 3],
+    btn_state: [f32; 4],
+    target_scale: Scale<f64>,
+    damage: &[Rectangle<i32, Physical>],
+) {
+    let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex else {
+        return;
+    };
+    let manifest = &skin_cache.dwm_atlas_manifest;
+
+    let right_inset = if is_max { 6 } else { CAPTION_RIGHT_INSET };
+    let close_x1 = frame_rect.loc.x + frame_rect.size.w - right_inset;
+    let close_x0 = close_x1 - CAPTION_CLOSE_W;
+    let max_x0 = close_x0 - CAPTION_MAX_W;
+    let min_x0 = max_x0 - CAPTION_MIN_W;
+    let btn_y = frame_rect.loc.y + if is_max { 0 } else { 1 };
+    let btn_h = if is_max { 20 } else { 24 };
+
+    let en_min = btn_state[1] > 0.5;
+    let en_max = btn_state[2] > 0.5;
+    let en_cls = btn_state[3] > 0.5;
+    let lone_close = !en_min && !en_max;
+    let pressed = btn_state[0].round() as i32;
+
+    let btn_specs: Vec<(usize, u32, u32, Rectangle<i32, Logical>, bool)> = if lone_close {
+        let part_bg = if is_focused { 9 } else { 10 };
+        vec![(
+            2,
+            part_bg,
+            13,
+            Rectangle::new(Point::from((close_x0, btn_y)), Size::from((CAPTION_CLOSE_W, btn_h))),
+            en_cls,
+        )]
+    } else {
+        let p_min = if is_focused { 3 } else { 4 };
+        let p_mid = if is_focused { 5 } else { 6 };
+        let p_cls = if is_focused { 7 } else { 8 };
+        let g_max = if is_max { 30 } else { 22 };
+        vec![
+            (
+                0,
+                p_min,
+                26,
+                Rectangle::new(Point::from((min_x0, btn_y)), Size::from((CAPTION_MIN_W, btn_h))),
+                en_min,
+            ),
+            (
+                1,
+                p_mid,
+                g_max,
+                Rectangle::new(Point::from((max_x0, btn_y)), Size::from((CAPTION_MAX_W, btn_h))),
+                en_max,
+            ),
+            (
+                2,
+                p_cls,
+                13,
+                Rectangle::new(Point::from((close_x0, btn_y)), Size::from((CAPTION_CLOSE_W, btn_h))),
+                en_cls,
+            ),
+        ]
+    };
+
+    // Back-to-front Layer 5: Top bevel border (p=42) & side bevels (p=1)
+    if !is_max && frame_rect.size.w > 48 && frame_rect.size.h > 48 {
+        let bevel_state = if is_focused { 0 } else { 1 };
+        if let Some((src, sm)) = manifest.part_state_rect(42, bevel_state) {
+            let top_bevel = Rectangle::new(
+                Point::from((frame_rect.loc.x, frame_rect.loc.y)),
+                Size::from((frame_rect.size.w, 18.min(frame_rect.size.h))),
+            );
+            draw_atlas_sprite_to_frame(
+                frame, shaders, atlas_tex, atlas_sz, src, sm, top_bevel,
+                if is_focused { 0.34 } else { 0.18 }, target_scale, damage,
+            );
+        }
+        if let Some((src, sm)) = manifest.part_state_rect(1, 0) {
+            let bezel_w = AERO_BEZEL_PX.min(frame_rect.size.w / 3);
+            let side_h = (frame_rect.size.h - AERO_TITLEBAR_H_PX).max(1);
+            let left_strip = Rectangle::new(
+                Point::from((frame_rect.loc.x, frame_rect.loc.y + AERO_TITLEBAR_H_PX)),
+                Size::from((bezel_w, side_h)),
+            );
+            let right_strip = Rectangle::new(
+                Point::from((frame_rect.loc.x + frame_rect.size.w - bezel_w, frame_rect.loc.y + AERO_TITLEBAR_H_PX)),
+                Size::from((bezel_w, side_h)),
+            );
+            let op = if is_focused { 0.28 } else { 0.16 };
+            draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, left_strip, op, target_scale, damage);
+            draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, right_strip, op, target_scale, damage);
+        }
+    }
+
+    // Back-to-front Layer 4: Top specular bevel (`p=57` restored, `p=2` maximized)
+    if frame_rect.size.w > 96 {
+        let bevel_state = if is_focused { 0 } else { 1 };
+        let (part_id, bh, op) = if is_max {
+            (2, 22, if is_focused { 0.45 } else { 0.25 })
+        } else {
+            (57, 16, if is_focused { 0.42 } else { 0.22 })
+        };
+        if let Some((src, sm)) = manifest.part_state_rect(part_id, bevel_state) {
+            let bevel_rect = Rectangle::new(
+                Point::from((frame_rect.loc.x + 1, frame_rect.loc.y + if is_max { 0 } else { 1 })),
+                Size::from((frame_rect.size.w - 2, bh)),
+            );
+            draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, bevel_rect, op, target_scale, damage);
+        }
+    }
+
+    // Back-to-front Layer 3: Outer radial hover bloom glows (`p=11` Close, `p=16` Min/Max)
+    for &(idx, _, _, rect, enabled) in &btn_specs {
+        if !enabled {
+            continue;
+        }
+        let hov = hover_glow[idx].clamp(0.0, 1.0);
+        if hov <= 0.01 {
+            continue;
+        }
+        let glow_part = if idx == 2 { 11 } else { 16 };
+        if let Some((src, sm)) = manifest.part_state_rect(glow_part, 0) {
+            let glow_rect = Rectangle::new(
+                Point::from((rect.loc.x - 10, rect.loc.y - 6)),
+                Size::from((rect.size.w + 20, rect.size.h + 16)),
+            );
+            draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, glow_rect, hov * 0.92, target_scale, damage);
+        }
+    }
+
+    // Back-to-front Layer 2: 9-Slice Caption Button Capsules
+    for &(idx, bg_part, _, rect, enabled) in &btn_specs {
+        let is_pressed = enabled && pressed == (idx as i32 + 1);
+        let hov = if enabled { hover_glow[idx].clamp(0.0, 1.0) } else { 0.0 };
+        if !enabled {
+            if let Some((src, sm)) = manifest.part_state_rect(bg_part, 3) {
+                draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, rect, 1.0, target_scale, damage);
+            }
+        } else if is_pressed {
+            if let Some((src, sm)) = manifest.part_state_rect(bg_part, 2) {
+                draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src, sm, rect, 1.0, target_scale, damage);
+            }
+        } else {
+            if hov < 0.99 {
+                if let Some((src_n, sm_n)) = manifest.part_state_rect(bg_part, 0) {
+                    draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src_n, sm_n, rect, 1.0, target_scale, damage);
+                }
+            }
+            if hov > 0.01 {
+                if let Some((src_h, sm_h)) = manifest.part_state_rect(bg_part, 1) {
+                    draw_atlas_sprite_to_frame(frame, shaders, atlas_tex, atlas_sz, src_h, sm_h, rect, hov, target_scale, damage);
+                }
+            }
+        }
+    }
+
+    // Back-to-front Layer 1: Crisp 125% DPI Glyphs
+    for &(idx, _, glyph_part, rect, enabled) in &btn_specs {
+        let is_pressed = enabled && pressed == (idx as i32 + 1);
+        let hov = if enabled { hover_glow[idx].clamp(0.0, 1.0) } else { 0.0 };
+        let glyph_state = if !enabled {
+            3
+        } else if is_pressed {
+            2
+        } else if hov > 0.35 {
+            1
+        } else {
+            0
+        };
+        if let Some((src, _)) = manifest.part_state_rect(glyph_part, glyph_state) {
+            let gw = src[2].round() as i32;
+            let gh = src[3].round() as i32;
+            let shift = if is_pressed { 1 } else { 0 };
+            let gx = rect.loc.x + (rect.size.w - gw) / 2 + shift;
+            let gy = rect.loc.y + (rect.size.h - gh) / 2 + shift;
+            let g_op = if enabled {
+                if is_focused || hov > 0.2 { 1.0 } else { 0.78 }
+            } else {
+                0.45
+            };
+            draw_atlas_sprite_to_frame(
+                frame,
+                shaders,
+                atlas_tex,
+                atlas_sz,
+                src,
+                [0.0; 4],
+                Rectangle::new(Point::from((gx, gy)), Size::from((gw, gh))),
+                g_op,
+                target_scale,
+                damage,
+            );
+        }
+    }
+}
+
 /// Reusable 2-pass Separable Gaussian FBO pool + bounded aspect-preserving LRU snapshot cache.
 pub struct AeroBlurPipeline {
     out_size: Size<i32, Physical>,
@@ -641,11 +987,16 @@ impl AeroBlurPipeline {
     /// - Refreshes visible live previews cleanly whenever `surface_commit_gen` advances (zero frame%6 churn!).
     /// - Uses crisp `640x400` mirrors for non-minimized active previews / Flip 3D / morph / close transitions,
     ///   while keeping `320x200` LRU snapshots for minimized windows.
+    /// - Composites complete Win7 SSD chrome (titlebar text, 20x20 app icon, `p=55` mist, and `STREAM/971`
+    ///   caption cluster) inside the thumbnail FBO so zero blank titlebars ever appear!
+    #[allow(clippy::too_many_arguments)]
     pub fn capture_needed_thumbnails(
         &mut self,
         state: &mut Aero7DwmState,
         renderer: &mut GlesRenderer,
         shaders: &AeroShaders,
+        title_cache: &mut TitleTextCache,
+        skin_cache: &AeroSkinCache,
     ) {
         self.transfer_closing_snapshots(state);
 
@@ -667,6 +1018,7 @@ impl AeroBlurPipeline {
         let windows: Vec<Window> = state.space.elements().cloned().collect();
         let focused_key = state.focused_window_key();
         let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
+        let has_dwm_atlas = skin_cache.dwm_atlas_tex.is_some();
 
         for win in &windows {
             let Some(key) = Aero7DwmState::window_key(win) else {
@@ -734,8 +1086,10 @@ impl AeroBlurPipeline {
 
             let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX } else { 0 };
             let title_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
-            let total_w = (cw + bezel * 2).max(160) as f64;
-            let total_h = (ch + title_h + bezel).max(100) as f64;
+            let total_w_i = (cw + bezel * 2).max(160);
+            let total_h_i = (ch + title_h + bezel).max(100);
+            let total_w = total_w_i as f64;
+            let total_h = total_h_i as f64;
             let (fit_scale, fit_w, fit_h) =
                 compute_aspect_fit(total_w, total_h, target_buf_size.w, target_buf_size.h);
             let thumb_scale = Scale::from((fit_scale, fit_scale));
@@ -748,6 +1102,42 @@ impl AeroBlurPipeline {
                 win.render_elements(renderer, origin, thumb_scale, 1.0);
             let ext = state.window_extended_margins(win, Size::from((cw, ch)));
             let btn_state = state.window_btn_state_uniform(win);
+            let hover_glow = state.window_hover_glow(win);
+            let local_frame = Rectangle::from_size(Size::from((total_w_i, total_h_i)));
+            let dark_glass = is_dark_title_glass(is_max, glass_chroma, glass_balances[2]);
+
+            // Build title+icon MemoryRenderBufferRenderElement BEFORE binding the thumbnail FBO!
+            let left_inset = if is_max { 4 } else { AERO_BEZEL_PX };
+            let title_loc = Point::from((left_inset, 1));
+            let avail_w = compute_title_avail_w(total_w_i, is_max, btn_state);
+            let (title_el_opt, title_text_w, title_has_icon) = if uses_ssd && avail_w >= 24 {
+                let title_text = state.window_title(win);
+                let app_id = state.window_app_id(win);
+                let has_ic = !app_id.trim().is_empty();
+                if let Some((title_buf, tw)) = title_cache.get_or_render_with_icon_measured(
+                    &title_text,
+                    Some(&app_id),
+                    avail_w,
+                    is_focused,
+                    dark_glass,
+                ) {
+                    let el = MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        Point::from((title_loc.x as f64 * fit_scale, title_loc.y as f64 * fit_scale)),
+                        title_buf,
+                        Some(1.0),
+                        None,
+                        None,
+                        Kind::Unspecified,
+                    )
+                    .ok();
+                    (el, tw, has_ic)
+                } else {
+                    (None, 0, has_ic)
+                }
+            } else {
+                (None, 0, false)
+            };
 
             if let Some(tex) = self.thumbnails.get_mut(&key) {
                 if let Ok(mut fb) = renderer.bind(tex) {
@@ -756,10 +1146,7 @@ impl AeroBlurPipeline {
                         if uses_ssd {
                             let frame_el = PixelShaderElement::new(
                                 shaders.aero_frame_fallback.clone(),
-                                Rectangle::from_size(Size::from((
-                                    total_w.round() as i32,
-                                    total_h.round() as i32,
-                                ))),
+                                local_frame,
                                 None,
                                 1.0,
                                 vec![
@@ -767,7 +1154,7 @@ impl AeroBlurPipeline {
                                     Uniform::new("u_shadow_pad", 0.0f32),
                                     Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
                                     Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
-                                    Uniform::new("u_hover_glow", [0.0f32, 0.0, 0.0]),
+                                    Uniform::new("u_hover_glow", hover_glow),
                                     Uniform::new("u_btn_state", btn_state),
                                     Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
                                     Uniform::new("u_title_h", title_h as f32),
@@ -776,7 +1163,10 @@ impl AeroBlurPipeline {
                                     Uniform::new("u_has_ssd", 1.0f32),
                                     Uniform::new("u_tint_rgb", glass_chroma),
                                     Uniform::new("u_glass_balances", glass_balances),
-                                    Uniform::new("u_draw_proc_caption", 1.0f32),
+                                    Uniform::new(
+                                        "u_draw_proc_caption",
+                                        if has_dwm_atlas { 0.0f32 } else { 1.0f32 },
+                                    ),
                                 ],
                                 Kind::Unspecified,
                             );
@@ -788,6 +1178,41 @@ impl AeroBlurPipeline {
                             let src = el.src();
                             let dst = el.geometry(thumb_scale);
                             let _ = el.draw(&mut frame, src, dst, &full_damage, &[]);
+                        }
+                        if uses_ssd {
+                            if !is_max && !dark_glass && has_dwm_atlas {
+                                draw_dwm_atlas_title_mist_to_frame(
+                                    &mut frame,
+                                    shaders,
+                                    skin_cache,
+                                    title_loc,
+                                    avail_w,
+                                    title_text_w,
+                                    title_has_icon,
+                                    is_focused,
+                                    thumb_scale,
+                                    &full_damage,
+                                );
+                            }
+                            if let Some(ref t_el) = title_el_opt {
+                                let tsrc = t_el.src();
+                                let tdst = t_el.geometry(thumb_scale);
+                                let _ = t_el.draw(&mut frame, tsrc, tdst, &full_damage, &[]);
+                            }
+                            if has_dwm_atlas {
+                                draw_dwm_atlas_caption_cluster_to_frame(
+                                    &mut frame,
+                                    shaders,
+                                    skin_cache,
+                                    local_frame,
+                                    is_focused,
+                                    is_max,
+                                    hover_glow,
+                                    btn_state,
+                                    thumb_scale,
+                                    &full_damage,
+                                );
+                            }
                         }
                         let _ = frame.finish();
                     }
@@ -901,6 +1326,8 @@ impl AeroBlurPipeline {
         renderer: &mut GlesRenderer,
         output: &Output,
         shaders: &AeroShaders,
+        title_cache: &mut TitleTextCache,
+        skin_cache: &AeroSkinCache,
         wallpaper_tex: Option<&GlesTexture>,
         desktop_icons_buf: Option<&MemoryRenderBuffer>,
         blur_dirty: bool,
@@ -916,7 +1343,28 @@ impl AeroBlurPipeline {
         let visible_windows: Vec<Window> = state
             .space
             .elements()
-            .filter(|w| !state.is_window_minimized(w))
+            .filter(|w| {
+                if state.is_window_minimized(w) {
+                    return false;
+                }
+                let Some(loc) = state.space.element_location(w) else {
+                    return false;
+                };
+                let bbox = w.geometry();
+                let client_size = if bbox.size.w > 0 && bbox.size.h > 0 {
+                    bbox.size
+                } else {
+                    Size::from((640, 420))
+                };
+                let uses_ssd = state.window_uses_ssd(w);
+                let is_max = state.is_window_maximized(w);
+                let outer = if uses_ssd {
+                    SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+                } else {
+                    Rectangle::new(loc, client_size)
+                };
+                rect_intersects_output(outer, out_geo)
+            })
             .cloned()
             .collect();
         let visible_keys: Vec<AeroWindowKey> = visible_windows
@@ -925,7 +1373,7 @@ impl AeroBlurPipeline {
             .collect();
 
         // On-demand aspect-preserving thumbnail capture (skips completely when idle!)
-        self.capture_needed_thumbnails(state, renderer, shaders);
+        self.capture_needed_thumbnails(state, renderer, shaders, title_cache, skin_cache);
 
         // Fast-path: Cursor-only motion frame — reuse cached blur FBO textures in 0.00ms!
         if !blur_dirty
@@ -1004,6 +1452,7 @@ impl AeroBlurPipeline {
         let full_half_damage = [Rectangle::from_size(half_phys)];
         let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
         let afterglow_rgb = state.shell.settings.win7_afterglow_rgb();
+        let has_dwm_atlas = skin_cache.dwm_atlas_tex.is_some();
 
         // 1. Render desktop wallpaper + desktop icons overlay into `scene_tex` so all glass blurs icons too!
         let icons_el_opt = desktop_icons_buf.and_then(|buf| {
@@ -1067,6 +1516,7 @@ impl AeroBlurPipeline {
         }
 
         // 2. Walk windows bottom-to-top, capturing exact pre-window Gaussian blur & compositing into `scene_tex`
+        //    (translated to output-local coordinates with full W1 chrome: titlebar text, icon & STREAM/971 caption!)
         let mut prepared_windows: Vec<(AeroWindowKey, GlesTexture)> =
             Vec::with_capacity(non_occluded_glass_count);
         let mut plan_idx = 0usize;
@@ -1103,10 +1553,11 @@ impl AeroBlurPipeline {
                     (sheet, m.blur_behind_rects.clone())
                 })
                 .unwrap_or((false, Vec::new()));
-            let frame_rect = if uses_ssd {
-                SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+            let local_loc = loc - out_geo.loc;
+            let local_frame = if uses_ssd {
+                SsdFrameGeometry::from_client_rect_ex(local_loc, client_size, is_max).outer
             } else {
-                Rectangle::new(loc, client_size)
+                Rectangle::new(local_loc, client_size)
             };
             let mut this_win_blur: Option<GlesTexture> = None;
 
@@ -1122,11 +1573,9 @@ impl AeroBlurPipeline {
                         let roi_phys = if slot == 0 && has_slot_overflow {
                             Vec::new()
                         } else {
-                            let local_frame = Rectangle::new(frame_rect.loc - out_geo.loc, frame_rect.size);
-                            let local_client = loc - out_geo.loc;
                             let roi_logical = decompose_window_glass_roi(
                                 local_frame,
-                                local_client,
+                                local_loc,
                                 client_size,
                                 ext,
                                 is_sheet,
@@ -1163,13 +1612,51 @@ impl AeroBlurPipeline {
                 }
             }
 
-            let render_origin = loc - bbox.loc;
+            let render_origin = local_loc - bbox.loc;
             let surface_origin_half = Point::from((
                 (render_origin.x as f64 * half_scale.x).round() as i32,
                 (render_origin.y as f64 * half_scale.y).round() as i32,
             ));
             let win_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 win.render_elements(renderer, surface_origin_half, half_scale, 1.0);
+
+            let glow = state.window_hover_glow(win);
+            let btn_state = state.window_btn_state_uniform(win);
+            let dark_glass = is_dark_title_glass(is_max, glass_chroma, glass_balances[2]);
+            let left_inset = if is_max { 4 } else { AERO_BEZEL_PX };
+            let title_loc = Point::from((local_frame.loc.x + left_inset, local_frame.loc.y + 1));
+            let avail_w = compute_title_avail_w(local_frame.size.w, is_max, btn_state);
+            let (title_el_opt, title_text_w, title_has_icon) = if uses_ssd && avail_w >= 24 {
+                let title_text = state.window_title(win);
+                let app_id = state.window_app_id(win);
+                let has_ic = !app_id.trim().is_empty();
+                if let Some((title_buf, tw)) = title_cache.get_or_render_with_icon_measured(
+                    &title_text,
+                    Some(&app_id),
+                    avail_w,
+                    is_focused,
+                    dark_glass,
+                ) {
+                    let el = MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        Point::from((
+                            title_loc.x as f64 * half_scale.x,
+                            title_loc.y as f64 * half_scale.y,
+                        )),
+                        title_buf,
+                        Some(1.0),
+                        None,
+                        None,
+                        Kind::Unspecified,
+                    )
+                    .ok();
+                    (el, tw, has_ic)
+                } else {
+                    (None, 0, has_ic)
+                }
+            } else {
+                (None, 0, false)
+            };
 
             let scene_tex = self.scene_tex.as_mut().context("scene_tex missing")?;
             let mut fb = renderer.bind(scene_tex).context("bind scene_tex for window failed")?;
@@ -1178,10 +1665,10 @@ impl AeroBlurPipeline {
                 .context("render scene_tex window failed")?;
 
             if let Some(blur_tex) = this_win_blur {
-                let glow = state.window_hover_glow(win);
                 let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
                 let bw = half_size.w as f64;
                 let bh = half_size.h as f64;
+                let draw_proc_caption = if uses_ssd && has_dwm_atlas { 0.0f32 } else { 1.0f32 };
                 let multi_bb = !uses_ssd
                     && state
                         .window_meta
@@ -1196,7 +1683,7 @@ impl AeroBlurPipeline {
                             let rh = br.size.h.min(client_size.h - br.loc.y);
                             (rw > 0 && rh > 0).then(|| {
                                 let r = Rectangle::new(
-                                    Point::from((loc.x + br.loc.x, loc.y + br.loc.y)),
+                                    Point::from((local_loc.x + br.loc.x, local_loc.y + br.loc.y)),
                                     Size::from((rw, rh)),
                                 );
                                 (r, [rw as f32, rw as f32, rh as f32, rh as f32])
@@ -1204,20 +1691,11 @@ impl AeroBlurPipeline {
                         })
                         .collect()
                 } else {
-                    vec![(frame_rect, ext)]
+                    vec![(local_frame, ext)]
                 };
 
                 for (g_rect, g_ext) in glass_rects {
-                    let dst_half = Rectangle::new(
-                        Point::from((
-                            (g_rect.loc.x as f64 * half_scale.x).round() as i32,
-                            (g_rect.loc.y as f64 * half_scale.y).round() as i32,
-                        )),
-                        Size::from((
-                            (g_rect.size.w as f64 * half_scale.x).round().max(1.0) as i32,
-                            (g_rect.size.h as f64 * half_scale.y).round().max(1.0) as i32,
-                        )),
-                    );
+                    let dst_half = scale_logical_rect_to_phys(g_rect, half_scale);
                     let src_h = Rectangle::new(
                         Point::from((
                             g_rect.loc.x as f64 * (bw / out_geo.size.w.max(1) as f64),
@@ -1248,7 +1726,7 @@ impl AeroBlurPipeline {
                             Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
                             Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
                             Uniform::new("u_hover_glow", glow),
-                            Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
+                            Uniform::new("u_btn_state", btn_state),
                             Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
                             Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
                             Uniform::new("u_bezel", bezel),
@@ -1258,7 +1736,7 @@ impl AeroBlurPipeline {
                             Uniform::new("u_afterglow_rgb", afterglow_rgb),
                             Uniform::new("u_glass_balances", glass_balances),
                             Uniform::new("u_ext_refl", 0.0f32),
-                            Uniform::new("u_draw_proc_caption", 1.0f32),
+                            Uniform::new("u_draw_proc_caption", draw_proc_caption),
                             Uniform::new("u_draw_shadow", 0.0f32),
                         ],
                     );
@@ -1269,6 +1747,41 @@ impl AeroBlurPipeline {
                 let src = el.src();
                 let dst = el.geometry(half_scale);
                 let _ = el.draw(&mut frame, src, dst, &full_half_damage, &[]);
+            }
+            if uses_ssd {
+                if !is_max && !dark_glass && has_dwm_atlas {
+                    draw_dwm_atlas_title_mist_to_frame(
+                        &mut frame,
+                        shaders,
+                        skin_cache,
+                        title_loc,
+                        avail_w,
+                        title_text_w,
+                        title_has_icon,
+                        is_focused,
+                        half_scale,
+                        &full_half_damage,
+                    );
+                }
+                if let Some(ref t_el) = title_el_opt {
+                    let tsrc = t_el.src();
+                    let tdst = t_el.geometry(half_scale);
+                    let _ = t_el.draw(&mut frame, tsrc, tdst, &full_half_damage, &[]);
+                }
+                if has_dwm_atlas {
+                    draw_dwm_atlas_caption_cluster_to_frame(
+                        &mut frame,
+                        shaders,
+                        skin_cache,
+                        local_frame,
+                        is_focused,
+                        is_max,
+                        glow,
+                        btn_state,
+                        half_scale,
+                        &full_half_damage,
+                    );
+                }
             }
             let _ = frame.finish().context("finish window scene_tex failed")?;
         }
@@ -1472,5 +1985,31 @@ mod tests {
         assert!((cropped[1] - 0.20).abs() < 1e-4);
         assert!((cropped[2] - 0.75).abs() < 1e-4);
         assert!((cropped[3] - 0.70).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_secondary_monitor_viewport_translation_and_intersection_culling() {
+        let mon2 = Rectangle::new(Point::from((2560, 0)), Size::from((1920, 1080)));
+        let win_on_mon1 = Rectangle::new(Point::from((100, 120)), Size::from((800, 600)));
+        let win_on_mon2 = Rectangle::new(Point::from((2700, 140)), Size::from((900, 620)));
+        let win_spanning = Rectangle::new(Point::from((2200, 100)), Size::from((600, 400)));
+
+        assert!(!rect_intersects_output(win_on_mon1, mon2));
+        assert!(rect_intersects_output(win_on_mon2, mon2));
+        assert!(rect_intersects_output(win_spanning, mon2));
+
+        let local_mon2 = translate_rect_to_output(win_on_mon2, mon2.loc);
+        assert_eq!(local_mon2, Rectangle::new(Point::from((140, 140)), Size::from((900, 620))));
+
+        let local_span = translate_rect_to_output(win_spanning, mon2.loc);
+        assert_eq!(local_span, Rectangle::new(Point::from((-360, 100)), Size::from((600, 400))));
+
+        // Full-width titlebar space on a 2560px maximized window exceeds legacy 960px cap!
+        let avail_2k = compute_title_avail_w(2560, true, [0.0, 1.0, 1.0, 1.0]);
+        assert!(avail_2k > 2300, "2K title width should not clamp to 960: {avail_2k}");
+        // Single close-button dialog frees extra width vs full 3-button cluster
+        let avail_close_only = compute_title_avail_w(400, false, [0.0, 0.0, 0.0, 1.0]);
+        let avail_all_three = compute_title_avail_w(400, false, [0.0, 1.0, 1.0, 1.0]);
+        assert!(avail_close_only > avail_all_three);
     }
 }

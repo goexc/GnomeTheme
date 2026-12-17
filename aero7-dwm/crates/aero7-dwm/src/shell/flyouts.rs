@@ -88,7 +88,7 @@ impl ActiveFlyout {
         match self {
             Self::TrayOverflow => Size::from((236, 172)),
             Self::Volume => Size::from((122, 266)),
-            Self::Network => Size::from((308, 326)),
+            Self::Network => Size::from((308, 360)),
             Self::Clock => Size::from((376, 264)),
             Self::Power => Size::from((304, 330)),
         }
@@ -135,7 +135,10 @@ pub enum FlyoutAction {
     SetVolume(u32),
     ToggleMute,
     OpenVolumeMixer,
+    SelectWifiRow(String),
     ConnectWifi(String),
+    ConnectWifiWithPassword(String, String),
+    DisconnectWifi(String),
     OpenNetworkCenter,
     CalendarPrevMonth,
     CalendarNextMonth,
@@ -151,6 +154,19 @@ pub enum FlyoutAction {
     Outside,
 }
 
+#[derive(Debug, Clone)]
+struct WifiRowLayout {
+    ssid: String,
+    signal: u32,
+    in_use: bool,
+    secured: bool,
+    expanded: bool,
+    row_y: i32,
+    row_h: i32,
+    action_btn: Option<Rectangle<i32, Logical>>,
+    password_box: Option<Rectangle<i32, Logical>>,
+}
+
 /// Interactive flyout state owned by `ShellState`.
 pub struct FlyoutState {
     pub active: Option<ActiveFlyout>,
@@ -158,6 +174,13 @@ pub struct FlyoutState {
     pub cal_month: u32,
     pub cal_zoom: CalendarZoom,
     pub volume_dragging: bool,
+    /// Smoothed real-time PipeWire audio VU level (`0.0..=1.0`, fast attack / smooth decay).
+    pub vu_smoothed: f32,
+    /// Currently expanded Wi-Fi SSID in the Network flyout.
+    pub selected_wifi_ssid: Option<String>,
+    /// True when the expanded secured Wi-Fi row is accepting inline passphrase typing.
+    pub wifi_password_mode: bool,
+    pub wifi_password_buf: String,
 }
 
 impl FlyoutState {
@@ -169,19 +192,26 @@ impl FlyoutState {
             cal_month: mon,
             cal_zoom: CalendarZoom::Month,
             volume_dragging: false,
+            vu_smoothed: 0.0,
+            selected_wifi_ssid: None,
+            wifi_password_mode: false,
+            wifi_password_buf: String::new(),
         }
     }
 
     pub fn toggle(&mut self, which: ActiveFlyout) {
         if self.active == Some(which) {
-            self.active = None;
-            self.volume_dragging = false;
+            self.close();
         } else {
+            self.reset_wifi_input();
             if which == ActiveFlyout::Clock {
                 let (_, _, _, y, m, _) = local_calendar_parts();
                 self.cal_year = y;
                 self.cal_month = m;
                 self.cal_zoom = CalendarZoom::Month;
+            }
+            if which != ActiveFlyout::Volume {
+                self.vu_smoothed = 0.0;
             }
             self.active = Some(which);
             self.volume_dragging = false;
@@ -191,6 +221,128 @@ impl FlyoutState {
     pub fn close(&mut self) {
         self.active = None;
         self.volume_dragging = false;
+        self.vu_smoothed = 0.0;
+        self.reset_wifi_input();
+    }
+
+    pub fn reset_wifi_input(&mut self) {
+        self.selected_wifi_ssid = None;
+        self.wifi_password_mode = false;
+        self.wifi_password_buf.clear();
+    }
+
+    /// Expand or collapse a Wi-Fi row in the Network flyout.
+    pub fn select_wifi_row(&mut self, ssid: &str, in_use: bool, secured: bool) {
+        if self.selected_wifi_ssid.as_deref() == Some(ssid) {
+            self.reset_wifi_input();
+        } else {
+            self.selected_wifi_ssid = Some(ssid.to_string());
+            self.wifi_password_buf.clear();
+            self.wifi_password_mode = !in_use && secured;
+        }
+    }
+
+    pub fn wifi_password_push(&mut self, ch: char) -> bool {
+        if !self.wifi_password_mode || ch.is_control() || self.wifi_password_buf.chars().count() >= 64 {
+            return false;
+        }
+        self.wifi_password_buf.push(ch);
+        true
+    }
+
+    pub fn wifi_password_backspace(&mut self) -> bool {
+        if !self.wifi_password_mode {
+            return false;
+        }
+        self.wifi_password_buf.pop().is_some()
+    }
+
+    pub fn wifi_password_cancel(&mut self) {
+        self.reset_wifi_input();
+    }
+
+    pub fn submit_wifi_password(&mut self) -> Option<(String, String)> {
+        if !self.wifi_password_mode {
+            return None;
+        }
+        let ssid = self.selected_wifi_ssid.take()?;
+        let pw = std::mem::take(&mut self.wifi_password_buf);
+        self.wifi_password_mode = false;
+        Some((ssid, pw))
+    }
+
+    /// Smooth PipeWire VU meter level (fast ~45ms attack, graceful ~280ms decay toward silence).
+    /// Returns `true` if the visible VU level changed enough to warrant repainting.
+    pub fn step_audio_vu(&mut self, target_peak: f32, muted: bool, dt_ms: f32) -> bool {
+        let target = if muted { 0.0 } else { target_peak.clamp(0.0, 1.0) };
+        let dt = dt_ms.clamp(0.0, 100.0);
+        let prev = self.vu_smoothed;
+        if target >= self.vu_smoothed {
+            let alpha = (dt / 45.0).clamp(0.0, 1.0);
+            self.vu_smoothed += (target - self.vu_smoothed) * alpha;
+        } else {
+            let alpha = (dt / 280.0).clamp(0.0, 1.0);
+            self.vu_smoothed += (target - self.vu_smoothed) * alpha;
+            if self.vu_smoothed < 0.004 && target <= 0.001 {
+                self.vu_smoothed = 0.0;
+            }
+        }
+        (self.vu_smoothed - prev).abs() > 0.004
+    }
+
+    fn compute_wifi_rows(&self, net: &NetworkState, panel_size: Size<i32, Logical>) -> Vec<WifiRowLayout> {
+        let mut rows = Vec::new();
+        let max_bottom = panel_size.h - 44;
+        let mut y = 122i32;
+        for w in net.wifi.iter().take(4) {
+            let expanded = self.selected_wifi_ssid.as_deref() == Some(w.ssid.as_str());
+            let show_pw = expanded && !w.in_use && w.secured && self.wifi_password_mode;
+            let row_h = if show_pw {
+                68
+            } else if expanded {
+                64
+            } else {
+                32
+            };
+            if y + row_h > max_bottom {
+                break;
+            }
+            let (password_box, action_btn) = if show_pw {
+                (
+                    Some(Rectangle::new(
+                        Point::from((24, y + 36)),
+                        Size::from(((panel_size.w - 134).max(80), 24)),
+                    )),
+                    Some(Rectangle::new(
+                        Point::from((panel_size.w - 104, y + 36)),
+                        Size::from((80, 24)),
+                    )),
+                )
+            } else if expanded {
+                (
+                    None,
+                    Some(Rectangle::new(
+                        Point::from((panel_size.w - 116, y + 34)),
+                        Size::from((92, 24)),
+                    )),
+                )
+            } else {
+                (None, None)
+            };
+            rows.push(WifiRowLayout {
+                ssid: w.ssid.clone(),
+                signal: w.signal,
+                in_use: w.in_use,
+                secured: w.secured,
+                expanded,
+                row_y: y,
+                row_h,
+                action_btn,
+                password_box,
+            });
+            y += row_h + 4;
+        }
+        rows
     }
 
     pub fn zoom_out_calendar(&mut self) {
@@ -259,10 +411,29 @@ impl FlyoutState {
                 if ly >= r.size.h - 36 {
                     return FlyoutAction::OpenNetworkCenter;
                 }
-                if ly >= 118 && ly < r.size.h - 42 {
-                    let idx = ((ly - 118) / 36) as usize;
-                    if let Some(w) = net.wifi.get(idx) {
-                        return FlyoutAction::ConnectWifi(w.ssid.clone());
+                let local_pt = Point::from((lx, ly));
+                for row in self.compute_wifi_rows(net, r.size) {
+                    if ly >= row.row_y && ly < row.row_y + row.row_h {
+                        if let Some(btn) = row.action_btn {
+                            if btn.contains(local_pt) {
+                                if row.in_use {
+                                    return FlyoutAction::DisconnectWifi(row.ssid);
+                                }
+                                if row.secured {
+                                    return FlyoutAction::ConnectWifiWithPassword(
+                                        row.ssid,
+                                        self.wifi_password_buf.clone(),
+                                    );
+                                }
+                                return FlyoutAction::ConnectWifi(row.ssid);
+                            }
+                        }
+                        if let Some(pw_box) = row.password_box {
+                            if pw_box.contains(local_pt) {
+                                return FlyoutAction::InsideFlyout;
+                            }
+                        }
+                        return FlyoutAction::SelectWifiRow(row.ssid);
                     }
                 }
                 FlyoutAction::InsideFlyout
@@ -391,9 +562,32 @@ impl FlyoutRenderer {
         let which = flyout.active?;
         let sz = which.panel_size();
         let (hh, mm, ss, cur_y, cur_m, cur_d) = local_calendar_parts();
+        let effective_peak = if audio.muted {
+            0.0
+        } else {
+            flyout.vu_smoothed.max(audio.peak_level).clamp(0.0, 1.0)
+        };
+        let peak_bucket = (effective_peak * 40.0).round() as u32;
         let sig = match which {
-            ActiveFlyout::Volume => format!("vol|{}|{}|{}|{}", audio.volume_pct, audio.muted as u8, audio.sink_name, lang.code()),
-            ActiveFlyout::Network => format!("net|{}|{}|{}|{}|{}", net.connected as u8, net.active_name, net.conn_type, net.wifi.len(), lang.code()),
+            ActiveFlyout::Volume => format!(
+                "vol|{}|{}|{}|{}|{}",
+                audio.volume_pct,
+                audio.muted as u8,
+                audio.sink_name,
+                peak_bucket,
+                lang.code()
+            ),
+            ActiveFlyout::Network => format!(
+                "net|{}|{}|{}|{}|{:?}|{}|{}|{}",
+                net.connected as u8,
+                net.active_name,
+                net.conn_type,
+                net.wifi.len(),
+                flyout.selected_wifi_ssid,
+                flyout.wifi_password_mode as u8,
+                flyout.wifi_password_buf.chars().count(),
+                lang.code()
+            ),
             ActiveFlyout::Clock => format!("clk|{}:{}:{}|{}-{}|{:?}|{}-{}-{}|{}", hh, mm, ss, flyout.cal_year, flyout.cal_month, flyout.cal_zoom, cur_y, cur_m, cur_d, lang.code()),
             ActiveFlyout::Power => format!("pwr|{}|{}|{}|{}|{}|{}", power.has_battery as u8, power.on_ac as u8, power.battery_pct, power.profile, history.len(), lang.code()),
             ActiveFlyout::TrayOverflow => format!("sni|{}|{}", sni.len(), lang.code()),
@@ -435,15 +629,17 @@ impl FlyoutRenderer {
                     let frac = if audio.muted { 0.0 } else { (audio.volume_pct.min(100) as f64) / 100.0 };
                     let thumb_y = bot_y - (bot_y - top_y) * frac;
                     if frac > 0.01 {
-                        // TB2-27: Real-time green Win7 VU peak meter bar inside the recessed groove!
-                        let vu_frac = (frac * (0.68 + 0.16 * ((ss as f64 * 1.7).sin().abs()))).clamp(0.05, frac);
-                        let vu_y = bot_y - (bot_y - top_y) * vu_frac;
+                        // Track 1A: Real PipeWire peak VU meter inside the recessed groove (with smooth decay to 0 when silent)
                         path_rounded_rect(f, cr, cx - 2.5, thumb_y, 5.0, bot_y - thumb_y, 2.0);
                         (f.set_rgba)(cr, 0.16, 0.60, 0.94, 0.50);
                         (f.fill)(cr);
-                        path_rounded_rect(f, cr, cx - 2.0, vu_y, 4.0, bot_y - vu_y, 1.5);
-                        (f.set_rgba)(cr, 0.22, 0.80, 0.28, 0.94);
-                        (f.fill)(cr);
+                        let vu_frac = (frac * (effective_peak as f64)).clamp(0.0, frac);
+                        if vu_frac > 0.008 {
+                            let vu_y = bot_y - (bot_y - top_y) * vu_frac;
+                            path_rounded_rect(f, cr, cx - 2.0, vu_y, 4.0, bot_y - vu_y, 1.5);
+                            (f.set_rgba)(cr, 0.22, 0.80, 0.28, 0.94);
+                            (f.fill)(cr);
+                        }
                     }
                     // Tick marks
                     (f.set_rgba)(cr, 0.56, 0.64, 0.72, 0.80);
@@ -492,21 +688,112 @@ impl FlyoutRenderer {
                     draw_pango_text(f, cr, t(lang, if net.connected { "flyout.network.connected" } else { "flyout.network.disconnected" }), "Segoe UI, Microsoft YaHei, Sans 8.4", 52.0, 72.0, sz.w - 76, (0.28, 0.40, 0.54, 0.95));
 
                     draw_pango_text(f, cr, t(lang, "flyout.network.wifi"), "Segoe UI, Microsoft YaHei, Sans Bold 8.8", 18.0, 102.0, sz.w - 36, (0.18, 0.34, 0.52, 0.95));
-                    for (i, w) in net.wifi.iter().take(4).enumerate() {
-                        let ry = 122.0 + (i as f64) * 36.0;
-                        path_rounded_rect(f, cr, 16.0, ry, sz.w as f64 - 32.0, 32.0, 3.0);
-                        (f.set_rgba)(cr, if w.in_use { 0.84 } else { 0.96 }, if w.in_use { 0.93 } else { 0.97 }, 1.0, 0.95);
+                    for row in flyout.compute_wifi_rows(net, sz) {
+                        let ry = row.row_y as f64;
+                        let rh = row.row_h as f64;
+                        path_rounded_rect(f, cr, 16.0, ry, sz.w as f64 - 32.0, rh, 3.0);
+                        if row.expanded {
+                            (f.set_rgba)(cr, 0.86, 0.94, 1.0, 0.97);
+                        } else if row.in_use {
+                            (f.set_rgba)(cr, 0.88, 0.95, 1.0, 0.95);
+                        } else {
+                            (f.set_rgba)(cr, 0.96, 0.975, 1.0, 0.95);
+                        }
                         (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.72, 0.82, 0.92, 0.88);
+                        (f.set_rgba)(
+                            cr,
+                            if row.expanded { 0.42 } else { 0.72 },
+                            if row.expanded { 0.68 } else { 0.82 },
+                            if row.expanded { 0.94 } else { 0.92 },
+                            0.92,
+                        );
+                        (f.set_lw)(cr, 1.0);
                         (f.stroke)(cr);
-                        draw_pango_text(f, cr, &w.ssid, "Segoe UI, Microsoft YaHei, Sans 9.0", 26.0, ry + 7.0, sz.w - 110, (0.08, 0.14, 0.22, 0.98));
+                        let ssid_display = if row.secured && !row.in_use {
+                            format!("🔒 {}", row.ssid)
+                        } else {
+                            row.ssid.clone()
+                        };
+                        draw_pango_text(f, cr, &ssid_display, "Segoe UI, Microsoft YaHei, Sans 9.0", 26.0, ry + 7.0, sz.w - 110, (0.08, 0.14, 0.22, 0.98));
                         // 4 signal bars on right
-                        let bars = ((w.signal + 20) / 25).clamp(1, 4);
+                        let bars = ((row.signal + 20) / 25).clamp(1, 4);
                         for b in 0..4u32 {
                             let bh = 4.0 + (b as f64) * 3.0;
                             (f.rect)(cr, sz.w as f64 - 46.0 + (b as f64) * 5.0, ry + 23.0 - bh, 3.5, bh);
                             (f.set_rgba)(cr, 0.16, 0.66, 0.28, if b < bars { 0.95 } else { 0.25 });
                             (f.fill)(cr);
+                        }
+                        if let Some(pw_box) = row.password_box {
+                            path_rounded_rect(
+                                f,
+                                cr,
+                                pw_box.loc.x as f64,
+                                pw_box.loc.y as f64,
+                                pw_box.size.w as f64,
+                                pw_box.size.h as f64,
+                                2.5,
+                            );
+                            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.98);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.34, 0.58, 0.84, 0.95);
+                            (f.set_lw)(cr, 1.1);
+                            (f.stroke)(cr);
+                            if flyout.wifi_password_buf.is_empty() {
+                                draw_pango_text(
+                                    f,
+                                    cr,
+                                    t(lang, "flyout.network.password_placeholder"),
+                                    "Segoe UI, Microsoft YaHei, Sans Italic 8.2",
+                                    pw_box.loc.x as f64 + 6.0,
+                                    pw_box.loc.y as f64 + 4.0,
+                                    pw_box.size.w - 12,
+                                    (0.45, 0.52, 0.60, 0.92),
+                                );
+                            } else {
+                                let dots: String = "•".repeat(flyout.wifi_password_buf.chars().count()) + "|";
+                                draw_pango_text(
+                                    f,
+                                    cr,
+                                    &dots,
+                                    "Segoe UI, Sans 8.8",
+                                    pw_box.loc.x as f64 + 6.0,
+                                    pw_box.loc.y as f64 + 4.0,
+                                    pw_box.size.w - 12,
+                                    (0.08, 0.12, 0.18, 0.98),
+                                );
+                            }
+                        }
+                        if let Some(btn) = row.action_btn {
+                            path_rounded_rect(
+                                f,
+                                cr,
+                                btn.loc.x as f64,
+                                btn.loc.y as f64,
+                                btn.size.w as f64,
+                                btn.size.h as f64,
+                                3.0,
+                            );
+                            (f.set_rgba)(cr, 0.92, 0.96, 1.0, 0.98);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.36, 0.58, 0.82, 0.95);
+                            (f.set_lw)(cr, 1.0);
+                            (f.stroke)(cr);
+                            let lbl_key = if row.in_use {
+                                "flyout.network.disconnect"
+                            } else {
+                                "flyout.network.connect"
+                            };
+                            draw_pango_aligned(
+                                f,
+                                cr,
+                                t(lang, lbl_key),
+                                "Segoe UI, Microsoft YaHei, Sans 8.4",
+                                btn.loc.x as f64,
+                                btn.loc.y as f64 + 4.0,
+                                btn.size.w,
+                                1,
+                                (0.06, 0.24, 0.48, 0.98),
+                            );
                         }
                     }
 
@@ -900,7 +1187,16 @@ mod tests {
         let nr = ActiveFlyout::Network.panel_rect(out, 50, TaskbarEdge::Bottom);
         assert_eq!(
             fl.hit_test(Point::from(((nr.loc.x + 60) as f64, (nr.loc.y + 130) as f64)), out, 50, TaskbarEdge::Bottom, &net, &[]),
-            FlyoutAction::ConnectWifi("Office5G".into())
+            FlyoutAction::SelectWifiRow("Office5G".into())
+        );
+        fl.select_wifi_row("Office5G", false, true);
+        assert!(fl.wifi_password_mode);
+        assert!(fl.wifi_password_push('s'));
+        assert!(fl.wifi_password_push('e'));
+        assert!(fl.wifi_password_push('c'));
+        assert_eq!(
+            fl.hit_test(Point::from(((nr.loc.x + nr.size.w - 60) as f64, (nr.loc.y + 168) as f64)), out, 50, TaskbarEdge::Bottom, &net, &[]),
+            FlyoutAction::ConnectWifiWithPassword("Office5G".into(), "sec".into())
         );
 
         fl.toggle(ActiveFlyout::Power);
@@ -944,5 +1240,71 @@ mod tests {
         let rr = ActiveFlyout::Clock.panel_rect(out, 68, TaskbarEdge::Right);
         assert!(rl.loc.x >= 68);
         assert!(rr.loc.x + rr.size.w <= out.w - 68);
+    }
+
+    #[test]
+    fn test_audio_vu_smoothing_and_network_disconnect_passphrase_state_machine() {
+        let mut fl = FlyoutState::new();
+        // Fast attack toward 0.85 peak
+        assert!(fl.step_audio_vu(0.85, false, 45.0));
+        assert!(fl.vu_smoothed > 0.80);
+        // Smooth decay toward 0.0 when silent
+        let before_decay = fl.vu_smoothed;
+        assert!(fl.step_audio_vu(0.0, false, 60.0));
+        assert!(fl.vu_smoothed < before_decay && fl.vu_smoothed > 0.40);
+        // Muted decays cleanly to 0.0
+        for _ in 0..30 {
+            fl.step_audio_vu(0.9, true, 50.0);
+        }
+        assert_eq!(fl.vu_smoothed, 0.0);
+
+        // Network flyout: active Wi-Fi row expands Disconnect button; secured row captures passphrase!
+        let out = Size::from((2560, 1440));
+        let mut net = NetworkState::default();
+        net.wifi = vec![
+            crate::shell::dbus_bridge::WifiNetwork {
+                ssid: "Home5G".into(),
+                signal: 95,
+                in_use: true,
+                secured: true,
+            },
+            crate::shell::dbus_bridge::WifiNetwork {
+                ssid: "GuestWPA".into(),
+                signal: 72,
+                in_use: false,
+                secured: true,
+            },
+        ];
+        fl.toggle(ActiveFlyout::Network);
+        let nr = ActiveFlyout::Network.panel_rect(out, 50, TaskbarEdge::Bottom);
+        // Click active Wi-Fi row -> SelectWifiRow -> expands Disconnect button (no password mode)
+        assert_eq!(
+            fl.hit_test(Point::from(((nr.loc.x + 60) as f64, (nr.loc.y + 132) as f64)), out, 50, TaskbarEdge::Bottom, &net, &[]),
+            FlyoutAction::SelectWifiRow("Home5G".into())
+        );
+        fl.select_wifi_row("Home5G", true, true);
+        assert!(!fl.wifi_password_mode);
+        assert_eq!(
+            fl.hit_test(Point::from(((nr.loc.x + nr.size.w - 60) as f64, (nr.loc.y + 166) as f64)), out, 50, TaskbarEdge::Bottom, &net, &[]),
+            FlyoutAction::DisconnectWifi("Home5G".into())
+        );
+
+        // Select secured uncached SSID -> inline passphrase push/backspace/submit/cancel
+        fl.select_wifi_row("GuestWPA", false, true);
+        assert!(fl.wifi_password_mode);
+        assert!(fl.wifi_password_push('a'));
+        assert!(fl.wifi_password_push('b'));
+        assert!(fl.wifi_password_push('c'));
+        assert!(fl.wifi_password_backspace());
+        assert_eq!(fl.wifi_password_buf, "ab");
+        assert_eq!(fl.submit_wifi_password(), Some(("GuestWPA".into(), "ab".into())));
+        assert!(!fl.wifi_password_mode);
+        assert!(fl.selected_wifi_ssid.is_none());
+
+        fl.select_wifi_row("GuestWPA", false, true);
+        fl.wifi_password_push('x');
+        fl.wifi_password_cancel();
+        assert!(!fl.wifi_password_mode);
+        assert!(fl.wifi_password_buf.is_empty());
     }
 }

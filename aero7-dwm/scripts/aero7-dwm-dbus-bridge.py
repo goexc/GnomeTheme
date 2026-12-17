@@ -24,8 +24,10 @@ CRITICAL COEXISTENCE REDLINE:
 from __future__ import annotations
 
 import argparse
+import array
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -72,6 +74,13 @@ DEFAULT_PLATFORM_PROFILE_CHOICES_PATH = "/sys/firmware/acpi/platform_profile_cho
 DEFAULT_POLL_INTERVAL_S = 2.5
 DEFAULT_CONNECT_TIMEOUT_S = 15.0
 MAX_NDJSON_LINE_BYTES = 262_144  # 256 KiB safety cap
+
+VU_SAMPLE_RATE = 8000
+VU_CHANNELS = 1
+VU_CHUNK_MS = 80
+VU_CHUNK_BYTES = (VU_SAMPLE_RATE * VU_CHANNELS * VU_CHUNK_MS // 1000) * 2  # 1280 bytes (~80ms s16le)
+VU_MIN_EMIT_INTERVAL_S = 0.075  # ~12-13 Hz emission ceiling
+VU_DELTA_THRESHOLD = 0.015
 
 SNI_BUS_NAME = "org.kde.StatusNotifierWatcher"
 SNI_OBJECT_PATH = "/StatusNotifierWatcher"
@@ -275,6 +284,72 @@ def parse_wpctl_inspect_sink_name(output: str, default: str = "Built-in Audio") 
         if key in found:
             return found[key]
     return default
+
+
+def compute_pcm16_peak(raw_bytes: bytes) -> float:
+    """
+    Compute normalized RMS audio level in [0.0, 1.0] from mono signed 16-bit
+    little-endian PCM bytes (`s16le`). Pure Python stdlib (`array` + `math`).
+    """
+    usable = len(raw_bytes) & ~1
+    if usable <= 0:
+        return 0.0
+    samples = array.array("h")
+    samples.frombytes(raw_bytes[:usable])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    count = len(samples)
+    if count == 0:
+        return 0.0
+    sum_sq = sum(s * s for s in samples)
+    rms = math.sqrt(sum_sq / count) / 32768.0
+    if rms <= 0.0:
+        return 0.0
+    if rms >= 1.0:
+        return 1.0
+    return rms
+
+
+def build_vu_capture_commands(
+    *,
+    pw_cat_bin: str | None = None,
+    parec_bin: str | None = None,
+) -> list[list[str]]:
+    """
+    Return prioritized PipeWire / PulseAudio sink-monitor PCM capture commands
+    discovered via `shutil.which` (or explicit overrides for testing).
+    """
+    cmds: list[list[str]] = []
+    resolved_pw = pw_cat_bin if pw_cat_bin is not None else shutil.which("pw-cat")
+    if resolved_pw:
+        cmds.append(
+            [
+                resolved_pw,
+                "--record",
+                "--target",
+                "@DEFAULT_AUDIO_SINK@",
+                "--format",
+                "s16",
+                "--rate",
+                str(VU_SAMPLE_RATE),
+                "--channels",
+                str(VU_CHANNELS),
+                "-",
+            ]
+        )
+    resolved_parec = parec_bin if parec_bin is not None else shutil.which("parec")
+    if resolved_parec:
+        cmds.append(
+            [
+                resolved_parec,
+                "--format=s16le",
+                f"--rate={VU_SAMPLE_RATE}",
+                f"--channels={VU_CHANNELS}",
+                "-d",
+                "@DEFAULT_SINK@.monitor",
+            ]
+        )
+    return cmds
 
 
 def _split_nmcli_terse_line(line: str) -> list[str]:
@@ -1141,6 +1216,7 @@ class BridgeProtocolDispatcher:
         get_mpris: Callable[[], dict[str, Any]] | None = None,
         mpris_action: Callable[[str, str], bool] | None = None,
         play_sound: Callable[[str], bool] | None = None,
+        set_vu_monitoring: Callable[[bool], None] | None = None,
         get_settings: Callable[[], dict[str, Any] | None] | None = None,
         notifications: NotificationStore | None = None,
         on_emit: Callable[[dict[str, Any]], None] | None = None,
@@ -1159,6 +1235,7 @@ class BridgeProtocolDispatcher:
         self._get_mpris = get_mpris or self._default_mpris
         self._mpris_action = mpris_action or (lambda _bus, _act: False)
         self._play_sound = play_sound or (lambda _ev: False)
+        self._set_vu_monitoring = set_vu_monitoring or (lambda _enabled: None)
         self._get_settings = get_settings
         self.notifications = notifications or NotificationStore()
         self._on_emit = on_emit
@@ -1207,12 +1284,12 @@ class BridgeProtocolDispatcher:
         Emit an event dict via `on_emit`. When `force=False`, suppresses
         duplicate payloads matching the last emitted event of the same `type`.
         """
-        ev_type = str(payload.get("type") or "")
+        ev_type = str(payload.get("type") or payload.get("event") or "")
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         with self._emit_lock:
             if not force and ev_type and self._last_sent.get(ev_type) == serialized:
                 return False
-            if ev_type and ev_type != "notification":
+            if ev_type and ev_type not in ("notification", "audio_peak"):
                 self._last_sent[ev_type] = serialized
             emitter = self._on_emit
 
@@ -1382,6 +1459,30 @@ class BridgeProtocolDispatcher:
                     LOG.warning("play_sound(%r) failed: %s", event_name, exc)
             return []
 
+        if cmd == "set_vu_monitoring":
+            raw_enabled = cmd_obj.get("enabled")
+            if isinstance(raw_enabled, bool):
+                enabled = raw_enabled
+            elif isinstance(raw_enabled, (int, float)):
+                enabled = bool(raw_enabled)
+            elif isinstance(raw_enabled, str):
+                low = raw_enabled.strip().lower()
+                if low in ("1", "true", "yes", "on"):
+                    enabled = True
+                elif low in ("0", "false", "no", "off"):
+                    enabled = False
+                else:
+                    LOG.warning("Invalid set_vu_monitoring payload: %r", cmd_obj)
+                    return []
+            else:
+                LOG.warning("Invalid set_vu_monitoring payload: %r", cmd_obj)
+                return []
+            try:
+                self._set_vu_monitoring(enabled)
+            except Exception as exc:
+                LOG.warning("set_vu_monitoring(%r) failed: %s", enabled, exc)
+            return []
+
         if cmd == "close_notification":
             try:
                 nid = int(cmd_obj.get("id", 0))
@@ -1394,6 +1495,10 @@ class BridgeProtocolDispatcher:
 
         if cmd == "quit":
             self.quit_requested = True
+            try:
+                self._set_vu_monitoring(False)
+            except Exception as exc:
+                LOG.debug("set_vu_monitoring(False) during quit failed: %s", exc)
             if self._on_quit is not None:
                 self._on_quit()
             return []
@@ -1721,6 +1826,236 @@ class SystemBridgeBackend:
         except OSError as exc:
             LOG.debug("canberra-gtk-play launch failed: %s", exc)
             return False
+
+
+class AudioVuMonitor:
+    """
+    On-demand PipeWire / PulseAudio default-sink monitor VU peak meter
+    aligned with Windows 7 `IAudioMeterInformation`.
+
+    Invariants:
+      - Zero background threads & zero subprocesses when disabled (`enabled=False`).
+      - When enabled, streams mono 8kHz s16le PCM in ~80ms chunks (~12Hz) and
+        emits `{"type": "audio_peak", "event": "audio_peak", "peak": <float>}`
+        only when the peak changes meaningfully (`>= 0.015` delta) or decays to `0.0`.
+      - Terminates and reaps the monitor child subprocess immediately on disable
+        or bridge exit (zero zombie/orphan processes).
+    """
+
+    def __init__(
+        self,
+        on_peak: Callable[[dict[str, Any]], None] | None = None,
+        *,
+        command_resolver: Callable[[], list[list[str]]] | None = None,
+        popen_factory: Callable[..., subprocess.Popen[bytes]] | None = None,
+        chunk_bytes: int = VU_CHUNK_BYTES,
+        delta_threshold: float = VU_DELTA_THRESHOLD,
+        min_emit_interval_s: float = VU_MIN_EMIT_INTERVAL_S,
+    ) -> None:
+        self._on_peak = on_peak
+        self._command_resolver = command_resolver or build_vu_capture_commands
+        self._popen_factory = popen_factory or subprocess.Popen
+        self._chunk_bytes = max(2, int(chunk_bytes) & ~1)
+        self._delta_threshold = max(0.0, float(delta_threshold))
+        self._min_emit_interval_s = max(0.0, float(min_emit_interval_s))
+
+        self._lock = threading.Lock()
+        self._enabled = False
+        self._stop_event = threading.Event()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._thread: threading.Thread | None = None
+        self._last_emitted_peak: float = 0.0
+
+    @property
+    def enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
+
+    def set_callback(self, on_peak: Callable[[dict[str, Any]], None] | None) -> None:
+        with self._lock:
+            self._on_peak = on_peak
+
+    def set_enabled(self, enabled: bool) -> None:
+        if enabled:
+            self.start()
+        else:
+            self.stop()
+
+    def start(self) -> None:
+        with self._lock:
+            if self._enabled:
+                return
+            self._enabled = True
+            self._stop_event = threading.Event()
+            self._last_emitted_peak = 0.0
+            stop_ev = self._stop_event
+            thread = threading.Thread(
+                target=self._worker_loop,
+                args=(stop_ev,),
+                name="audio-vu-monitor",
+                daemon=True,
+            )
+            self._thread = thread
+            thread.start()
+
+    def stop(self) -> None:
+        with self._lock:
+            was_enabled = self._enabled
+            had_nonzero = self._last_emitted_peak > 0.0
+            self._enabled = False
+            self._last_emitted_peak = 0.0
+            self._stop_event.set()
+            proc = self._proc
+            self._proc = None
+            thread = self._thread
+            self._thread = None
+            cb = self._on_peak
+
+        if proc is not None:
+            self._terminate_and_reap(proc)
+
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+
+        # Defensive sweep in case a spawn raced with stop()
+        with self._lock:
+            stray = self._proc
+            self._proc = None
+        if stray is not None:
+            self._terminate_and_reap(stray)
+
+        if was_enabled and had_nonzero and cb is not None:
+            try:
+                cb({"type": "audio_peak", "event": "audio_peak", "peak": 0.0})
+            except Exception as exc:
+                LOG.debug("Failed to emit zero-decay audio_peak on stop: %s", exc)
+
+    @staticmethod
+    def _terminate_and_reap(proc: subprocess.Popen[bytes]) -> None:
+        stdout = getattr(proc, "stdout", None)
+        if stdout is not None:
+            try:
+                stdout.close()
+            except Exception:
+                pass
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+            else:
+                try:
+                    proc.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    pass
+        except (OSError, ProcessLookupError) as exc:
+            LOG.debug("VU subprocess cleanup ignored: %s", exc)
+
+    @staticmethod
+    def _read_chunk(stdout: Any, size: int, stop_ev: threading.Event) -> bytes:
+        buf = bytearray()
+        while len(buf) < size and not stop_ev.is_set():
+            try:
+                part = stdout.read(size - len(buf))
+            except (OSError, ValueError):
+                break
+            if not part:
+                break
+            buf.extend(part)
+        return bytes(buf)
+
+    def _emit_peak_if_needed(self, peak: float, last_emit_ts: float, now_ts: float) -> float:
+        rounded = round(max(0.0, min(1.0, float(peak))), 4)
+        with self._lock:
+            if not self._enabled:
+                return last_emit_ts
+            last_val = self._last_emitted_peak
+            delta = abs(rounded - last_val)
+            is_decay_to_zero = rounded == 0.0 and last_val > 0.0
+            if delta < self._delta_threshold and not is_decay_to_zero:
+                return last_emit_ts
+            if (
+                not is_decay_to_zero
+                and self._min_emit_interval_s > 0.0
+                and last_emit_ts > 0.0
+                and (now_ts - last_emit_ts) < self._min_emit_interval_s
+            ):
+                return last_emit_ts
+            self._last_emitted_peak = rounded
+            cb = self._on_peak
+        if cb is not None:
+            try:
+                cb({"type": "audio_peak", "event": "audio_peak", "peak": rounded})
+            except Exception as exc:
+                LOG.debug("Failed to emit audio_peak: %s", exc)
+        return now_ts
+
+    def _worker_loop(self, stop_ev: threading.Event) -> None:
+        try:
+            commands = self._command_resolver()
+        except Exception as exc:
+            LOG.warning("Audio VU command discovery failed: %s", exc)
+            commands = []
+        if not commands:
+            LOG.debug("Neither pw-cat nor parec available; audio VU monitoring inactive")
+            return
+
+        last_emit_ts = 0.0
+        for cmd in commands:
+            if stop_ev.is_set():
+                break
+            proc: subprocess.Popen[bytes] | None = None
+            got_any_audio = False
+            try:
+                proc = self._popen_factory(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                LOG.debug("Failed to launch VU monitor %r: %s", cmd[0], exc)
+                continue
+
+            with self._lock:
+                if stop_ev.is_set() or not self._enabled:
+                    self._proc = None
+                    should_abort = True
+                else:
+                    self._proc = proc
+                    should_abort = False
+
+            if should_abort:
+                self._terminate_and_reap(proc)
+                break
+
+            try:
+                stdout = proc.stdout
+                if stdout is None:
+                    continue
+                while not stop_ev.is_set():
+                    raw = self._read_chunk(stdout, self._chunk_bytes, stop_ev)
+                    if not raw:
+                        break
+                    got_any_audio = True
+                    peak = compute_pcm16_peak(raw)
+                    last_emit_ts = self._emit_peak_if_needed(
+                        peak, last_emit_ts, time.monotonic()
+                    )
+            finally:
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                self._terminate_and_reap(proc)
+
+            if got_any_audio or stop_ev.is_set():
+                break
 
 
 # ---------------------------------------------------------------------------
@@ -2495,6 +2830,7 @@ def run_daemon(
             disp.emit_event(ev, force=False)
 
     gsettings_watcher = GSettingsBridgeWatcher(on_changed=_on_settings_changed)
+    vu_monitor = AudioVuMonitor()
 
     dispatcher = BridgeProtocolDispatcher(
         get_audio=system_backend.get_audio,
@@ -2510,11 +2846,13 @@ def run_daemon(
         get_mpris=dbus_service.get_mpris_state,
         mpris_action=dbus_service.invoke_mpris_action,
         play_sound=system_backend.play_sound,
+        set_vu_monitoring=vu_monitor.set_enabled,
         get_settings=gsettings_watcher.snapshot_event if HAS_GIO else None,
         notifications=notifications,
         on_quit=_request_shutdown,
     )
     dispatcher_ref[0] = dispatcher
+    vu_monitor.set_callback(lambda ev: dispatcher.emit_event(ev, force=True))
 
     # Forward every D-Bus Notify(...) immediately to compositor over NDJSON
     notifications.set_callbacks(
@@ -2563,9 +2901,11 @@ def run_daemon(
                 pass
     finally:
         stop_event.set()
+        vu_monitor.stop()
         transport.close()
         gsettings_watcher.stop()
         dbus_service.stop()
+        system_backend._reap_spawned()
         sock_thread.join(timeout=1.0)
         poll_thread.join(timeout=1.0)
 

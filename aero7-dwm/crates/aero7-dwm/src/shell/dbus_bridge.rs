@@ -18,6 +18,8 @@ pub struct AudioState {
     pub volume_pct: u32,
     pub muted: bool,
     pub sink_name: String,
+    /// Real-time PipeWire audio peak level (`0.0..=1.0`) streamed while Volume flyout is open.
+    pub peak_level: f32,
 }
 
 impl Default for AudioState {
@@ -26,6 +28,7 @@ impl Default for AudioState {
             volume_pct: 65,
             muted: false,
             sink_name: "Built-in Audio".to_string(),
+            peak_level: 0.0,
         }
     }
 }
@@ -44,6 +47,7 @@ pub struct NetworkState {
     pub connected: bool,
     pub conn_type: String,
     pub active_name: String,
+    pub active_iface: String,
     pub wifi: Vec<WifiNetwork>,
 }
 
@@ -53,6 +57,7 @@ impl Default for NetworkState {
             connected: true,
             conn_type: "ethernet".to_string(),
             active_name: "Wired Ethernet".to_string(),
+            active_iface: String::new(),
             wifi: Vec::new(),
         }
     }
@@ -312,9 +317,29 @@ impl DbusBridgeRuntime {
         self.queue_json("{\"cmd\":\"toggle_mute\"}".to_string());
     }
 
+    pub fn send_set_vu_monitoring(&mut self, enabled: bool) {
+        if !enabled {
+            self.audio.peak_level = 0.0;
+        }
+        let flag = if enabled { "true" } else { "false" };
+        self.queue_json(format!("{{\"cmd\":\"set_vu_monitoring\",\"enabled\":{flag}}}"));
+    }
+
     pub fn send_wifi_connect(&mut self, ssid: &str) {
-        let esc = json_escape(ssid);
-        self.queue_json(format!("{{\"cmd\":\"wifi_connect\",\"ssid\":\"{esc}\"}}"));
+        self.send_wifi_connect_with_password(ssid, "");
+    }
+
+    pub fn send_wifi_connect_with_password(&mut self, ssid: &str, password: &str) {
+        let es = json_escape(ssid);
+        let ep = json_escape(password);
+        self.queue_json(format!(
+            "{{\"cmd\":\"wifi_connect\",\"ssid\":\"{es}\",\"password\":\"{ep}\"}}"
+        ));
+    }
+
+    pub fn send_wifi_disconnect(&mut self, iface: &str) {
+        let ei = json_escape(iface);
+        self.queue_json(format!("{{\"cmd\":\"wifi_disconnect\",\"iface\":\"{ei}\"}}"));
     }
 
     pub fn send_set_power_profile(&mut self, profile: &str) {
@@ -440,7 +465,11 @@ impl DbusBridgeRuntime {
         let Some(JsonVal::Obj(map)) = parse_json(line) else {
             return false;
         };
-        let Some(kind) = map.get("type").and_then(JsonVal::as_str) else {
+        let Some(kind) = map
+            .get("type")
+            .or_else(|| map.get("event"))
+            .and_then(JsonVal::as_str)
+        else {
             return false;
         };
         match kind {
@@ -453,9 +482,21 @@ impl DbusBridgeRuntime {
                         .and_then(JsonVal::as_str)
                         .unwrap_or("Built-in Audio")
                         .to_string(),
+                    peak_level: self.audio.peak_level,
                 };
                 if next != self.audio {
                     self.audio = next;
+                    return true;
+                }
+            }
+            "audio_peak" => {
+                let peak = map
+                    .get("peak")
+                    .and_then(JsonVal::as_f64)
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0) as f32;
+                if (peak - self.audio.peak_level).abs() > 0.005 {
+                    self.audio.peak_level = peak;
                     return true;
                 }
             }
@@ -480,6 +521,12 @@ impl DbusBridgeRuntime {
                     connected: map.get("connected").and_then(JsonVal::as_bool).unwrap_or(false),
                     conn_type: map.get("conn_type").and_then(JsonVal::as_str).unwrap_or("ethernet").to_string(),
                     active_name: map.get("active_name").and_then(JsonVal::as_str).unwrap_or("").to_string(),
+                    active_iface: map
+                        .get("iface")
+                        .or_else(|| map.get("active_iface"))
+                        .and_then(JsonVal::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     wifi,
                 };
                 if next != self.network {
@@ -956,5 +1003,41 @@ mod tests {
         assert!(mpris.matches_app("potplayer-linux", "potplayer-linux"));
         assert!(!mpris.matches_app("aero7-notepad", "aero7-notepad"));
         assert!(!mpris.matches_app("aero7-explorer", "aero7-explorer"));
+    }
+
+    #[test]
+    fn test_audio_peak_event_vu_monitoring_and_wifi_disconnect_passphrase_cmds() {
+        let mut rt = DbusBridgeRuntime::new_offline();
+        // Frozen Track 1B contract uses `"event":"audio_peak"`!
+        assert!(rt.apply_bridge_event_line(r#"{"event":"audio_peak","peak":0.74}"#));
+        assert!((rt.audio.peak_level - 0.74).abs() < 1e-4);
+
+        // Regular `"type":"audio"` update preserves live peak_level
+        assert!(rt.apply_bridge_event_line(
+            r#"{"type":"audio","volume_pct":70,"muted":false,"sink_name":"Line Out"}"#
+        ));
+        assert!((rt.audio.peak_level - 0.74).abs() < 1e-4);
+
+        // Disabling VU monitoring queues set_vu_monitoring(false) and resets peak_level
+        rt.send_set_vu_monitoring(true);
+        rt.send_set_vu_monitoring(false);
+        assert_eq!(rt.audio.peak_level, 0.0);
+        assert!(rt.outbox.iter().any(|l| l == r#"{"cmd":"set_vu_monitoring","enabled":true}"#));
+        assert!(rt.outbox.iter().any(|l| l == r#"{"cmd":"set_vu_monitoring","enabled":false}"#));
+
+        // Wi-Fi disconnect & password connect match frozen Track 1B contract
+        rt.send_wifi_disconnect("wlan0");
+        rt.send_wifi_connect_with_password("Studio5G", "s3cr3t\"pw");
+        assert!(rt.outbox.iter().any(|l| l == r#"{"cmd":"wifi_disconnect","iface":"wlan0"}"#));
+        assert!(rt
+            .outbox
+            .iter()
+            .any(|l| l == r#"{"cmd":"wifi_connect","ssid":"Studio5G","password":"s3cr3t\"pw"}"#));
+
+        // Network event parses active_iface cleanly
+        assert!(rt.apply_bridge_event_line(
+            r#"{"type":"network","connected":true,"conn_type":"wifi","active_name":"Studio5G","iface":"wlp3s0","wifi":[]}"#
+        ));
+        assert_eq!(rt.network.active_iface, "wlp3s0");
     }
 }

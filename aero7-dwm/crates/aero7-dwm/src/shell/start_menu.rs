@@ -562,6 +562,7 @@ pub enum StartMenuHit {
     LeftRow(usize),
     LeftJumpArrow(usize),
     JumpListItem(usize),
+    JumpListPinToggle(usize),
     ToggleAllPrograms,
     SearchBox,
     ClearSearch,
@@ -604,6 +605,7 @@ pub struct StartMenuState {
     pub active_jumplist_app: Option<usize>,
     pub active_jumplist_row: Option<usize>,
     pub active_jumplist_key: Option<String>,
+    pub jumplist_pinned_files: Vec<String>,
     pub jumplist_recent_files: Vec<String>,
     pub jumplist_tasks: Vec<JumpListTask>,
     /// 350ms hover dwell candidate on a left-column `▸` Jump List arrow.
@@ -643,6 +645,7 @@ impl StartMenuState {
             active_jumplist_app: None,
             active_jumplist_row: None,
             active_jumplist_key: None,
+            jumplist_pinned_files: Vec::new(),
             jumplist_recent_files: Vec::new(),
             jumplist_tasks: Vec::new(),
             jumplist_hover_candidate: None,
@@ -713,6 +716,7 @@ impl StartMenuState {
         self.active_jumplist_app = None;
         self.active_jumplist_row = None;
         self.active_jumplist_key = None;
+        self.jumplist_pinned_files.clear();
         self.jumplist_recent_files.clear();
         self.jumplist_tasks.clear();
         self.jumplist_hover_candidate = None;
@@ -720,6 +724,62 @@ impl StartMenuState {
         if self.focus_zone == StartMenuFocusZone::JumpList {
             self.focus_zone = StartMenuFocusZone::LeftList;
         }
+    }
+
+    /// Synchronize persistent pinned Jump List paths for the currently expanded Start Menu app.
+    pub fn set_jumplist_pinned_files(&mut self, pinned: Vec<String>) {
+        self.jumplist_pinned_files = pinned;
+        let max_total = self.compute_jumplist_file_rows().len() + self.jumplist_tasks.len();
+        if max_total == 0 {
+            self.selected_jumplist_idx = 0;
+        } else if self.selected_jumplist_idx >= max_total {
+            self.selected_jumplist_idx = max_total - 1;
+        }
+    }
+
+    /// Shared row geometry for the Start Menu Jump List file section (Pinned + Recent).
+    /// Each entry is `(jidx, y, is_pinned, path)` with `jidx < 6`.
+    /// When `jumplist_pinned_files` is empty, layout stays 100% identical to `y = 88 + j * 28`.
+    pub fn compute_jumplist_file_rows(&self) -> Vec<(usize, i32, bool, String)> {
+        let mut out = Vec::new();
+        if self.jumplist_pinned_files.is_empty() {
+            for (i, path) in self.jumplist_recent_files.iter().take(6).enumerate() {
+                let y = START_MENU_JUMPLIST_RECENT_Y0 + (i as i32) * START_MENU_JUMPLIST_ROW_STEP;
+                out.push((i, y, false, path.clone()));
+            }
+            return out;
+        }
+        let mut jidx = 0usize;
+        for path in self.jumplist_pinned_files.iter().take(3) {
+            let y = START_MENU_JUMPLIST_RECENT_Y0 + (jidx as i32) * START_MENU_JUMPLIST_ROW_STEP;
+            out.push((jidx, y, true, path.clone()));
+            jidx += 1;
+        }
+        let mut ry = START_MENU_JUMPLIST_RECENT_Y0
+            + (jidx as i32) * START_MENU_JUMPLIST_ROW_STEP
+            + 26;
+        for path in &self.jumplist_recent_files {
+            if jidx >= 6 || ry + 24 >= 266 {
+                break;
+            }
+            if self.jumplist_pinned_files.iter().any(|p| p == path) {
+                continue;
+            }
+            out.push((jidx, ry, false, path.clone()));
+            jidx += 1;
+            ry += START_MENU_JUMPLIST_ROW_STEP;
+        }
+        out
+    }
+
+    /// Resolve `(app_key, file_path)` for a clicked Jump List pin/unpin toggle button.
+    pub fn jumplist_pin_target(&self, jidx: usize) -> Option<(String, String)> {
+        let key = self.active_jumplist_key.clone()?;
+        let (_, _, _, path) = self
+            .compute_jumplist_file_rows()
+            .into_iter()
+            .find(|(idx, _, _, _)| *idx == jidx)?;
+        Some((key, path))
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -904,18 +964,24 @@ impl StartMenuState {
         }
     }
 
-    /// Resolve a clicked or keyboard-selected Jump List item (`0..6` = recent files, `6..` = tasks).
+    /// Resolve a clicked or keyboard-selected Jump List item (`0..6` = pinned/recent files, `6..` = tasks).
     pub fn activate_jumplist_item(
         &mut self,
         jidx: usize,
         elevated: bool,
     ) -> Option<Vec<String>> {
-        if let Some(path) = self.jumplist_recent_files.get(jidx).cloned() {
-            if let Some(key) = self.active_jumplist_key.clone() {
-                self.record_launch(&key);
+        if jidx < 6 {
+            if let Some((_, _, _, path)) = self
+                .compute_jumplist_file_rows()
+                .into_iter()
+                .find(|(idx, _, _, _)| *idx == jidx)
+            {
+                if let Some(key) = self.active_jumplist_key.clone() {
+                    self.record_launch(&key);
+                }
+                self.close_menu();
+                return Some(maybe_elevate_argv(vec!["xdg-open".into(), path], elevated));
             }
-            self.close_menu();
-            return Some(maybe_elevate_argv(vec!["xdg-open".into(), path], elevated));
         }
         let task_idx = jidx.checked_sub(6)?;
         let argv = self.jumplist_tasks.get(task_idx)?.argv.clone();
@@ -1338,7 +1404,7 @@ impl StartMenuState {
                 }
             }
             StartMenuFocusZone::JumpList => {
-                let total = self.jumplist_recent_files.len().min(6) + self.jumplist_tasks.len();
+                let total = self.compute_jumplist_file_rows().len() + self.jumplist_tasks.len();
                 if total > 0 {
                     let n = total as isize;
                     self.selected_jumplist_idx =
@@ -1495,11 +1561,11 @@ impl StartMenuState {
                 }
             }
             StartMenuFocusZone::JumpList => {
-                let recent_n = self.jumplist_recent_files.len().min(6);
-                let jidx = if self.selected_jumplist_idx < recent_n {
+                let file_n = self.compute_jumplist_file_rows().len();
+                let jidx = if self.selected_jumplist_idx < file_n {
                     self.selected_jumplist_idx
                 } else {
-                    6 + (self.selected_jumplist_idx - recent_n)
+                    6 + (self.selected_jumplist_idx - file_n)
                 };
                 if let Some(argv) = self.activate_jumplist_item(jidx, elevated) {
                     StartMenuActivation::Launch(argv)
@@ -1686,16 +1752,18 @@ pub fn hit_test_start_menu(
         }
         return StartMenuHit::SearchBox;
     }
-    // Right column: if Jump List overlay is active, hit-test its exact recent (`y=88+j*28`) and task (`y=302+k*28`) rows (SM2-07)
+    // Right column: if Jump List overlay is active, hit-test its pinned/recent file rows and task (`y=302+k*28`) rows (SM2-07)
     if (menu.active_jumplist_row.is_some() || menu.active_jumplist_app.is_some())
         && (272..=436).contains(&lx)
         && (56..=484).contains(&ly)
     {
-        let recent_count = menu.jumplist_recent_files.len().min(6);
-        let recent_end = START_MENU_JUMPLIST_RECENT_Y0 + (recent_count as i32) * START_MENU_JUMPLIST_ROW_STEP;
-        if ly >= START_MENU_JUMPLIST_RECENT_Y0 && ly < recent_end {
-            let jidx = ((ly - START_MENU_JUMPLIST_RECENT_Y0) / START_MENU_JUMPLIST_ROW_STEP) as usize;
-            return StartMenuHit::JumpListItem(jidx);
+        for (jidx, ry, _, _) in menu.compute_jumplist_file_rows() {
+            if ly >= ry && ly < ry + START_MENU_JUMPLIST_ROW_STEP {
+                if lx >= 404 {
+                    return StartMenuHit::JumpListPinToggle(jidx);
+                }
+                return StartMenuHit::JumpListItem(jidx);
+            }
         }
         let task_count = menu.jumplist_tasks.len().min(4) as i32;
         let task_end = START_MENU_JUMPLIST_TASK0_Y + task_count * START_MENU_JUMPLIST_ROW_STEP;
@@ -1756,7 +1824,11 @@ impl StartMenuRenderer {
             _ => 0,
         };
         let hov_jl: Option<usize> = match hovered_hit {
-            StartMenuHit::JumpListItem(idx) => Some(idx),
+            StartMenuHit::JumpListItem(idx) | StartMenuHit::JumpListPinToggle(idx) => Some(idx),
+            _ => None,
+        };
+        let hov_jl_pin: Option<usize> = match hovered_hit {
+            StartMenuHit::JumpListPinToggle(idx) => Some(idx),
             _ => None,
         };
         let kbd_shutdown: u8 = if menu.kbd_highlight_visible && menu.focus_zone == StartMenuFocusZone::Shutdown {
@@ -1771,23 +1843,25 @@ impl StartMenuRenderer {
             None
         };
         let eff_place = hovered_place.or(kbd_place);
-        let recent_n = menu.jumplist_recent_files.len().min(6);
+        let jl_file_rows = menu.compute_jumplist_file_rows();
+        let file_n = jl_file_rows.len();
         let kbd_jl: Option<usize> = if menu.kbd_highlight_visible && menu.focus_zone == StartMenuFocusZone::JumpList {
-            if menu.selected_jumplist_idx < recent_n {
+            if menu.selected_jumplist_idx < file_n {
                 Some(menu.selected_jumplist_idx)
             } else {
-                Some(6 + (menu.selected_jumplist_idx - recent_n))
+                Some(6 + (menu.selected_jumplist_idx - file_n))
             }
         } else {
             None
         };
         let eff_jl = hov_jl.or(kbd_jl);
         let sig = format!(
-            "{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{}|{}|{}|{}",
+            "{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
             hovered_row,
             eff_place,
             eff_shutdown,
             eff_jl,
+            hov_jl_pin,
             lang.code(),
             menu.all_programs_mode as u8,
             menu.expanded_category,
@@ -1801,6 +1875,7 @@ impl StartMenuRenderer {
             menu.morph_alpha,
             menu.active_jumplist_app,
             menu.active_jumplist_row,
+            menu.jumplist_pinned_files,
             menu.jumplist_recent_files.len(),
             menu.jumplist_tasks.len(),
             menu.mfu_counts.values().sum::<u64>(),
@@ -2164,19 +2239,47 @@ impl StartMenuRenderer {
                 (f.set_lw)(cr, 1.0);
                 (f.stroke)(cr);
 
+                let has_pinned = !menu.jumplist_pinned_files.is_empty();
                 draw_pango_text(
                     f,
                     cr,
-                    t(lang, "start.jumplist.recent"),
+                    t(
+                        lang,
+                        if has_pinned {
+                            "start.jumplist.pinned"
+                        } else {
+                            "start.jumplist.recent"
+                        },
+                    ),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
                     282.0,
                     64.0,
                     144,
                     (0.14, 0.34, 0.60, 0.96),
                 );
-                let mut jy = START_MENU_JUMPLIST_RECENT_Y0 as f64;
-                for (jidx, raw_path) in menu.jumplist_recent_files.iter().take(6).enumerate() {
-                    if eff_jl == Some(jidx) {
+                let mut drew_recent_subhdr = !has_pinned;
+                for (jidx, ry_i, is_pinned, raw_path) in &jl_file_rows {
+                    if !*is_pinned && !drew_recent_subhdr {
+                        drew_recent_subhdr = true;
+                        let hdr_y = (*ry_i - 22) as f64;
+                        (f.rect)(cr, 282.0, hdr_y - 3.0, 142.0, 1.0);
+                        (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.90);
+                        (f.fill)(cr);
+                        draw_pango_text(
+                            f,
+                            cr,
+                            t(lang, "start.jumplist.recent"),
+                            "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
+                            282.0,
+                            hdr_y,
+                            144,
+                            (0.14, 0.34, 0.60, 0.96),
+                        );
+                    }
+                    let jy = *ry_i as f64;
+                    let row_hov = eff_jl == Some(*jidx);
+                    let pin_hov = hov_jl_pin == Some(*jidx);
+                    if row_hov {
                         path_rounded_rect(f, cr, 278.0, jy - 3.0, 150.0, 24.0, 3.0);
                         (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
                         (f.fill_preserve)(cr);
@@ -2195,10 +2298,42 @@ impl StartMenuRenderer {
                         "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
                         284.0,
                         jy,
-                        140,
+                        118,
                         (0.10, 0.16, 0.24, 0.96),
                     );
-                    jy += START_MENU_JUMPLIST_ROW_STEP as f64;
+                    if *is_pinned || row_hov {
+                        if pin_hov {
+                            path_rounded_rect(f, cr, 405.0, jy - 2.0, 21.0, 22.0, 3.0);
+                            (f.set_rgba)(cr, 0.62, 0.82, 0.98, 0.90);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.24, 0.56, 0.88, 0.96);
+                            (f.set_lw)(cr, 1.0);
+                            (f.stroke)(cr);
+                        }
+                        let pcx = 415.5;
+                        let pcy = jy + 9.0;
+                        if *is_pinned {
+                            (f.set_rgba)(cr, 0.10, 0.42, 0.78, 0.96);
+                            (f.rect)(cr, pcx - 3.0, pcy - 5.0, 6.0, 4.0);
+                            (f.fill)(cr);
+                            (f.set_lw)(cr, 1.6);
+                            (f.move_to)(cr, pcx - 4.5, pcy - 1.0);
+                            (f.line_to)(cr, pcx + 4.5, pcy - 1.0);
+                            (f.move_to)(cr, pcx, pcy - 1.0);
+                            (f.line_to)(cr, pcx, pcy + 5.5);
+                            (f.stroke)(cr);
+                        } else {
+                            (f.set_rgba)(cr, 0.34, 0.46, 0.60, 0.86);
+                            (f.set_lw)(cr, 1.3);
+                            (f.rect)(cr, pcx - 2.5, pcy - 4.5, 5.0, 3.5);
+                            (f.stroke)(cr);
+                            (f.move_to)(cr, pcx - 4.0, pcy - 1.0);
+                            (f.line_to)(cr, pcx + 4.0, pcy - 1.0);
+                            (f.move_to)(cr, pcx, pcy - 1.0);
+                            (f.line_to)(cr, pcx, pcy + 4.5);
+                            (f.stroke)(cr);
+                        }
+                    }
                 }
                 (f.rect)(cr, 282.0, 266.0, 142.0, 1.0);
                 (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
@@ -2976,5 +3111,38 @@ Keywords=browser;internet;
         sm.selected_idx = 0;
         sm.move_selection(1, Lang::En);
         assert!(rows[sm.selected_idx].is_selectable());
+    }
+
+    #[test]
+    fn test_start_menu_jumplist_pinned_section_and_pin_toggle_hit() {
+        let mut sm = StartMenuState::new();
+        sm.apps_scanned = true;
+        sm.mfu_loaded = true;
+        sm.open = true;
+        sm.open_jumplist_for_pinned(0);
+        sm.jumplist_recent_files = vec![
+            "/home/d/alpha.txt".into(),
+            "/home/d/beta.txt".into(),
+        ];
+        sm.set_jumplist_pinned_files(vec!["/home/d/alpha.txt".into()]);
+
+        let file_rows = sm.compute_jumplist_file_rows();
+        assert_eq!(file_rows.len(), 2);
+        assert!(file_rows[0].2, "first row should be pinned");
+        assert_eq!(file_rows[0].3, "/home/d/alpha.txt");
+        assert!(!file_rows[1].2, "second row should be unpinned recent");
+        assert_eq!(file_rows[1].3, "/home/d/beta.txt");
+        // Recent row sits cleanly below Pinned row + subheader gap
+        assert!(file_rows[1].1 >= file_rows[0].1 + START_MENU_JUMPLIST_ROW_STEP + 20);
+
+        let out = Size::from((2560, 1440));
+        let r = start_menu_rect(out, 50, TaskbarEdge::Bottom);
+        let pin_click = Point::from(((r.loc.x + 414) as f64, (r.loc.y + file_rows[0].1 + 8) as f64));
+        assert_eq!(
+            hit_test_start_menu(pin_click, out, 50, TaskbarEdge::Bottom, &sm, Lang::En),
+            StartMenuHit::JumpListPinToggle(0)
+        );
+        let target = sm.jumplist_pin_target(0).unwrap();
+        assert_eq!(target.1, "/home/d/alpha.txt");
     }
 }

@@ -7,10 +7,10 @@
 //!     double-click launch, and Win7 right-click Desktop context menu.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::c_void,
-    path::PathBuf,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
 };
 
 use smithay::{
@@ -26,6 +26,7 @@ use crate::{
             ShellCairoFns, cleartype_dpi, draw_argb32_surface, draw_glass_text,
             render_to_memory_buffer,
         },
+        dbus_bridge::{JsonVal, json_escape, parse_json},
         i18n::{Lang, t},
         icon_theme::{load_theme_icon, mime_icon_for_filename},
         settings::{resolve_bin_command, user_home_dir},
@@ -66,7 +67,122 @@ pub struct DesktopIcon {
     pub is_shortcut: bool,
     pub col: i32,
     pub row: i32,
+    /// Free pixel top-left position used when both `align_to_grid` and `auto_arrange` are OFF.
+    pub free_pos: Option<Point<i32, Logical>>,
     pub launch_cmd: Vec<String>,
+}
+
+/// Persisted per-icon coordinates (`~/.config/aero7-dwm/desktop_layout.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopIconPos {
+    pub col: i32,
+    pub row: i32,
+    pub free_pos: Option<Point<i32, Logical>>,
+}
+
+pub fn desktop_layout_storage_path() -> PathBuf {
+    user_home_dir().join(".config/aero7-dwm/desktop_layout.json")
+}
+
+/// Load persisted `(auto_arrange, align_to_grid, saved_positions)` from `path`.
+pub fn load_desktop_layout_from_path(
+    path: &Path,
+) -> (bool, bool, HashMap<String, DesktopIconPos>) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return (false, true, HashMap::new());
+    };
+    let Some(JsonVal::Obj(root)) = parse_json(&raw) else {
+        return (false, true, HashMap::new());
+    };
+    let auto_arrange = root
+        .get("auto_arrange")
+        .and_then(JsonVal::as_bool)
+        .unwrap_or(false);
+    let align_to_grid = root
+        .get("align_to_grid")
+        .and_then(JsonVal::as_bool)
+        .unwrap_or(true);
+    let mut positions = HashMap::new();
+    if let Some(JsonVal::Obj(map)) = root.get("positions") {
+        for (id, val) in map {
+            if let JsonVal::Obj(obj) = val {
+                let col = obj
+                    .get("col")
+                    .and_then(JsonVal::as_i64)
+                    .unwrap_or(0)
+                    .clamp(0, 256) as i32;
+                let row = obj
+                    .get("row")
+                    .and_then(JsonVal::as_i64)
+                    .unwrap_or(0)
+                    .clamp(0, 256) as i32;
+                let free_pos = match (
+                    obj.get("free_x").and_then(JsonVal::as_i64),
+                    obj.get("free_y").and_then(JsonVal::as_i64),
+                ) {
+                    (Some(fx), Some(fy)) => Some(Point::from((
+                        fx.clamp(-16384, 32768) as i32,
+                        fy.clamp(-16384, 32768) as i32,
+                    ))),
+                    _ => None,
+                };
+                positions.insert(id.clone(), DesktopIconPos { col, row, free_pos });
+            }
+        }
+    }
+    (auto_arrange, align_to_grid, positions)
+}
+
+/// Atomically persist Desktop layout toggles & per-icon positions to `path`.
+pub fn save_desktop_layout_to_path(
+    path: &Path,
+    auto_arrange: bool,
+    align_to_grid: bool,
+    positions: &HashMap<String, DesktopIconPos>,
+) -> bool {
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let mut keys: Vec<&String> = positions.keys().collect();
+    keys.sort();
+    let mut out = String::from("{\n");
+    out.push_str(&format!(
+        "  \"auto_arrange\": {},\n  \"align_to_grid\": {},\n  \"positions\": {{\n",
+        if auto_arrange { "true" } else { "false" },
+        if align_to_grid { "true" } else { "false" },
+    ));
+    for (i, id) in keys.iter().enumerate() {
+        let Some(pos) = positions.get(*id) else {
+            continue;
+        };
+        let comma = if i + 1 < keys.len() { "," } else { "" };
+        let (fx_s, fy_s) = match pos.free_pos {
+            Some(p) => (p.x.to_string(), p.y.to_string()),
+            None => ("null".to_string(), "null".to_string()),
+        };
+        out.push_str(&format!(
+            "    \"{}\": {{\"col\": {}, \"row\": {}, \"free_x\": {}, \"free_y\": {}}}{}\n",
+            json_escape(id),
+            pos.col,
+            pos.row,
+            fx_s,
+            fy_s,
+            comma
+        ));
+    }
+    out.push_str("  }\n}\n");
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, out.as_bytes()).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
 /// Strip the internal `"file:"` / `"dir:"` / `"app:"` prefix from a `DesktopIcon::id`
@@ -181,13 +297,19 @@ pub enum ContextMenuAction {
     ViewLarge,
     ViewMedium,
     ViewSmall,
+    ToggleAutoArrange,
+    ToggleAlignToGrid,
     SortByName,
     SortByType,
+    Paste,
+    NewFolder,
+    NewTextDocument,
     DisplaySettings,
     Gadgets,
     Personalize,
     OpenTerminal,
     IconOpen,
+    EmptyRecycleBin,
     IconCut,
     IconCopy,
     IconDelete,
@@ -201,8 +323,13 @@ pub const DESKTOP_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
     (ContextMenuAction::ViewLarge, "ctx.view_large"),
     (ContextMenuAction::ViewMedium, "ctx.view_medium"),
     (ContextMenuAction::ViewSmall, "ctx.view_small"),
+    (ContextMenuAction::ToggleAutoArrange, "ctx.auto_arrange"),
+    (ContextMenuAction::ToggleAlignToGrid, "ctx.align_to_grid"),
     (ContextMenuAction::SortByName, "ctx.sort_name"),
     (ContextMenuAction::SortByType, "ctx.sort_type"),
+    (ContextMenuAction::Paste, "ctx.paste"),
+    (ContextMenuAction::NewFolder, "ctx.new_folder"),
+    (ContextMenuAction::NewTextDocument, "ctx.new_text_doc"),
     (ContextMenuAction::DisplaySettings, "ctx.display_settings"),
     (ContextMenuAction::Gadgets, "ctx.gadgets"),
     (ContextMenuAction::Personalize, "ctx.personalize"),
@@ -218,12 +345,24 @@ pub const DESKTOP_ICON_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
     (ContextMenuAction::IconProperties, "ctx.icon.properties"),
 ];
 
+pub const DESKTOP_RECYCLE_BIN_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
+    (ContextMenuAction::IconOpen, "ctx.icon.open"),
+    (ContextMenuAction::EmptyRecycleBin, "ctx.empty_recycle_bin"),
+    (ContextMenuAction::IconProperties, "ctx.icon.properties"),
+];
+
 #[derive(Debug, Clone)]
 pub struct DesktopContextMenu {
     pub origin: Point<i32, Logical>,
     pub hovered_idx: Option<usize>,
     /// When `Some(icon_idx)`, renders the per-icon Win7 context menu instead of desktop background menu.
     pub target_icon: Option<usize>,
+    pub is_recycle_bin: bool,
+    pub trash_has_items: bool,
+    pub has_clipboard: bool,
+    pub auto_arrange: bool,
+    pub align_to_grid: bool,
+    pub icon_size: DesktopIconSize,
 }
 
 impl DesktopContextMenu {
@@ -236,25 +375,82 @@ impl DesktopContextMenu {
         Self::open_in_work_area(pt, work_area)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_in_work_area(pt: Point<f64, Logical>, work_area: Rectangle<i32, Logical>) -> Self {
-        Self::open_impl(pt, work_area, None)
+        Self::open_impl(
+            pt,
+            work_area,
+            None,
+            false,
+            false,
+            false,
+            false,
+            true,
+            DesktopIconSize::Medium,
+        )
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_for_icon_in_work_area(
         pt: Point<f64, Logical>,
         work_area: Rectangle<i32, Logical>,
         icon_idx: usize,
     ) -> Self {
-        Self::open_impl(pt, work_area, Some(icon_idx))
+        Self::open_impl(
+            pt,
+            work_area,
+            Some(icon_idx),
+            false,
+            false,
+            false,
+            false,
+            true,
+            DesktopIconSize::Medium,
+        )
     }
 
+    /// Open a state-aware Desktop or Icon/Recycle-Bin context menu reflecting live toggles & enabled states.
+    pub fn open_for_desktop_state(
+        pt: Point<f64, Logical>,
+        work_area: Rectangle<i32, Logical>,
+        desktop: &DesktopState,
+        target_icon: Option<usize>,
+    ) -> Self {
+        let is_recycle_bin = target_icon
+            .and_then(|idx| desktop.icons.get(idx))
+            .map(|ic| ic.kind == DesktopIconKind::RecycleBin)
+            .unwrap_or(false);
+        Self::open_impl(
+            pt,
+            work_area,
+            target_icon,
+            is_recycle_bin,
+            desktop.trash_has_items,
+            desktop.clipboard.is_some(),
+            desktop.auto_arrange,
+            desktop.align_to_grid,
+            desktop.icon_size,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn open_impl(
         pt: Point<f64, Logical>,
         work_area: Rectangle<i32, Logical>,
         target_icon: Option<usize>,
+        is_recycle_bin: bool,
+        trash_has_items: bool,
+        has_clipboard: bool,
+        auto_arrange: bool,
+        align_to_grid: bool,
+        icon_size: DesktopIconSize,
     ) -> Self {
         let item_count = if target_icon.is_some() {
-            DESKTOP_ICON_CTX_ITEMS.len()
+            if is_recycle_bin {
+                DESKTOP_RECYCLE_BIN_CTX_ITEMS.len()
+            } else {
+                DESKTOP_ICON_CTX_ITEMS.len()
+            }
         } else {
             DESKTOP_CTX_ITEMS.len()
         };
@@ -270,14 +466,43 @@ impl DesktopContextMenu {
             )),
             hovered_idx: None,
             target_icon,
+            is_recycle_bin,
+            trash_has_items,
+            has_clipboard,
+            auto_arrange,
+            align_to_grid,
+            icon_size,
         }
     }
 
     pub fn items(&self) -> &'static [(ContextMenuAction, &'static str)] {
         if self.target_icon.is_some() {
-            DESKTOP_ICON_CTX_ITEMS
+            if self.is_recycle_bin {
+                DESKTOP_RECYCLE_BIN_CTX_ITEMS
+            } else {
+                DESKTOP_ICON_CTX_ITEMS
+            }
         } else {
             DESKTOP_CTX_ITEMS
+        }
+    }
+
+    pub fn is_item_enabled(&self, act: ContextMenuAction) -> bool {
+        match act {
+            ContextMenuAction::Paste => self.has_clipboard,
+            ContextMenuAction::EmptyRecycleBin => self.trash_has_items,
+            _ => true,
+        }
+    }
+
+    pub fn is_item_checked(&self, act: ContextMenuAction) -> bool {
+        match act {
+            ContextMenuAction::ToggleAutoArrange => self.auto_arrange,
+            ContextMenuAction::ToggleAlignToGrid => self.align_to_grid,
+            ContextMenuAction::ViewLarge => self.icon_size == DesktopIconSize::Large,
+            ContextMenuAction::ViewMedium => self.icon_size == DesktopIconSize::Medium,
+            ContextMenuAction::ViewSmall => self.icon_size == DesktopIconSize::Small,
+            _ => false,
         }
     }
 
@@ -296,7 +521,8 @@ impl DesktopContextMenu {
 
     pub fn hit_test(&self, pt: Point<f64, Logical>) -> Option<ContextMenuAction> {
         let idx = self.hit_index(pt)?;
-        self.items().get(idx).map(|(act, _)| *act)
+        let (act, _) = *self.items().get(idx)?;
+        self.is_item_enabled(act).then_some(act)
     }
 
     pub fn hit_index(&self, pt: Point<f64, Logical>) -> Option<usize> {
@@ -357,6 +583,16 @@ pub struct DesktopState {
     pub clipboard: Option<DesktopFileClipboard>,
     /// Active desktop work area clamped away from whichever taskbar edge (`Top`/`Bottom`/`Left`/`Right`) is docked.
     pub work_area: Rectangle<i32, Logical>,
+    /// Win7 View -> Auto arrange icons toggle (default `false`).
+    pub auto_arrange: bool,
+    /// Win7 View -> Align icons to grid toggle (default `true`).
+    pub align_to_grid: bool,
+    /// Persisted per-icon grid/free positions preserved across `rebuild_icons` and reboots.
+    pub saved_positions: HashMap<String, DesktopIconPos>,
+    /// Live Trash occupancy & directory mtime for zero-subprocess Recycle Bin icon sync.
+    pub trash_has_items: bool,
+    pub trash_last_mtime: Option<SystemTime>,
+    pub last_trash_check: Instant,
     pub generation: u64,
     pub language: Lang,
 }
@@ -364,6 +600,12 @@ pub struct DesktopState {
 impl DesktopState {
     /// Scan 4 classic Win7 system icons + real `~/Desktop` entries into column-major grid.
     pub fn scan(lang: Lang) -> Self {
+        #[cfg(not(test))]
+        let (auto_arrange, align_to_grid, saved_positions) =
+            load_desktop_layout_from_path(&desktop_layout_storage_path());
+        #[cfg(test)]
+        let (auto_arrange, align_to_grid, saved_positions) =
+            (false, true, HashMap::new());
         let mut s = Self {
             icons: Vec::new(),
             icon_size: DesktopIconSize::Medium,
@@ -381,6 +623,12 @@ impl DesktopState {
                 Point::from((0, 0)),
                 Size::from((2560, 1440 - AERO_TASKBAR_H_PX)),
             ),
+            auto_arrange,
+            align_to_grid,
+            saved_positions,
+            trash_has_items: false,
+            trash_last_mtime: None,
+            last_trash_check: Instant::now(),
             generation: 1,
             language: lang,
         };
@@ -388,8 +636,100 @@ impl DesktopState {
         s
     }
 
+    pub fn persist_layout(&self) {
+        #[cfg(not(test))]
+        {
+            let _ = save_desktop_layout_to_path(
+                &desktop_layout_storage_path(),
+                self.auto_arrange,
+                self.align_to_grid,
+                &self.saved_positions,
+            );
+        }
+    }
+
+    fn snapshot_icon_positions(&mut self) {
+        for ic in &self.icons {
+            self.saved_positions.insert(
+                ic.id.clone(),
+                DesktopIconPos {
+                    col: ic.col,
+                    row: ic.row,
+                    free_pos: ic.free_pos,
+                },
+            );
+        }
+    }
+
     pub fn icon_tile_rect(&self, ic: &DesktopIcon) -> Rectangle<i32, Logical> {
+        if !self.align_to_grid && !self.auto_arrange {
+            if let Some(fp) = ic.free_pos {
+                let (tile_w, tile_h) = self.icon_size.tile_size();
+                let min_x = self.work_area.loc.x;
+                let min_y = self.work_area.loc.y;
+                let max_x = (self.work_area.loc.x + self.work_area.size.w - tile_w).max(min_x);
+                let max_y = (self.work_area.loc.y + self.work_area.size.h - tile_h).max(min_y);
+                return Rectangle::new(
+                    Point::from((fp.x.clamp(min_x, max_x), fp.y.clamp(min_y, max_y))),
+                    Size::from((tile_w, tile_h)),
+                );
+            }
+        }
         ic.tile_rect_for(self.work_area, self.icon_size)
+    }
+
+    pub fn toggle_auto_arrange(&mut self) {
+        self.auto_arrange = !self.auto_arrange;
+        if self.auto_arrange {
+            let max_rows = Self::max_rows_for_work_area_sized(self.work_area, self.icon_size);
+            for (idx, ic) in self.icons.iter_mut().enumerate() {
+                ic.col = (idx as i32) / max_rows;
+                ic.row = (idx as i32) % max_rows;
+                ic.free_pos = None;
+            }
+            self.snapshot_icon_positions();
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.persist_layout();
+    }
+
+    pub fn toggle_align_to_grid(&mut self) {
+        self.align_to_grid = !self.align_to_grid;
+        if self.align_to_grid {
+            let max_rows = Self::max_rows_for_work_area_sized(self.work_area, self.icon_size);
+            let max_cols = Self::max_cols_for_work_area_sized(self.work_area, self.icon_size);
+            let (cell_w, cell_h) = self.icon_size.cell_size();
+            let mut occupied: HashSet<(i32, i32)> = HashSet::new();
+            for ic in &mut self.icons {
+                let (mut c, mut r) = if let Some(fp) = ic.free_pos.take() {
+                    (
+                        ((fp.x - self.work_area.loc.x - DESKTOP_MARGIN_X + cell_w / 2) / cell_w)
+                            .clamp(0, max_cols - 1),
+                        ((fp.y - self.work_area.loc.y - DESKTOP_MARGIN_Y + cell_h / 2) / cell_h)
+                            .clamp(0, max_rows - 1),
+                    )
+                } else {
+                    (ic.col.clamp(0, max_cols - 1), ic.row.clamp(0, max_rows - 1))
+                };
+                if occupied.contains(&(c, r)) {
+                    'search: for cc in 0..max_cols {
+                        for rr in 0..max_rows {
+                            if !occupied.contains(&(cc, rr)) {
+                                c = cc;
+                                r = rr;
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                ic.col = c;
+                ic.row = r;
+                occupied.insert((c, r));
+            }
+            self.snapshot_icon_positions();
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.persist_layout();
     }
 
     pub fn max_rows_for_work_area_sized(
@@ -481,8 +821,11 @@ impl DesktopState {
         for (idx, ic) in self.icons.iter_mut().enumerate() {
             ic.col = (idx as i32) / max_rows;
             ic.row = (idx as i32) % max_rows;
+            ic.free_pos = None;
         }
+        self.snapshot_icon_positions();
         self.generation = self.generation.wrapping_add(1);
+        self.persist_layout();
     }
 
     /// Select all icons on the desktop (`Ctrl+A`).
@@ -783,6 +1126,9 @@ impl DesktopState {
             self.selected.clear();
             self.anchor_idx = None;
             self.hovered_idx = None;
+            if !permanent {
+                let _ = self.sync_trash_state_from_dir(trash_dir);
+            }
             self.generation = self.generation.wrapping_add(1);
         }
         deleted
@@ -795,6 +1141,208 @@ impl DesktopState {
             &home.join("Desktop"),
             &home.join(".local/share/Trash/files"),
         )
+    }
+
+    fn first_free_grid_cell(&self) -> (i32, i32) {
+        let max_rows = Self::max_rows_for_work_area_sized(self.work_area, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(self.work_area, self.icon_size);
+        let occupied: HashSet<(i32, i32)> = self.icons.iter().map(|ic| (ic.col, ic.row)).collect();
+        for c in 0..max_cols {
+            for r in 0..max_rows {
+                if !occupied.contains(&(c, r)) {
+                    return (c, r);
+                }
+            }
+        }
+        (0, 0)
+    }
+
+    /// Create a unique new folder on the Desktop, insert its icon, select it, and immediately start F2 rename.
+    pub fn create_new_folder_in_dir(&mut self, desktop_dir: &Path, lang: Lang) -> bool {
+        let _ = std::fs::create_dir_all(desktop_dir);
+        let base = t(lang, "desktop.new_folder_default");
+        let mut candidate = base.to_string();
+        let mut n = 2u32;
+        while desktop_dir.join(&candidate).exists() {
+            candidate = format!("{base} ({n})");
+            n += 1;
+            if n > 999 {
+                return false;
+            }
+        }
+        let path = desktop_dir.join(&candidate);
+        if std::fs::create_dir(&path).is_err() {
+            return false;
+        }
+        let (col, row) = self.first_free_grid_cell();
+        let id = format!("dir:{candidate}");
+        self.icons.push(DesktopIcon {
+            id: id.clone(),
+            label: candidate,
+            kind: DesktopIconKind::Folder,
+            icon_name: "folder".into(),
+            is_shortcut: false,
+            col,
+            row,
+            free_pos: None,
+            launch_cmd: vec![
+                resolve_bin_command("aero7-explorer"),
+                path.to_string_lossy().into_owned(),
+            ],
+        });
+        let idx = self.icons.len() - 1;
+        self.saved_positions.insert(
+            id,
+            DesktopIconPos {
+                col,
+                row,
+                free_pos: None,
+            },
+        );
+        self.selected.clear();
+        self.selected.insert(idx);
+        self.anchor_idx = Some(idx);
+        self.begin_rename_selected();
+        self.persist_layout();
+        true
+    }
+
+    pub fn create_new_folder(&mut self, lang: Lang) -> bool {
+        let dir = user_home_dir().join("Desktop");
+        self.create_new_folder_in_dir(&dir, lang)
+    }
+
+    /// Create a unique new empty `.txt` document on the Desktop, select it, and immediately start F2 rename.
+    pub fn create_new_text_file_in_dir(&mut self, desktop_dir: &Path, lang: Lang) -> bool {
+        let _ = std::fs::create_dir_all(desktop_dir);
+        let base = t(lang, "desktop.new_text_doc_default");
+        let p = Path::new(base);
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("New Text Document");
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("txt");
+        let mut candidate = base.to_string();
+        let mut n = 2u32;
+        while desktop_dir.join(&candidate).exists() {
+            candidate = format!("{stem} ({n}).{ext}");
+            n += 1;
+            if n > 999 {
+                return false;
+            }
+        }
+        let path = desktop_dir.join(&candidate);
+        if std::fs::write(&path, b"").is_err() {
+            return false;
+        }
+        let (col, row) = self.first_free_grid_cell();
+        let id = format!("file:{candidate}");
+        let icon_name = mime_icon_for_filename(&candidate).to_string();
+        self.icons.push(DesktopIcon {
+            id: id.clone(),
+            label: candidate,
+            kind: DesktopIconKind::File,
+            icon_name,
+            is_shortcut: false,
+            col,
+            row,
+            free_pos: None,
+            launch_cmd: vec!["xdg-open".into(), path.to_string_lossy().into_owned()],
+        });
+        let idx = self.icons.len() - 1;
+        self.saved_positions.insert(
+            id,
+            DesktopIconPos {
+                col,
+                row,
+                free_pos: None,
+            },
+        );
+        self.selected.clear();
+        self.selected.insert(idx);
+        self.anchor_idx = Some(idx);
+        self.begin_rename_selected();
+        self.persist_layout();
+        true
+    }
+
+    pub fn create_new_text_file(&mut self, lang: Lang) -> bool {
+        let dir = user_home_dir().join("Desktop");
+        self.create_new_text_file_in_dir(&dir, lang)
+    }
+
+    /// Empty Trash files/info directories and immediately sync Recycle Bin icon to empty.
+    pub fn empty_recycle_bin_in_dir(
+        &mut self,
+        trash_files_dir: &Path,
+        trash_info_dir: Option<&Path>,
+    ) -> usize {
+        let mut removed = 0usize;
+        if let Ok(rd) = std::fs::read_dir(trash_files_dir) {
+            for entry in rd.flatten() {
+                if remove_path_any(&entry.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        if let Some(info_dir) = trash_info_dir {
+            if let Ok(rd) = std::fs::read_dir(info_dir) {
+                for entry in rd.flatten() {
+                    let _ = remove_path_any(&entry.path());
+                }
+            }
+        }
+        let _ = self.sync_trash_state_from_dir(trash_files_dir);
+        removed
+    }
+
+    pub fn empty_recycle_bin(&mut self) -> usize {
+        let home = user_home_dir();
+        self.empty_recycle_bin_in_dir(
+            &home.join(".local/share/Trash/files"),
+            Some(&home.join(".local/share/Trash/info")),
+        )
+    }
+
+    /// Inspect `trash_files_dir` occupancy and dynamically swap Recycle Bin icon (`user-trash` <-> `user-trash-full`).
+    pub fn sync_trash_state_from_dir(&mut self, trash_files_dir: &Path) -> bool {
+        let mtime = std::fs::metadata(trash_files_dir)
+            .and_then(|m| m.modified())
+            .ok();
+        let has_items = std::fs::read_dir(trash_files_dir)
+            .map(|mut rd| rd.next().is_some())
+            .unwrap_or(false);
+        self.trash_last_mtime = mtime;
+        let target_icon = if has_items {
+            "user-trash-full"
+        } else {
+            "user-trash"
+        };
+        let mut changed = self.trash_has_items != has_items;
+        self.trash_has_items = has_items;
+        for ic in &mut self.icons {
+            if ic.kind == DesktopIconKind::RecycleBin && ic.icon_name != target_icon {
+                ic.icon_name = target_icon.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Lightweight ~2s periodic Trash directory `stat` check (zero subprocesses).
+    pub fn poll_trash_status_if_due(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.last_trash_check) < Duration::from_secs(2) {
+            return false;
+        }
+        self.last_trash_check = now;
+        let trash_dir = user_home_dir().join(".local/share/Trash/files");
+        let mtime = std::fs::metadata(&trash_dir)
+            .and_then(|m| m.modified())
+            .ok();
+        if mtime.is_some() && mtime == self.trash_last_mtime {
+            return false;
+        }
+        self.sync_trash_state_from_dir(&trash_dir)
     }
 
     /// Begin F2 inline rename on the currently selected desktop file/folder (system icons exempt).
@@ -835,19 +1383,25 @@ impl DesktopState {
                 let old_path = desktop_dir.join(old_filename);
                 let new_path = desktop_dir.join(&trimmed);
                 if old_path.exists() && !new_path.exists() && std::fs::rename(&old_path, &new_path).is_ok() {
+                    let old_id = ic.id.clone();
                     let old_str = old_path.to_string_lossy().into_owned();
                     let new_str = new_path.to_string_lossy().into_owned();
-                    ic.id = format!("{prefix}{trimmed}");
+                    let new_id = format!("{prefix}{trimmed}");
+                    ic.id = new_id.clone();
                     ic.label = trimmed;
                     for arg in &mut ic.launch_cmd {
                         if *arg == old_str {
                             *arg = new_str.clone();
                         }
                     }
+                    if let Some(pos) = self.saved_positions.remove(&old_id) {
+                        self.saved_positions.insert(new_id, pos);
+                    }
                 }
             }
         }
         self.generation = self.generation.wrapping_add(1);
+        self.persist_layout();
     }
 
     pub fn cancel_rename(&mut self) {
@@ -862,15 +1416,21 @@ impl DesktopState {
     }
 
     pub fn rebuild_icons(&mut self, lang: Lang, out_size: Size<i32, Logical>) {
+        // Preserve any current user icon positions before rebuilding the list!
+        self.snapshot_icon_positions();
         self.language = lang;
         let explorer = resolve_bin_command("aero7-explorer");
         let home = user_home_dir();
         let home_str = home.to_string_lossy().into_owned();
         let trash_dir = home.join(".local/share/Trash/files");
 
+        self.trash_last_mtime = std::fs::metadata(&trash_dir)
+            .and_then(|m| m.modified())
+            .ok();
         let trash_has_items = std::fs::read_dir(&trash_dir)
             .map(|mut rd| rd.next().is_some())
             .unwrap_or(false);
+        self.trash_has_items = trash_has_items;
         let trash_icon = if trash_has_items {
             "user-trash-full"
         } else {
@@ -973,24 +1533,92 @@ impl DesktopState {
         } else {
             Self::max_rows_for_output(out_size)
         };
-        self.icons = list
-            .into_iter()
-            .enumerate()
-            .map(|(i, (id, label, kind, icon_name, is_shortcut, launch_cmd))| {
-                let col = (i as i32) / max_rows;
-                let row = (i as i32) % max_rows;
-                DesktopIcon {
-                    id,
-                    label,
-                    kind,
-                    icon_name,
-                    is_shortcut,
-                    col,
-                    row,
-                    launch_cmd,
+        let max_cols = if self.work_area.size.w > 0 {
+            Self::max_cols_for_work_area_sized(self.work_area, self.icon_size)
+        } else {
+            ((out_size.w - DESKTOP_MARGIN_X * 2).max(DESKTOP_CELL_W) / DESKTOP_CELL_W).max(1)
+        };
+        if self.auto_arrange {
+            self.icons = list
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, label, kind, icon_name, is_shortcut, launch_cmd))| {
+                    let col = (i as i32) / max_rows;
+                    let row = (i as i32) % max_rows;
+                    DesktopIcon {
+                        id,
+                        label,
+                        kind,
+                        icon_name,
+                        is_shortcut,
+                        col,
+                        row,
+                        free_pos: None,
+                        launch_cmd,
+                    }
+                })
+                .collect();
+        } else {
+            let mut occupied: HashSet<(i32, i32)> = HashSet::new();
+            let mut placed: Vec<Option<DesktopIcon>> = vec![None; list.len()];
+            // Pass 1: honor saved positions cleanly without collisions
+            for (i, item) in list.iter().enumerate() {
+                if let Some(saved) = self.saved_positions.get(&item.0).copied() {
+                    let col = saved.col.clamp(0, max_cols - 1);
+                    let row = saved.row.clamp(0, max_rows - 1);
+                    if !self.align_to_grid || occupied.insert((col, row)) {
+                        let _ = occupied.insert((col, row));
+                        placed[i] = Some(DesktopIcon {
+                            id: item.0.clone(),
+                            label: item.1.clone(),
+                            kind: item.2,
+                            icon_name: item.3.clone(),
+                            is_shortcut: item.4,
+                            col,
+                            row,
+                            free_pos: if self.align_to_grid { None } else { saved.free_pos },
+                            launch_cmd: item.5.clone(),
+                        });
+                    }
                 }
-            })
-            .collect();
+            }
+            // Pass 2: place new / unpositioned icons in the first free column-major cells
+            let mut next_slot = 0i32;
+            let total_slots = (max_cols * max_rows).max(1);
+            let mut next_free_cell = || -> (i32, i32) {
+                while next_slot < total_slots {
+                    let c = next_slot / max_rows;
+                    let r = next_slot % max_rows;
+                    next_slot += 1;
+                    if occupied.insert((c, r)) {
+                        return (c, r);
+                    }
+                }
+                (0, 0)
+            };
+            let mut out = Vec::with_capacity(list.len());
+            for (i, (id, label, kind, icon_name, is_shortcut, launch_cmd)) in
+                list.into_iter().enumerate()
+            {
+                if let Some(ic) = placed[i].take() {
+                    out.push(ic);
+                } else {
+                    let (col, row) = next_free_cell();
+                    out.push(DesktopIcon {
+                        id,
+                        label,
+                        kind,
+                        icon_name,
+                        is_shortcut,
+                        col,
+                        row,
+                        free_pos: None,
+                        launch_cmd,
+                    });
+                }
+            }
+            self.icons = out;
+        }
         self.selected.clear();
         self.hovered_idx = None;
         self.generation = self.generation.wrapping_add(1);
@@ -1020,13 +1648,16 @@ impl DesktopState {
         }
     }
 
-    /// Snap a dropped icon to the nearest valid grid cell strictly inside `self.work_area`.
+    /// Snap (or freely place when `align_to_grid == false`) a dropped icon strictly inside `self.work_area`.
     pub fn snap_icon_to_point(
         &mut self,
         idx: usize,
         pt: Point<f64, Logical>,
         out_size: Size<i32, Logical>,
     ) {
+        if self.auto_arrange {
+            return;
+        }
         let wa = if self.work_area.size.w > 0 && self.work_area.size.h > 0 {
             self.work_area
         } else {
@@ -1036,12 +1667,39 @@ impl DesktopState {
             )
         };
         let (cell_w, cell_h) = self.icon_size.cell_size();
+        let (tile_w, tile_h) = self.icon_size.tile_size();
         let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
         let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
         let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / cell_w)
             .clamp(0, max_cols - 1);
         let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h)
             .clamp(0, max_rows - 1);
+
+        if !self.align_to_grid {
+            let max_x = (wa.loc.x + wa.size.w - tile_w).max(wa.loc.x);
+            let max_y = (wa.loc.y + wa.size.h - tile_h).max(wa.loc.y);
+            let free_pt = Point::from((
+                (pt.x.round() as i32 - tile_w / 2).clamp(wa.loc.x, max_x),
+                (pt.y.round() as i32 - tile_h / 2).clamp(wa.loc.y, max_y),
+            ));
+            if let Some(ic) = self.icons.get_mut(idx) {
+                ic.col = target_col;
+                ic.row = target_row;
+                ic.free_pos = Some(free_pt);
+                let id = ic.id.clone();
+                self.saved_positions.insert(
+                    id,
+                    DesktopIconPos {
+                        col: target_col,
+                        row: target_row,
+                        free_pos: Some(free_pt),
+                    },
+                );
+                self.generation = self.generation.wrapping_add(1);
+                self.persist_layout();
+            }
+            return;
+        }
 
         let occupied = self
             .icons
@@ -1050,22 +1708,36 @@ impl DesktopState {
             .any(|(i, ic)| i != idx && ic.col == target_col && ic.row == target_row);
         if !occupied {
             if let Some(ic) = self.icons.get_mut(idx) {
-                if ic.col != target_col || ic.row != target_row {
+                if ic.col != target_col || ic.row != target_row || ic.free_pos.is_some() {
                     ic.col = target_col;
                     ic.row = target_row;
+                    ic.free_pos = None;
+                    let id = ic.id.clone();
+                    self.saved_positions.insert(
+                        id,
+                        DesktopIconPos {
+                            col: target_col,
+                            row: target_row,
+                            free_pos: None,
+                        },
+                    );
                     self.generation = self.generation.wrapping_add(1);
+                    self.persist_layout();
                 }
             }
         }
     }
 
-    /// Move ALL currently selected icons together by grid delta `(dcol, drow)` based on dropping `lead_idx` at `pt`.
+    /// Move ALL currently selected icons together by grid delta `(dcol, drow)` (or free pixel delta when `!align_to_grid`).
     pub fn snap_selected_to_point(
         &mut self,
         lead_idx: usize,
         pt: Point<f64, Logical>,
         out_size: Size<i32, Logical>,
     ) {
+        if self.auto_arrange {
+            return;
+        }
         if self.selected.len() <= 1 || !self.selected.contains(&lead_idx) {
             self.snap_icon_to_point(lead_idx, pt, out_size);
             return;
@@ -1082,8 +1754,45 @@ impl DesktopState {
             )
         };
         let (cell_w, cell_h) = self.icon_size.cell_size();
+        let (tile_w, tile_h) = self.icon_size.tile_size();
         let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
         let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
+
+        if !self.align_to_grid {
+            let lead_rect = self.icon_tile_rect(lead);
+            let max_x = (wa.loc.x + wa.size.w - tile_w).max(wa.loc.x);
+            let max_y = (wa.loc.y + wa.size.h - tile_h).max(wa.loc.y);
+            let target_lead_x = (pt.x.round() as i32 - tile_w / 2).clamp(wa.loc.x, max_x);
+            let target_lead_y = (pt.y.round() as i32 - tile_h / 2).clamp(wa.loc.y, max_y);
+            let dx = target_lead_x - lead_rect.loc.x;
+            let dy = target_lead_y - lead_rect.loc.y;
+            let mut idxs: Vec<usize> = self.selected.iter().copied().collect();
+            idxs.sort_unstable();
+            let current_locs: Vec<(usize, Point<i32, Logical>)> = idxs
+                .iter()
+                .filter_map(|&idx| {
+                    self.icons
+                        .get(idx)
+                        .map(|ic| (idx, self.icon_tile_rect(ic).loc))
+                })
+                .collect();
+            for (idx, loc) in current_locs {
+                let nx = (loc.x + dx).clamp(wa.loc.x, max_x);
+                let ny = (loc.y + dy).clamp(wa.loc.y, max_y);
+                let nc = ((nx - wa.loc.x - DESKTOP_MARGIN_X) / cell_w).clamp(0, max_cols - 1);
+                let nr = ((ny - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h).clamp(0, max_rows - 1);
+                if let Some(ic) = self.icons.get_mut(idx) {
+                    ic.col = nc;
+                    ic.row = nr;
+                    ic.free_pos = Some(Point::from((nx, ny)));
+                }
+            }
+            self.snapshot_icon_positions();
+            self.generation = self.generation.wrapping_add(1);
+            self.persist_layout();
+            return;
+        }
+
         let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / cell_w)
             .clamp(0, max_cols - 1);
         let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h)
@@ -1115,15 +1824,18 @@ impl DesktopState {
         let mut moved = false;
         for (idx, nc, nr) in planned {
             if let Some(ic) = self.icons.get_mut(idx) {
-                if ic.col != nc || ic.row != nr {
+                if ic.col != nc || ic.row != nr || ic.free_pos.is_some() {
                     ic.col = nc;
                     ic.row = nr;
+                    ic.free_pos = None;
                     moved = true;
                 }
             }
         }
         if moved {
+            self.snapshot_icon_positions();
             self.generation = self.generation.wrapping_add(1);
+            self.persist_layout();
         }
     }
 
@@ -1132,11 +1844,9 @@ impl DesktopState {
         if let Some(ref mut rb) = self.rubber_band {
             rb.current = current;
             let sel_rect = rb.rect();
-            let wa = self.work_area;
-            let icon_size = self.icon_size;
             let mut next_sel = HashSet::new();
             for (i, ic) in self.icons.iter().enumerate() {
-                if rects_intersect(sel_rect, ic.tile_rect_for(wa, icon_size)) {
+                if rects_intersect(sel_rect, self.icon_tile_rect(ic)) {
                     next_sel.insert(i);
                 }
             }
@@ -1420,7 +2130,8 @@ impl DesktopIconsCache {
                         icon_alpha,
                     );
                 } else {
-                    draw_aero_icon_glyph(f, cr, ix + 2.0, iy + 2.0, icon.kind);
+                    let trash_full = icon.icon_name == "user-trash-full";
+                    draw_aero_icon_glyph(f, cr, ix + 2.0, iy + 2.0, icon.kind, trash_full);
                 }
 
                 // Classic Win7 bottom-left curved shortcut arrow overlay for .desktop & symlinks
@@ -1503,6 +2214,7 @@ unsafe fn draw_aero_icon_glyph(
     x: f64,
     y: f64,
     kind: DesktopIconKind,
+    trash_full: bool,
 ) {
     match kind {
         DesktopIconKind::Computer => {
@@ -1552,7 +2264,20 @@ unsafe fn draw_aero_icon_glyph(
             (f.fill)(cr);
         }
         DesktopIconKind::RecycleBin => {
-            // Frosted crystal Win7 wastebasket with emerald recycle badge
+            // Frosted crystal Win7 wastebasket with emerald recycle badge (+ crumpled sheets when full!)
+            if trash_full {
+                (f.rect)(cr, x + 12.0, y + 3.0, 10.0, 9.0);
+                (f.set_rgba)(cr, 0.98, 0.99, 1.0, 0.95);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.68, 0.74, 0.82, 0.90);
+                (f.set_lw)(cr, 0.9);
+                (f.stroke)(cr);
+                (f.rect)(cr, x + 21.0, y + 4.5, 11.0, 8.0);
+                (f.set_rgba)(cr, 0.94, 0.96, 0.99, 0.95);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.64, 0.72, 0.80, 0.90);
+                (f.stroke)(cr);
+            }
             (f.rect)(cr, x + 10.0, y + 8.0, 24.0, 31.0);
             (f.set_rgba)(cr, 0.76, 0.86, 0.94, 0.84);
             (f.fill_preserve)(cr);
@@ -1708,6 +2433,7 @@ mod tests {
             is_shortcut: false,
             col: 1,
             row: 0,
+            free_pos: None,
             launch_cmd: vec!["xdg-open".into(), orig.to_string_lossy().into_owned()],
         });
         d.selected.clear();
@@ -1821,6 +2547,7 @@ mod tests {
             is_shortcut: false,
             col: 1,
             row: 0,
+            free_pos: None,
             launch_cmd: vec!["xdg-open".into(), file_a.to_string_lossy().into_owned()],
         });
         d.selected.clear();
@@ -1862,6 +2589,107 @@ mod tests {
         assert_eq!(d.delete_selected_in_dir(false, &tmp, &trash), 1);
         assert!(!file_a.exists());
         assert!(trash.join("report.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_desktop_auto_arrange_align_grid_free_pos_persistence_new_and_live_trash() {
+        let tmp = std::env::temp_dir().join(format!("aero7_desk_defview_{}", std::process::id()));
+        let trash_files = tmp.join("Trash/files");
+        let trash_info = tmp.join("Trash/info");
+        let layout_json = tmp.join("desktop_layout.json");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&trash_files).unwrap();
+        std::fs::create_dir_all(&trash_info).unwrap();
+
+        let mut d = DesktopState::scan(Lang::En);
+        assert!(!d.auto_arrange);
+        assert!(d.align_to_grid);
+
+        // Turn OFF Align to Grid -> free pixel placement & atomic JSON persistence round-trip!
+        d.toggle_align_to_grid();
+        assert!(!d.align_to_grid);
+        d.snap_icon_to_point(0, Point::from((425.0, 315.0)), Size::from((2560, 1440)));
+        assert!(d.icons[0].free_pos.is_some());
+        let saved_free = d.icons[0].free_pos.unwrap();
+        let rect_free = d.icon_tile_rect(&d.icons[0]);
+        assert_eq!(rect_free.loc, saved_free);
+
+        // Rebuilding icons (F5 Refresh / language switch) MUST preserve user positions!
+        d.rebuild_icons(Lang::En, Size::from((2560, 1440)));
+        assert_eq!(d.icons[0].free_pos, Some(saved_free));
+
+        // JSON persistence round-trip
+        assert!(save_desktop_layout_to_path(
+            &layout_json,
+            d.auto_arrange,
+            d.align_to_grid,
+            &d.saved_positions,
+        ));
+        let (aa, ag, pos_map) = load_desktop_layout_from_path(&layout_json);
+        assert!(!aa);
+        assert!(!ag);
+        assert_eq!(pos_map.get("sys:computer").and_then(|p| p.free_pos), Some(saved_free));
+        let _ = desktop_layout_storage_path();
+
+        // Turning ON Auto Arrange packs icons into sequential cells and locks manual drag
+        d.toggle_auto_arrange();
+        assert!(d.auto_arrange);
+        assert_eq!((d.icons[0].col, d.icons[0].row), (0, 0));
+        assert!(d.icons[0].free_pos.is_none());
+        d.snap_icon_to_point(0, Point::from((700.0, 400.0)), Size::from((2560, 1440)));
+        assert_eq!((d.icons[0].col, d.icons[0].row), (0, 0));
+
+        // New Folder & New Text Document create real filesystem entries and immediately start F2 rename!
+        assert!(d.create_new_folder_in_dir(&tmp, Lang::En));
+        assert!(tmp.join("New folder").is_dir());
+        assert!(d.renaming.is_some());
+        d.cancel_rename();
+        assert!(d.create_new_text_file_in_dir(&tmp, Lang::En));
+        assert!(tmp.join("New Text Document.txt").is_file());
+        assert!(d.renaming.is_some());
+        d.cancel_rename();
+
+        // Live Trash icon sync + Recycle Bin context menu disabled when empty, enabled when full!
+        d.sync_trash_state_from_dir(&trash_files);
+        assert!(!d.trash_has_items);
+        let trash_idx = d
+            .icons
+            .iter()
+            .position(|ic| ic.kind == DesktopIconKind::RecycleBin)
+            .unwrap();
+        assert_eq!(d.icons[trash_idx].icon_name, "user-trash");
+        let empty_menu = DesktopContextMenu::open_for_desktop_state(
+            Point::from((80.0, 400.0)),
+            d.work_area,
+            &d,
+            Some(trash_idx),
+        );
+        assert!(empty_menu.is_recycle_bin);
+        assert!(!empty_menu.is_item_enabled(ContextMenuAction::EmptyRecycleBin));
+
+        // Delete the newly created text doc into trash -> Recycle Bin icon immediately switches to user-trash-full!
+        assert_eq!(d.delete_selected_in_dir(false, &tmp, &trash_files), 1);
+        assert!(d.trash_has_items);
+        let trash_idx2 = d
+            .icons
+            .iter()
+            .position(|ic| ic.kind == DesktopIconKind::RecycleBin)
+            .unwrap();
+        assert_eq!(d.icons[trash_idx2].icon_name, "user-trash-full");
+        let full_menu = DesktopContextMenu::open_for_desktop_state(
+            Point::from((80.0, 400.0)),
+            d.work_area,
+            &d,
+            Some(trash_idx2),
+        );
+        assert!(full_menu.is_item_enabled(ContextMenuAction::EmptyRecycleBin));
+
+        // Empty Recycle Bin clears files and flips icon back to user-trash!
+        assert_eq!(d.empty_recycle_bin_in_dir(&trash_files, Some(&trash_info)), 1);
+        assert!(!d.trash_has_items);
+        assert_eq!(d.icons[trash_idx2].icon_name, "user-trash");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

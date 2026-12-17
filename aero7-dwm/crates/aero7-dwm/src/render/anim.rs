@@ -370,6 +370,44 @@ pub enum AeroSnapZone {
     Maximize,
 }
 
+/// Win7 `MouseMonitorEscapeSpeed` equivalent: on a shared edge between adjacent monitors,
+/// pointer velocity `>= 8.0 px/tick` glides smoothly across without false Aero Snap.
+pub const SHARED_EDGE_SNAP_MAX_SPEED_PX: f64 = 8.0;
+
+/// Classify whether a monitor's left and right edges are shared with another connected monitor.
+/// Returns `(left_is_shared, right_is_shared)`.
+pub fn monitor_has_shared_edges(
+    mon: Rectangle<i32, Logical>,
+    all_outputs: &[Rectangle<i32, Logical>],
+) -> (bool, bool) {
+    let mon_x0 = mon.loc.x;
+    let mon_x1 = mon.loc.x + mon.size.w;
+    let mon_y0 = mon.loc.y;
+    let mon_y1 = mon.loc.y + mon.size.h;
+    let mut left_shared = false;
+    let mut right_shared = false;
+    for &other in all_outputs {
+        if other == mon {
+            continue;
+        }
+        let oy0 = other.loc.y;
+        let oy1 = other.loc.y + other.size.h;
+        let y_overlaps = oy0 < mon_y1 && oy1 > mon_y0;
+        if !y_overlaps {
+            continue;
+        }
+        let ox0 = other.loc.x;
+        let ox1 = other.loc.x + other.size.w;
+        if (ox1 - mon_x0).abs() <= 2 {
+            left_shared = true;
+        }
+        if (ox0 - mon_x1).abs() <= 2 {
+            right_shared = true;
+        }
+    }
+    (left_shared, right_shared)
+}
+
 impl AeroSnapZone {
     /// Detect if pointer is touching a screen edge during window drag.
     pub fn detect_at_edge(pt: Point<f64, Logical>, out: Size<i32, Logical>) -> Option<Self> {
@@ -382,6 +420,27 @@ impl AeroSnapZone {
             Some(Self::RightHalf)
         } else {
             None
+        }
+    }
+
+    /// Multi-monitor sticky edge snap detection (Win7 `MouseMonitorEscapeSpeed` parity):
+    /// - Top-edge `Maximize` snap ALWAYS triggers cleanly.
+    /// - Outer monitor edges ALWAYS trigger `LeftHalf`/`RightHalf` snap.
+    /// - Shared inner edges between adjacent monitors suppress snap during fast cross-monitor
+    ///   drags (`cursor_speed_px >= SHARED_EDGE_SNAP_MAX_SPEED_PX`), snapping only when deliberate.
+    pub fn detect_at_edge_multimon(
+        local_pt: Point<f64, Logical>,
+        mon_geo: Rectangle<i32, Logical>,
+        all_outputs: &[Rectangle<i32, Logical>],
+        cursor_speed_px: f64,
+    ) -> Option<Self> {
+        let zone = Self::detect_at_edge(local_pt, mon_geo.size)?;
+        let (left_shared, right_shared) = monitor_has_shared_edges(mon_geo, all_outputs);
+        match zone {
+            Self::Maximize => Some(Self::Maximize),
+            Self::LeftHalf if left_shared && cursor_speed_px >= SHARED_EDGE_SNAP_MAX_SPEED_PX => None,
+            Self::RightHalf if right_shared && cursor_speed_px >= SHARED_EDGE_SNAP_MAX_SPEED_PX => None,
+            other => Some(other),
         }
     }
 
@@ -762,5 +821,49 @@ mod tests {
         let unmin_end = unmin.evaluate(t_min_mid + std::time::Duration::from_millis(220));
         assert!(unmin_end.finished);
         assert!((unmin_end.alpha - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_multimon_inner_edge_sticky_snap_barrier() {
+        let mon_l = Rectangle::new(Point::from((0, 0)), Size::from((2560, 1440)));
+        let mon_r = Rectangle::new(Point::from((2560, 0)), Size::from((1920, 1080)));
+        let all = [mon_l, mon_r];
+
+        assert_eq!(monitor_has_shared_edges(mon_l, &all), (false, true));
+        assert_eq!(monitor_has_shared_edges(mon_r, &all), (true, false));
+
+        // Fast cross-monitor drag across shared right edge of mon_l (speed 20px > 8px) -> NO false snap!
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((2554.0, 500.0)), mon_l, &all, 20.0),
+            None
+        );
+        // Slow deliberate push into shared right edge (speed 3px < 8px) -> snaps RightHalf!
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((2554.0, 500.0)), mon_l, &all, 3.0),
+            Some(AeroSnapZone::RightHalf)
+        );
+        // Fast drag into shared left edge of mon_r -> NO false snap; slow drag -> snaps LeftHalf!
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((4.0, 500.0)), mon_r, &all, 18.0),
+            None
+        );
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((4.0, 500.0)), mon_r, &all, 4.0),
+            Some(AeroSnapZone::LeftHalf)
+        );
+        // Outer edges ALWAYS snap regardless of cursor speed!
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((4.0, 500.0)), mon_l, &all, 45.0),
+            Some(AeroSnapZone::LeftHalf)
+        );
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((1916.0, 500.0)), mon_r, &all, 45.0),
+            Some(AeroSnapZone::RightHalf)
+        );
+        // Top edge maximize ALWAYS snaps regardless of cursor speed!
+        assert_eq!(
+            AeroSnapZone::detect_at_edge_multimon(Point::from((900.0, 2.0)), mon_r, &all, 50.0),
+            Some(AeroSnapZone::Maximize)
+        );
     }
 }

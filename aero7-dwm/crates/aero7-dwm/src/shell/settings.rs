@@ -95,6 +95,16 @@ impl TaskbarEdge {
         matches!(self, Self::Left | Self::Right)
     }
 
+    /// Shader uniform ID (`0=Bottom, 1=Top, 2=Left, 3=Right`) for 4-edge Superbar rim & Show Desktop strip.
+    pub const fn shader_edge_id(self) -> f32 {
+        match self {
+            Self::Bottom => 0.0,
+            Self::Top => 1.0,
+            Self::Left => 2.0,
+            Self::Right => 3.0,
+        }
+    }
+
     pub fn toggled(self) -> Self {
         match self {
             Self::Bottom => Self::Top,

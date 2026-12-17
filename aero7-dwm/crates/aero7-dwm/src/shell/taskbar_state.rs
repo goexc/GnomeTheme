@@ -7,7 +7,7 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -15,11 +15,15 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::{
     shell::{
+        dbus_bridge::{JsonVal, json_escape, parse_json},
         i18n::t,
         settings::{AeroSettings, CombineMode, TaskbarEdge, resolve_bin_command, user_home_dir},
     },
     wm::AeroWindowKey,
 };
+
+/// Win7 Aero Peek hover dwell delay (~380ms) before turning other windows into transparent wireframes.
+pub const PEEK_CARD_DWELL_MS: u64 = 380;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[allow(dead_code)]
@@ -348,7 +352,7 @@ impl PeekBarLayout {
 
     pub fn hovered_wireframe_target(&self, pt: Point<f64, Logical>) -> Option<AeroWindowKey> {
         match self.hit_test(pt) {
-            PeekBarHit::Card(k) => Some(k),
+            PeekBarHit::Card(k) | PeekBarHit::CloseWindow(k) => Some(k),
             _ => None,
         }
     }
@@ -359,6 +363,7 @@ impl PeekBarLayout {
 pub enum TaskbarMenuAction {
     // Jump List actions
     OpenRecentFile(String),
+    ToggleJumpListPin { app_id: String, path: String },
     JumpNewWindow(String),
     JumpTogglePin(String),
     JumpCloseAll(String),
@@ -382,6 +387,8 @@ pub struct TaskbarMenuItem {
     pub action: Option<TaskbarMenuAction>, // None = section header or separator
     pub checked: bool,
     pub is_header: bool,
+    /// Optional right-edge Jump List pin/unpin toggle `(normalized_app_id, full_path, is_pinned)`.
+    pub pin_toggle: Option<(String, String, bool)>,
 }
 
 #[derive(Debug, Clone)]
@@ -406,38 +413,85 @@ impl TaskbarPopupMenu {
             TaskbarEdge::Bottom => "tb.dock_top",
             TaskbarEdge::Top | TaskbarEdge::Left | TaskbarEdge::Right => "tb.dock_bottom",
         };
+        let mk = |label: String, action: TaskbarMenuAction, checked: bool| TaskbarMenuItem {
+            label,
+            action: Some(action),
+            checked,
+            is_header: false,
+            pin_toggle: None,
+        };
         let items = vec![
-            TaskbarMenuItem { label: t(lang, "tb.cascade").into(), action: Some(TaskbarMenuAction::CascadeWindows), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.stacked").into(), action: Some(TaskbarMenuAction::StackWindows), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.side_by_side").into(), action: Some(TaskbarMenuAction::SideBySideWindows), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.show_desktop").into(), action: Some(TaskbarMenuAction::ShowDesktop), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.task_manager").into(), action: Some(TaskbarMenuAction::StartTaskManager), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.lock_taskbar").into(), action: Some(TaskbarMenuAction::ToggleLockTaskbar), checked: settings.taskbar_locked, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.small_icons").into(), action: Some(TaskbarMenuAction::ToggleSmallIcons), checked: settings.small_icons, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.auto_hide").into(), action: Some(TaskbarMenuAction::ToggleAutoHide), checked: settings.auto_hide_taskbar, is_header: false },
-            TaskbarMenuItem { label: t(lang, dock_key).into(), action: Some(TaskbarMenuAction::ToggleDockEdge), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.combine_cycle").into(), action: Some(TaskbarMenuAction::CycleCombineMode), checked: false, is_header: false },
-            TaskbarMenuItem { label: t(lang, "tb.properties").into(), action: Some(TaskbarMenuAction::OpenTaskbarProperties), checked: false, is_header: false },
+            mk(t(lang, "tb.cascade").into(), TaskbarMenuAction::CascadeWindows, false),
+            mk(t(lang, "tb.stacked").into(), TaskbarMenuAction::StackWindows, false),
+            mk(t(lang, "tb.side_by_side").into(), TaskbarMenuAction::SideBySideWindows, false),
+            mk(t(lang, "tb.show_desktop").into(), TaskbarMenuAction::ShowDesktop, false),
+            mk(t(lang, "tb.task_manager").into(), TaskbarMenuAction::StartTaskManager, false),
+            mk(t(lang, "tb.lock_taskbar").into(), TaskbarMenuAction::ToggleLockTaskbar, settings.taskbar_locked),
+            mk(t(lang, "tb.small_icons").into(), TaskbarMenuAction::ToggleSmallIcons, settings.small_icons),
+            mk(t(lang, "tb.auto_hide").into(), TaskbarMenuAction::ToggleAutoHide, settings.auto_hide_taskbar),
+            mk(t(lang, dock_key).into(), TaskbarMenuAction::ToggleDockEdge, false),
+            mk(t(lang, "tb.combine_cycle").into(), TaskbarMenuAction::CycleCombineMode, false),
+            mk(t(lang, "tb.properties").into(), TaskbarMenuAction::OpenTaskbarProperties, false),
         ];
         Self::layout_popup(false, pt, out_size, 238, items, settings)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_jump_list(
         button: &TaskbarGroupButton,
         out_size: Size<i32, Logical>,
         settings: &AeroSettings,
         recent_files: &[String],
     ) -> Self {
+        Self::open_jump_list_with_pins(button, out_size, settings, &[], recent_files)
+    }
+
+    pub fn open_jump_list_with_pins(
+        button: &TaskbarGroupButton,
+        out_size: Size<i32, Logical>,
+        settings: &AeroSettings,
+        pinned_files: &[String],
+        recent_files: &[String],
+    ) -> Self {
         let lang = settings.language;
+        let norm_app = normalize_app_id(&button.app_id);
         let mut items = Vec::new();
-        if !recent_files.is_empty() {
+        if !pinned_files.is_empty() {
+            items.push(TaskbarMenuItem {
+                label: t(lang, "jump.pinned").into(),
+                action: None,
+                checked: false,
+                is_header: true,
+                pin_toggle: None,
+            });
+            for pf in pinned_files.iter().take(6) {
+                let name = PathBuf::from(pf)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| pf.clone());
+                items.push(TaskbarMenuItem {
+                    label: name,
+                    action: Some(TaskbarMenuAction::OpenRecentFile(pf.clone())),
+                    checked: false,
+                    is_header: false,
+                    pin_toggle: Some((norm_app.clone(), pf.clone(), true)),
+                });
+            }
+        }
+        let filtered_recent: Vec<&String> = recent_files
+            .iter()
+            .filter(|rf| !pinned_files.iter().any(|p| p == *rf))
+            .take(4)
+            .collect();
+        if !filtered_recent.is_empty() {
             items.push(TaskbarMenuItem {
                 label: t(lang, "jump.recent").into(),
                 action: None,
                 checked: false,
                 is_header: true,
+                pin_toggle: None,
             });
-            for rf in recent_files.iter().take(4) {
+            for rf in filtered_recent {
                 let name = PathBuf::from(rf)
                     .file_name()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -447,6 +501,7 @@ impl TaskbarPopupMenu {
                     action: Some(TaskbarMenuAction::OpenRecentFile(rf.clone())),
                     checked: false,
                     is_header: false,
+                    pin_toggle: Some((norm_app.clone(), rf.clone(), false)),
                 });
             }
         }
@@ -455,18 +510,21 @@ impl TaskbarPopupMenu {
             action: None,
             checked: false,
             is_header: true,
+            pin_toggle: None,
         });
         items.push(TaskbarMenuItem {
             label: format!("{} — {}", button.label, t(lang, "jump.new_window")),
             action: Some(TaskbarMenuAction::JumpNewWindow(button.app_id.clone())),
             checked: false,
             is_header: false,
+            pin_toggle: None,
         });
         items.push(TaskbarMenuItem {
             label: t(lang, if button.pinned { "jump.unpin" } else { "jump.pin" }).into(),
             action: Some(TaskbarMenuAction::JumpTogglePin(button.app_id.clone())),
             checked: false,
             is_header: false,
+            pin_toggle: None,
         });
         if button.is_running() {
             let close_key = if button.window_count() > 1 {
@@ -479,10 +537,11 @@ impl TaskbarPopupMenu {
                 action: Some(TaskbarMenuAction::JumpCloseAll(button.group_id.clone())),
                 checked: false,
                 is_header: false,
+                pin_toggle: None,
             });
         }
         let anchor = Point::from((button.rect.loc.x as f64, button.rect.loc.y as f64));
-        Self::layout_popup(true, anchor, out_size, 264, items, settings)
+        Self::layout_popup(true, anchor, out_size, 276, items, settings)
     }
 
     fn layout_popup(
@@ -540,16 +599,183 @@ impl TaskbarPopupMenu {
 
     pub fn hit_action(&self, pt: Point<f64, Logical>) -> Option<TaskbarMenuAction> {
         let idx = self.hit_index(pt)?;
-        self.items.get(idx).and_then(|it| it.action.clone())
+        let it = self.items.get(idx)?;
+        if let Some((ref app_id, ref path, _)) = it.pin_toggle {
+            let lx = pt.x.floor() as i32 - self.rect.loc.x;
+            if lx >= self.rect.size.w - 34 {
+                return Some(TaskbarMenuAction::ToggleJumpListPin {
+                    app_id: app_id.clone(),
+                    path: path.clone(),
+                });
+            }
+        }
+        it.action.clone()
     }
+}
+
+/// Persistence path for Superbar pinned apps, custom tile order, and per-app Jump List pins.
+pub fn taskbar_pins_storage_path() -> PathBuf {
+    user_home_dir().join(".config/aero7-dwm/taskbar_pins.json")
+}
+
+/// Load persisted `(pinned_apps, custom_order, pinned_jumplist)` from JSON file.
+pub fn load_taskbar_pins_from_path(
+    path: &Path,
+) -> Option<(Vec<PinnedApp>, Vec<String>, HashMap<String, Vec<String>>)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let JsonVal::Obj(root) = parse_json(&raw)? else {
+        return None;
+    };
+
+    let mut pinned_apps = Vec::new();
+    if let Some(JsonVal::Arr(arr)) = root.get("pinned_apps") {
+        for item in arr {
+            let JsonVal::Obj(o) = item else { continue };
+            let app_id = o.get("app_id").and_then(JsonVal::as_str).unwrap_or("").trim();
+            if app_id.is_empty() {
+                continue;
+            }
+            let label = o
+                .get("label")
+                .and_then(JsonVal::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(app_id)
+                .to_string();
+            let bin_name = o
+                .get("bin_name")
+                .and_then(JsonVal::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| app_id_to_bin(app_id))
+                .to_string();
+            let extra_args = match o.get("extra_args") {
+                Some(JsonVal::Arr(args)) => args
+                    .iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let accent_rgb = match o.get("accent_rgb") {
+                Some(JsonVal::Arr(rgb)) if rgb.len() == 3 => (
+                    rgb[0].as_f64().unwrap_or(0.24).clamp(0.0, 1.0),
+                    rgb[1].as_f64().unwrap_or(0.56).clamp(0.0, 1.0),
+                    rgb[2].as_f64().unwrap_or(0.88).clamp(0.0, 1.0),
+                ),
+                _ => accent_for_app_id(app_id),
+            };
+            pinned_apps.push(PinnedApp {
+                app_id: app_id.to_string(),
+                label,
+                bin_name,
+                extra_args,
+                accent_rgb,
+            });
+        }
+    }
+
+    let custom_order = match root.get("custom_order") {
+        Some(JsonVal::Arr(arr)) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(ToString::to_string))
+            .collect(),
+        _ => pinned_apps.iter().map(|p| p.app_id.clone()).collect(),
+    };
+
+    let mut pinned_jumplist: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(JsonVal::Obj(jl)) = root.get("pinned_jumplist") {
+        for (app, val) in jl {
+            if let JsonVal::Arr(paths) = val {
+                let list: Vec<String> = paths
+                    .iter()
+                    .filter_map(|p| p.as_str().filter(|s| !s.trim().is_empty()).map(ToString::to_string))
+                    .collect();
+                if !list.is_empty() {
+                    pinned_jumplist.insert(normalize_app_id(app), list);
+                }
+            }
+        }
+    }
+
+    Some((pinned_apps, custom_order, pinned_jumplist))
+}
+
+/// Atomically serialize `(pinned_apps, custom_order, pinned_jumplist)` to JSON via sibling tmp + rename.
+pub fn save_taskbar_pins_to_path(
+    path: &Path,
+    pinned_apps: &[PinnedApp],
+    custom_order: &[String],
+    pinned_jumplist: &HashMap<String, Vec<String>>,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut out = String::from("{\n  \"pinned_apps\": [\n");
+    for (i, p) in pinned_apps.iter().enumerate() {
+        let comma = if i + 1 < pinned_apps.len() { "," } else { "" };
+        let args_json: Vec<String> = p
+            .extra_args
+            .iter()
+            .map(|a| format!("\"{}\"", json_escape(a)))
+            .collect();
+        out.push_str(&format!(
+            "    {{\"app_id\":\"{}\",\"label\":\"{}\",\"bin_name\":\"{}\",\"extra_args\":[{}],\"accent_rgb\":[{:.4},{:.4},{:.4}]}}{}\n",
+            json_escape(&p.app_id),
+            json_escape(&p.label),
+            json_escape(&p.bin_name),
+            args_json.join(","),
+            p.accent_rgb.0,
+            p.accent_rgb.1,
+            p.accent_rgb.2,
+            comma
+        ));
+    }
+    out.push_str("  ],\n  \"custom_order\": [");
+    let order_json: Vec<String> = custom_order
+        .iter()
+        .map(|s| format!("\"{}\"", json_escape(s)))
+        .collect();
+    out.push_str(&order_json.join(","));
+    out.push_str("],\n  \"pinned_jumplist\": {\n");
+    let mut jl_keys: Vec<&String> = pinned_jumplist.keys().collect();
+    jl_keys.sort();
+    for (i, k) in jl_keys.iter().enumerate() {
+        let comma = if i + 1 < jl_keys.len() { "," } else { "" };
+        let paths = &pinned_jumplist[*k];
+        let p_json: Vec<String> = paths
+            .iter()
+            .map(|p| format!("\"{}\"", json_escape(p)))
+            .collect();
+        out.push_str(&format!(
+            "    \"{}\": [{}]{}\n",
+            json_escape(k),
+            p_json.join(","),
+            comma
+        ));
+    }
+    out.push_str("  }\n}\n");
+
+    let tmp_name = format!(
+        ".{}.tmp.{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("taskbar_pins.json"),
+        std::process::id()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    std::fs::write(&tmp_path, out.as_bytes())?;
+    std::fs::rename(&tmp_path, path)?;
+    Ok(())
 }
 
 /// Complete mutable Superbar state owned by `ShellState`.
 pub struct SuperbarState {
     pub pinned_apps: Vec<PinnedApp>,
     pub custom_order: Vec<String>,
+    /// Per-app persistent pinned Jump List file paths (keyed by normalized `app_id`).
+    pub pinned_jumplist: HashMap<String, Vec<String>>,
     pub drag_reorder: Option<TaskbarDragReorder>,
     pub hovered_group_id: Option<String>,
+    /// Pending ~380ms hover dwell target before single-window Aero Peek wireframe activates.
+    pub peek_wireframe_candidate: Option<(AeroWindowKey, Instant)>,
     pub peek_wireframe_window: Option<AeroWindowKey>,
     pub popup_menu: Option<TaskbarPopupMenu>,
     pub auto_hide_revealed: bool,
@@ -565,13 +791,29 @@ pub struct SuperbarState {
 
 impl SuperbarState {
     pub fn new() -> Self {
-        let pinned_apps = default_pinned_apps();
-        let custom_order = pinned_apps.iter().map(|p| p.app_id.clone()).collect();
+        #[allow(unused_mut)]
+        let mut pinned_apps = default_pinned_apps();
+        #[allow(unused_mut)]
+        let mut custom_order: Vec<String> = pinned_apps.iter().map(|p| p.app_id.clone()).collect();
+        #[allow(unused_mut)]
+        let mut pinned_jumplist: HashMap<String, Vec<String>> = HashMap::new();
+        #[cfg(not(test))]
+        {
+            if let Some((loaded_pins, loaded_order, loaded_jl)) =
+                load_taskbar_pins_from_path(&taskbar_pins_storage_path())
+            {
+                pinned_apps = loaded_pins;
+                custom_order = loaded_order;
+                pinned_jumplist = loaded_jl;
+            }
+        }
         Self {
             pinned_apps,
             custom_order,
+            pinned_jumplist,
             drag_reorder: None,
             hovered_group_id: None,
+            peek_wireframe_candidate: None,
             peek_wireframe_window: None,
             popup_menu: None,
             auto_hide_revealed: true,
@@ -581,6 +823,87 @@ impl SuperbarState {
             show_desktop_hover_since: None,
             show_desktop_peek_active: false,
         }
+    }
+
+    /// Persist Superbar pins, custom order & Jump List pins atomically to `~/.config/aero7-dwm/taskbar_pins.json`.
+    pub fn persist_pins(&self) {
+        #[cfg(not(test))]
+        {
+            let _ = save_taskbar_pins_to_path(
+                &taskbar_pins_storage_path(),
+                &self.pinned_apps,
+                &self.custom_order,
+                &self.pinned_jumplist,
+            );
+        }
+    }
+
+    /// Step the ~380ms Win7 hover dwell before activating single-window Aero Peek wireframe.
+    /// Switching between cards once Peek is already active transitions immediately (zero re-dwell!).
+    /// Returns `true` if `peek_wireframe_window` changed.
+    pub fn step_peek_card_dwell(&mut self, target: Option<AeroWindowKey>, now: Instant) -> bool {
+        match target {
+            None => {
+                self.peek_wireframe_candidate = None;
+                self.peek_wireframe_window.take().is_some()
+            }
+            Some(k) => {
+                if self.peek_wireframe_window.is_some() {
+                    self.peek_wireframe_candidate = None;
+                    if self.peek_wireframe_window.as_ref() != Some(&k) {
+                        self.peek_wireframe_window = Some(k);
+                        return true;
+                    }
+                    return false;
+                }
+                match &self.peek_wireframe_candidate {
+                    Some((cand, since)) if cand == &k => {
+                        if now.saturating_duration_since(*since)
+                            >= Duration::from_millis(PEEK_CARD_DWELL_MS)
+                        {
+                            self.peek_wireframe_candidate = None;
+                            self.peek_wireframe_window = Some(k);
+                            return true;
+                        }
+                        false
+                    }
+                    _ => {
+                        self.peek_wireframe_candidate = Some((k, now));
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    /// Return persistent pinned Jump List paths for `app_id`.
+    pub fn pinned_jumplist_for(&self, app_id: &str) -> Vec<String> {
+        let norm = normalize_app_id(app_id);
+        self.pinned_jumplist.get(&norm).cloned().unwrap_or_default()
+    }
+
+    /// Toggle a Jump List file pin for `app_id` (returns `true` if now pinned, `false` if unpinned)
+    /// and atomically persists to `~/.config/aero7-dwm/taskbar_pins.json`.
+    pub fn toggle_jumplist_pin(&mut self, app_id: &str, file_path: &str) -> bool {
+        let norm = normalize_app_id(app_id);
+        let path_trim = file_path.trim();
+        if norm.is_empty() || path_trim.is_empty() {
+            return false;
+        }
+        let entry = self.pinned_jumplist.entry(norm.clone()).or_default();
+        let now_pinned = if let Some(pos) = entry.iter().position(|p| p == path_trim) {
+            entry.remove(pos);
+            false
+        } else {
+            entry.insert(0, path_trim.to_string());
+            entry.truncate(8);
+            true
+        };
+        if entry.is_empty() {
+            self.pinned_jumplist.remove(&norm);
+        }
+        self.persist_pins();
+        now_pinned
     }
 
     /// Win7 500ms Show Desktop sliver hover-to-Peek state machine:
@@ -644,6 +967,7 @@ impl SuperbarState {
                 self.custom_order.push(app_id.to_string());
             }
         }
+        self.persist_pins();
     }
 
     pub fn resolve_launch_for_app(&self, app_id: &str) -> Vec<String> {
@@ -1588,5 +1912,128 @@ mod tests {
         }
         assert!(sb.auto_hide_revealed);
         assert!(sb.auto_hide_progress > 0.95);
+    }
+
+    #[test]
+    fn test_taskbar_and_jumplist_pins_json_persistence_and_toggle_hit() {
+        let tmp = std::env::temp_dir().join(format!(
+            "aero7_tb_pins_test_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let pinned_apps = vec![
+            PinnedApp {
+                app_id: "aero7-explorer".into(),
+                label: "Windows Explorer".into(),
+                bin_name: "aero7-explorer".into(),
+                extra_args: Vec::new(),
+                accent_rgb: (0.95, 0.78, 0.25),
+            },
+            PinnedApp {
+                app_id: "aero7-notepad".into(),
+                label: "Notepad".into(),
+                bin_name: "aero7-notepad".into(),
+                extra_args: Vec::new(),
+                accent_rgb: (0.28, 0.66, 0.95),
+            },
+        ];
+        let custom_order = vec!["aero7-notepad".to_string(), "aero7-explorer".to_string()];
+        let mut jl_pins: HashMap<String, Vec<String>> = HashMap::new();
+        jl_pins.insert(
+            "aero7-notepad".into(),
+            vec!["/home/d/Documents/Roadmap.txt".into()],
+        );
+        assert!(save_taskbar_pins_to_path(&tmp, &pinned_apps, &custom_order, &jl_pins).is_ok());
+        let (loaded_apps, loaded_order, loaded_jl) = load_taskbar_pins_from_path(&tmp).unwrap();
+        assert_eq!(loaded_apps.len(), 2);
+        assert_eq!(loaded_apps[1].app_id, "aero7-notepad");
+        assert_eq!(loaded_order, custom_order);
+        assert_eq!(
+            loaded_jl.get("aero7-notepad"),
+            Some(&vec!["/home/d/Documents/Roadmap.txt".to_string()])
+        );
+        let _ = std::fs::remove_file(&tmp);
+        let _ = taskbar_pins_storage_path();
+
+        // Jump List renders Pinned section before Recent and right-edge click triggers ToggleJumpListPin!
+        let sb = SuperbarState::new();
+        let out = Size::from((2560, 1440));
+        let settings = AeroSettings::default();
+        let groups = sb.compute_groups(out, &settings, &[], Point::from((0.0, 0.0)));
+        let np = groups.iter().find(|g| g.app_id == "aero7-notepad").unwrap();
+        let pinned = vec!["/home/d/Pinned.txt".to_string()];
+        let recent = vec!["/home/d/Pinned.txt".to_string(), "/home/d/Recent.txt".to_string()];
+        let menu = TaskbarPopupMenu::open_jump_list_with_pins(np, out, &settings, &pinned, &recent);
+        assert!(menu.items.iter().any(|it| it.is_header && it.label == "Pinned"));
+        let pinned_row_idx = menu
+            .items
+            .iter()
+            .position(|it| it.action == Some(TaskbarMenuAction::OpenRecentFile("/home/d/Pinned.txt".into())))
+            .unwrap();
+        // Deduplicated: Pinned.txt does not appear a second time under Recent
+        assert_eq!(
+            menu.items
+                .iter()
+                .filter(|it| it.action == Some(TaskbarMenuAction::OpenRecentFile("/home/d/Pinned.txt".into())))
+                .count(),
+            1
+        );
+        let row_y = menu.rect.loc.y + TaskbarPopupMenu::PAD_Y + (pinned_row_idx as i32) * TaskbarPopupMenu::ROW_H + 10;
+        // Clicking left text opens the file
+        assert_eq!(
+            menu.hit_action(Point::from(((menu.rect.loc.x + 40) as f64, row_y as f64))),
+            Some(TaskbarMenuAction::OpenRecentFile("/home/d/Pinned.txt".into()))
+        );
+        // Clicking right pin icon toggles Jump List pin!
+        assert_eq!(
+            menu.hit_action(Point::from(((menu.rect.loc.x + menu.rect.size.w - 16) as f64, row_y as f64))),
+            Some(TaskbarMenuAction::ToggleJumpListPin {
+                app_id: "aero7-notepad".into(),
+                path: "/home/d/Pinned.txt".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn test_peek_close_hover_preserves_wireframe_and_380ms_dwell() {
+        let mut sb = SuperbarState::new();
+        let out = Size::from((2560, 1440));
+        let s = AeroSettings::default();
+        let k1 = AeroWindowKey::X11(501);
+        let wins = vec![LiveWindowInfo {
+            key: k1.clone(),
+            app_id: "aero7-notepad".into(),
+            title: "Doc.txt".into(),
+            active: true,
+            minimized: false,
+            progress: TaskbarProgress::default(),
+            demands_attention: false,
+            flash_intensity: 0.0,
+            overlay_badge_count: 0,
+            overlay_icon_name: None,
+        }];
+        let groups = sb.compute_groups(out, &s, &wins, Point::from((0.0, 0.0)));
+        let grp = groups.iter().find(|g| g.app_id == "aero7-notepad").unwrap();
+        let peek = PeekBarLayout::compute(out, sb.bar_rect(out, &s), s.taskbar_edge, grp, Point::from((0.0, 0.0)), false).unwrap();
+        let card = &peek.cards[0];
+        let close_center = Point::from((
+            (card.close_rect.loc.x + card.close_rect.size.w / 2) as f64,
+            (card.close_rect.loc.y + card.close_rect.size.h / 2) as f64,
+        ));
+        assert_eq!(peek.hit_test(close_center), PeekBarHit::CloseWindow(k1.clone()));
+        // Hovering close button MUST preserve wireframe target (zero flicker)!
+        assert_eq!(peek.hovered_wireframe_target(close_center), Some(k1.clone()));
+
+        // 380ms hover dwell before activating single-window Peek wireframe
+        let t0 = Instant::now();
+        assert!(!sb.step_peek_card_dwell(Some(k1.clone()), t0));
+        assert!(sb.peek_wireframe_window.is_none());
+        assert!(!sb.step_peek_card_dwell(Some(k1.clone()), t0 + Duration::from_millis(300)));
+        assert!(sb.peek_wireframe_window.is_none());
+        assert!(sb.step_peek_card_dwell(Some(k1.clone()), t0 + Duration::from_millis(390)));
+        assert_eq!(sb.peek_wireframe_window, Some(k1.clone()));
+        // Moving off clears immediately
+        assert!(sb.step_peek_card_dwell(None, t0 + Duration::from_millis(420)));
+        assert!(sb.peek_wireframe_window.is_none());
     }
 }

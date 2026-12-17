@@ -49,7 +49,9 @@ pub struct ShellState {
     pub dbus_bridge: DbusBridgeRuntime,
     pub wgestures: WgesturesIpcServer,
     pub keyboard_peek_active: bool,
+    pub shake_owner: Option<AeroWindowKey>,
     pub shake_minimized: Vec<AeroWindowKey>,
+    pub vu_monitoring_active: bool,
 }
 
 impl ShellState {
@@ -77,7 +79,19 @@ impl ShellState {
             dbus_bridge: DbusBridgeRuntime::start_local(),
             wgestures: WgesturesIpcServer::start_local(),
             keyboard_peek_active: false,
+            shake_owner: None,
             shake_minimized: Vec::new(),
+            vu_monitoring_active: false,
+        }
+    }
+
+    /// Synchronize PipeWire VU peak monitoring on `aero7-dwm-dbus-bridge` so live peak streaming
+    /// runs ONLY while the Volume flyout is open (zero idle overhead!).
+    pub fn sync_vu_monitoring(&mut self) {
+        let want = self.flyout.active == Some(flyouts::ActiveFlyout::Volume);
+        if want != self.vu_monitoring_active {
+            self.vu_monitoring_active = want;
+            self.dbus_bridge.send_set_vu_monitoring(want);
         }
     }
 
@@ -88,10 +102,12 @@ impl ShellState {
         self.window_menu = None;
         self.superbar.popup_menu = None;
         self.superbar.hovered_group_id = None;
+        self.superbar.peek_wireframe_candidate = None;
         self.superbar.peek_wireframe_window = None;
         self.superbar.show_desktop_hover_since = None;
         self.superbar.show_desktop_peek_active = false;
         self.flyout.close();
+        self.sync_vu_monitoring();
         self.alttab.cancel();
         self.winp.cancel();
         self.keyboard_peek_active = false;

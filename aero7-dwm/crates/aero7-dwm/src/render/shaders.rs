@@ -699,6 +699,7 @@ uniform vec3 u_tint_rgb;
 uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
 uniform float u_maximized;      // 1.0 = a window is maximized -> Win7 subtle dark-smoked Superbar
 uniform float u_draw_proc_orb;  // 1.0 = fallback procedural orb, 0.0 = real skin texture orb drawn on top
+uniform float u_edge;           // 0=Bottom, 1=Top, 2=Left, 3=Right
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -707,8 +708,19 @@ uniform float tint;
 void main() {
     vec2 localUv = (v_coords - u_uv_min) / max(u_uv_size, vec2(0.0001));
     vec2 px = localUv * u_bar_size;
+    bool isVert = u_edge >= 1.5;
+    float edgeDist = (u_edge < 0.5)
+        ? px.y
+        : ((u_edge < 1.5)
+            ? (u_bar_size.y - px.y)
+            : ((u_edge < 2.5) ? (u_bar_size.x - px.x) : px.x));
+    float crossUv = (u_edge < 0.5)
+        ? localUv.y
+        : ((u_edge < 1.5)
+            ? (1.0 - localUv.y)
+            : ((u_edge < 2.5) ? (1.0 - localUv.x) : localUv.x));
 
-    // Sample TRUE LIVE 2-PASS SEPARABLE GAUSSIAN BLURRED SCENE behind the 50px Superbar
+    // Sample TRUE LIVE 2-PASS SEPARABLE GAUSSIAN BLURRED SCENE behind the Superbar
     vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.001), vec2(0.999))).rgb;
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
 
@@ -731,25 +743,25 @@ void main() {
         rgb = mix(rgb, maxBar, 0.68);
     }
 
-    // Authentic Win7 top half glass highlight + subtle bottom settle + `\` 60-deg diagonal sheen
-    float topSheen = pow(max(0.0001, 1.0 - localUv.y), 2.1) * 0.19;
-    float upperBand = smoothstep(0.52, 0.46, localUv.y) * 0.05;
-    float lowerSettle = smoothstep(0.50, 1.0, localUv.y) * 0.10;
+    // Authentic Win7 desktop-facing half glass highlight + outer edge settle + `\` 60-deg diagonal sheen
+    float topSheen = pow(max(0.0001, 1.0 - crossUv), 2.1) * 0.19;
+    float upperBand = smoothstep(0.52, 0.46, crossUv) * 0.05;
+    float lowerSettle = smoothstep(0.50, 1.0, crossUv) * 0.10;
     float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
     float streaks = (smoothstep(0.06, 0.16, s) * (1.0 - smoothstep(0.24, 0.36, s)) * 0.11
                    + smoothstep(0.56, 0.64, s) * (1.0 - smoothstep(0.70, 0.80, s)) * 0.06) * reflInt;
 
     rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks);
 
-    // Crisp calibrated 1px dark outer + 1px translucent white inner top specular rim
-    float outerDark = 1.0 - smoothstep(0.65, 1.25, px.y);
-    float innerWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y));
+    // Crisp calibrated 1px dark outer + 1px translucent white inner specular rim on desktop-facing edge
+    float outerDark = 1.0 - smoothstep(0.65, 1.25, edgeDist);
+    float innerWhite = smoothstep(0.80, 1.18, edgeDist) * (1.0 - smoothstep(1.85, 2.35, edgeDist));
     rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.66);
     rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerDark * 0.86);
 
     // Procedural Start Orb ONLY when external Start Orb texture is unavailable
     if (u_draw_proc_orb > 0.5) {
-        vec2 orbCenter = vec2(28.0, u_bar_size.y * 0.5);
+        vec2 orbCenter = isVert ? vec2(u_bar_size.x * 0.5, 28.0) : vec2(28.0, u_bar_size.y * 0.5);
         vec2 op = px - orbCenter;
         float od = length(op);
         if (od <= 21.5) {
@@ -770,10 +782,12 @@ void main() {
         }
     }
 
-    // Right-edge Win7 Show Desktop glass strip (15px wide with dual etched divider)
-    if (px.x >= u_bar_size.x - 16.0) {
-        float darkLine = 1.0 - smoothstep(0.0, 0.9, abs(px.x - (u_bar_size.x - 15.5)));
-        float whiteLine = 1.0 - smoothstep(0.0, 0.9, abs(px.x - (u_bar_size.x - 14.5)));
+    // Far-end Win7 Show Desktop glass strip (15px wide on horizontal edges, 15px tall at bottom on vertical edges)
+    float alongPx = isVert ? px.y : px.x;
+    float alongSpan = isVert ? u_bar_size.y : u_bar_size.x;
+    if (alongPx >= alongSpan - 16.0) {
+        float darkLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 15.5)));
+        float whiteLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 14.5)));
         rgb += vec3(0.06, 0.09, 0.12);
         rgb = mix(rgb, vec3(0.04, 0.08, 0.14), darkLine * 0.65);
         rgb = mix(rgb, vec3(0.92, 0.97, 1.0), whiteLine * 0.56);
@@ -854,14 +868,15 @@ void main() {
     float glassBandH = max(u_title_h + u_ext_margins.z, 36.0);
     float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / max(glassBandH * 0.95, 1.0), 0.0, 1.0)), 2.0)
                      * mix(0.08, 0.16, u_focused);
+    float upperGlass = smoothstep(glassBandH * 0.54, glassBandH * 0.42, px.y) * mix(0.03, 0.075, u_focused);
     vec2 screenPx = u_origin + elemPx;
     float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
     float w1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
     float w2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
-    float streaks = (w1 * 0.16 + w2 * 0.09) * u_glass_balances.w * mix(0.35, 0.85, u_focused);
+    float streaks = (w1 * 0.18 + w2 * 0.10) * u_glass_balances.w * mix(0.38, 0.90, u_focused);
 
-    vec3 rgb = baseCol + vec3(0.92, 0.97, 1.0) * (topSheen + streaks);
-    // Win7 OpaqueBlend is solid (alpha=0.98) when blur/transparency is disabled!
+    vec3 rgb = baseCol + vec3(0.92, 0.97, 1.0) * (topSheen + upperGlass + streaks);
+    // Win7 OpaqueBlend is solid (alpha=1.0 * shapeAlpha * alpha) when blur/transparency is disabled!
     float outAlpha = shapeAlpha * alpha;
 
     if (u_has_ssd > 0.5) {
@@ -882,25 +897,54 @@ void main() {
                 bool isClose = loneClose || (px.x >= closeX0);
                 bool isMax = (!isClose && px.x >= maxX0);
                 bool isEnabled = isClose ? enCls : (isMax ? enMax : enMin);
+                bool isPressed = isEnabled && (
+                    (isClose && u_btn_state.x > 2.5)
+                    || (isMax && u_btn_state.x > 1.5 && u_btn_state.x < 2.5)
+                    || (!isClose && !isMax && u_btn_state.x > 0.5 && u_btn_state.x < 1.5)
+                );
                 float localY = (px.y - btnY0) / max(btnY1 - btnY0, 1.0);
                 float upperHalf = smoothstep(0.52, 0.46, localY);
-                float hov = isClose ? u_hover_glow.z : (isMax ? u_hover_glow.y : u_hover_glow.x);
-                vec3 btnCol = isClose
-                    ? mix(vec3(0.54, 0.56, 0.60), mix(vec3(0.78, 0.18, 0.12), vec3(0.96, 0.24, 0.14), hov), max(u_focused, hov))
-                      + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24)
-                    : mix(rgb + vec3(0.92, 0.97, 1.0) * (upperHalf * 0.20), vec3(0.24, 0.66, 0.96), hov * 0.78);
+                float hov = isEnabled ? (isClose ? u_hover_glow.z : (isMax ? u_hover_glow.y : u_hover_glow.x)) : 0.0;
+                vec3 btnCol;
+                if (isClose) {
+                    if (isPressed) {
+                        btnCol = vec3(0.58, 0.11, 0.08) + vec3(0.85, 0.42, 0.36) * (upperHalf * 0.10);
+                    } else {
+                        btnCol = mix(vec3(0.54, 0.56, 0.60), mix(vec3(0.78, 0.18, 0.12), vec3(0.96, 0.24, 0.14), hov), max(u_focused, hov))
+                               + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24);
+                    }
+                } else {
+                    if (isPressed) {
+                        btnCol = mix(rgb * 0.58, vec3(0.11, 0.36, 0.64), 0.76) + vec3(0.70, 0.88, 1.0) * (upperHalf * 0.08);
+                    } else {
+                        btnCol = mix(rgb + vec3(0.92, 0.97, 1.0) * (upperHalf * 0.20), vec3(0.24, 0.66, 0.96), hov * 0.78);
+                    }
+                }
+                vec2 gPx = isPressed ? (px - vec2(1.0, 1.0)) : px;
                 float glyph = 0.0;
                 float cy = (btnY0 + btnY1) * 0.5;
                 if (isClose) {
-                    vec2 g = px - vec2((closeX0 + closeX1) * 0.5, cy);
+                    vec2 g = gPx - vec2((closeX0 + closeX1) * 0.5, cy);
                     if (abs(g.x) <= 5.2 && abs(g.y) <= 4.5) {
                         glyph = max(1.0 - smoothstep(0.9, 1.7, abs(g.x - g.y)), 1.0 - smoothstep(0.9, 1.7, abs(g.x + g.y)));
                     }
                 } else if (isMax) {
-                    vec2 g = abs(px - vec2((maxX0 + closeX0) * 0.5, cy));
-                    if (g.x <= 5.5 && g.y <= 4.5 && (g.x >= 4.0 || g.y >= 3.0 || (px.y - cy < -2.0))) glyph = 1.0;
+                    float mcx = (maxX0 + closeX0) * 0.5;
+                    if (u_maximized > 0.5) {
+                        // Authentic Win7 Restore overlapping double-box glyph
+                        vec2 front = gPx - vec2(mcx - 1.5, cy + 1.5);
+                        vec2 back = gPx - vec2(mcx + 1.5, cy - 1.5);
+                        bool inFront = abs(front.x) <= 3.8 && abs(front.y) <= 3.2;
+                        bool frontStroke = inFront && (abs(front.x) >= 2.6 || abs(front.y) >= 2.1 || front.y <= -1.2);
+                        bool inBack = abs(back.x) <= 3.8 && abs(back.y) <= 3.2;
+                        bool backStroke = inBack && !inFront && (abs(back.x) >= 2.6 || abs(back.y) >= 2.1 || back.y <= -1.2);
+                        if (frontStroke || backStroke) glyph = 1.0;
+                    } else {
+                        vec2 g = abs(gPx - vec2(mcx, cy));
+                        if (g.x <= 5.5 && g.y <= 4.5 && (g.x >= 4.0 || g.y >= 3.0 || (gPx.y - cy < -2.0))) glyph = 1.0;
+                    }
                 } else {
-                    vec2 g = px - vec2((minX0 + maxX0) * 0.5, cy + 3.0);
+                    vec2 g = gPx - vec2((minX0 + maxX0) * 0.5, cy + 3.0);
                     if (abs(g.x) <= 5.0 && abs(g.y) <= 1.2) glyph = 1.0;
                 }
                 rgb = mix(btnCol, vec3(1.0), glyph * (isEnabled ? 0.96 : 0.35));
@@ -925,7 +969,7 @@ void main() {
 }
 "#;
 
-/// User-tinted Win7 OpaqueBlend & Nested Winit Superbar pixel shader.
+/// User-tinted Win7 OpaqueBlend & Nested Winit Superbar pixel shader (4-edge aware + solid opaque mode).
 pub const AERO_TASKBAR_FALLBACK_PIXEL_SHADER: &str = r#"
 precision highp float;
 varying vec2 v_coords;
@@ -935,6 +979,8 @@ uniform vec3 u_tint_rgb;
 uniform vec4 u_glass_balances;
 uniform float u_maximized;
 uniform float u_draw_proc_orb;
+uniform float u_edge;
+uniform float u_opaque;
 #ifdef DEBUG_FLAGS
 uniform float tint;
 #endif
@@ -942,22 +988,37 @@ uniform float tint;
 void main() {
     vec2 px = v_coords * size;
     vec2 uv = v_coords;
+    bool isVert = u_edge >= 1.5;
+    float edgeDist = (u_edge < 0.5)
+        ? px.y
+        : ((u_edge < 1.5)
+            ? (size.y - px.y)
+            : ((u_edge < 2.5) ? (size.x - px.x) : px.x));
+    float crossUv = (u_edge < 0.5)
+        ? uv.y
+        : ((u_edge < 1.5)
+            ? (1.0 - uv.y)
+            : ((u_edge < 2.5) ? (1.0 - uv.x) : uv.x));
+
     vec3 base = mix(vec3(0.10, 0.16, 0.26), u_tint_rgb * 0.58 + vec3(0.06, 0.08, 0.12), clamp(u_glass_balances.z + 0.25, 0.30, 0.92));
     if (u_maximized > 0.5) {
         base = base * 0.55 + vec3(0.02, 0.04, 0.07);
     }
-    vec3 rgb = base * (1.0 - smoothstep(0.45, 1.0, uv.y) * 0.16)
-             + vec3(0.90, 0.96, 1.0) * (pow(max(0.0001, 1.0 - uv.y), 1.8) * 0.20);
-    float outerDark = 1.0 - smoothstep(0.65, 1.25, px.y);
-    float innerWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y));
+    vec3 rgb = base * (1.0 - smoothstep(0.45, 1.0, crossUv) * 0.16)
+             + vec3(0.90, 0.96, 1.0) * (pow(max(0.0001, 1.0 - crossUv), 1.8) * 0.20);
+    float outerDark = 1.0 - smoothstep(0.65, 1.25, edgeDist);
+    float innerWhite = smoothstep(0.80, 1.18, edgeDist) * (1.0 - smoothstep(1.85, 2.35, edgeDist));
     rgb = mix(rgb, vec3(0.94, 0.985, 1.0), innerWhite * 0.58);
     rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerDark * 0.86);
 
-    if (px.x >= size.x - 15.0) {
-        float sep = 1.0 - smoothstep(0.0, 1.4, abs(px.x - (size.x - 15.0)));
+    float alongPx = isVert ? px.y : px.x;
+    float alongSpan = isVert ? size.y : size.x;
+    if (alongPx >= alongSpan - 15.0) {
+        float sep = 1.0 - smoothstep(0.0, 1.4, abs(alongPx - (alongSpan - 15.0)));
         rgb = mix(rgb + vec3(0.08, 0.12, 0.16), vec3(0.90, 0.96, 1.0), sep * 0.56);
     }
-    float outAlpha = clamp(0.94 + innerWhite * 0.04 + outerDark * 0.04, 0.0, 1.0) * alpha;
+    float baseAlpha = (u_opaque > 0.5) ? 1.0 : clamp(0.94 + innerWhite * 0.04 + outerDark * 0.04, 0.0, 1.0);
+    float outAlpha = baseAlpha * alpha;
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;

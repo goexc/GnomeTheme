@@ -68,8 +68,8 @@ use smithay::{
         shell::{
             wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState},
             xdg::{
-                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-                XdgToplevelSurfaceData,
+                PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
+                XdgShellState, XdgToplevelSurfaceData,
                 decoration::XdgDecorationHandler,
             },
         },
@@ -91,6 +91,26 @@ use crate::{
     state::Aero7DwmState,
     wm::{ActiveWindowResize, AeroClientState, AeroWindowKey},
 };
+
+/// Convert Wayland `xdg_toplevel::SurfaceCachedState` `min_size` / `max_size` into compositor
+/// `Option<Size<i32, Logical>>` metadata (treating `(0, 0)` as unbounded `None`, while preserving
+/// per-axis `0` when only one axis is constrained).
+pub fn normalize_xdg_size_constraints(
+    raw_min: Size<i32, Logical>,
+    raw_max: Size<i32, Logical>,
+) -> (Option<Size<i32, Logical>>, Option<Size<i32, Logical>>) {
+    let min_sz = if raw_min.w <= 0 && raw_min.h <= 0 {
+        None
+    } else {
+        Some(Size::from((raw_min.w.max(0), raw_min.h.max(0))))
+    };
+    let max_sz = if raw_max.w <= 0 && raw_max.h <= 0 {
+        None
+    } else {
+        Some(Size::from((raw_max.w.max(0), raw_max.h.max(0))))
+    };
+    (min_sz, max_sz)
+}
 
 /// Convert Wayland `xdg_toplevel::ResizeEdge` into Aero7 DWM 8-direction `ResizeEdges`.
 pub fn xdg_resize_edge_to_edges(edge: xdg_toplevel::ResizeEdge) -> ResizeEdges {
@@ -144,13 +164,27 @@ impl CompositorHandler for Aero7DwmState {
                     }
                 }
                 if let Some(tl) = window.toplevel() {
-                    let initial_configure_sent = with_states(surface, |states| {
-                        states
+                    let (initial_configure_sent, raw_min, raw_max) = with_states(tl.wl_surface(), |states| {
+                        let init = states
                             .data_map
                             .get::<XdgToplevelSurfaceData>()
                             .map(|d| d.lock().unwrap_or_else(|e| e.into_inner()).initial_configure_sent)
-                            .unwrap_or(true)
+                            .unwrap_or(true);
+                        let mut cached = states.cached_state.get::<SurfaceCachedState>();
+                        let cur = cached.current();
+                        (init, cur.min_size, cur.max_size)
                     });
+                    if let Some(key) = Self::window_key(&window) {
+                        let (min_sz, max_sz) = normalize_xdg_size_constraints(raw_min, raw_max);
+                        let meta = self.window_meta.entry(key).or_default();
+                        meta.min_size = min_sz;
+                        meta.max_size = max_sz;
+                        if meta.is_fixed_size() {
+                            if let Some(ref mut mask) = meta.caption_mask {
+                                mask.maximize = false;
+                            }
+                        }
+                    }
                     if !initial_configure_sent {
                         tl.send_configure();
                     }
@@ -334,6 +368,9 @@ impl XdgShellHandler for Aero7DwmState {
         }
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
         if let Some(win) = self.find_window_by_key(&key) {
+            if self.is_window_fixed_size(&win) {
+                return;
+            }
             let loc = self
                 .space
                 .element_location(&win)
@@ -888,7 +925,9 @@ delegate_output!(Aero7DwmState);
 
 #[cfg(test)]
 mod tests {
-    use super::should_force_ssd_for_app_id;
+    use smithay::utils::{Logical, Size};
+
+    use super::{normalize_xdg_size_constraints, should_force_ssd_for_app_id};
 
     #[test]
     fn test_forced_ssd_policy_exempts_aero7_and_potplayer_forces_browsers() {
@@ -903,5 +942,28 @@ mod tests {
         assert!(should_force_ssd_for_app_id("code-url-handler", false));
         assert!(should_force_ssd_for_app_id("org.kde.konsole", false));
         assert!(should_force_ssd_for_app_id("mpv", false));
+    }
+
+    #[test]
+    fn test_normalize_xdg_size_constraints_handles_zero_unbounded_and_fixed_size() {
+        // (0, 0) on both -> completely unbounded (None, None)
+        assert_eq!(
+            normalize_xdg_size_constraints(Size::from((0, 0)), Size::from((0, 0))),
+            (None, None)
+        );
+        // Single-axis constraint (0, 600) preserves 0 on unconstrained width axis
+        let (mn, mx) = normalize_xdg_size_constraints(
+            Size::from((320, 0)),
+            Size::from((0, 720)),
+        );
+        assert_eq!(mn, Some(Size::<i32, Logical>::from((320, 0))));
+        assert_eq!(mx, Some(Size::<i32, Logical>::from((0, 720))));
+        // Fixed-size dialog (e.g. Calculator 360x480)
+        let (fmn, fmx) = normalize_xdg_size_constraints(
+            Size::from((360, 480)),
+            Size::from((360, 480)),
+        );
+        assert_eq!(fmn, Some(Size::from((360, 480))));
+        assert_eq!(fmx, Some(Size::from((360, 480))));
     }
 }

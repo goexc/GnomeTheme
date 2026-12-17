@@ -130,6 +130,58 @@ impl WindowSystemMenu {
         let idx = self.hit_index(pt)?;
         self.rows.get(idx).and_then(|r| if r.enabled { r.action } else { None })
     }
+
+    /// Move keyboard highlight up (`delta = -1`) or down (`delta = 1`) across enabled action rows.
+    pub fn step_selection(&mut self, delta: isize) -> bool {
+        let enabled_idxs: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| (r.action.is_some() && r.enabled).then_some(i))
+            .collect();
+        if enabled_idxs.is_empty() {
+            return false;
+        }
+        let next = match self.hovered_idx.and_then(|h| enabled_idxs.iter().position(|&i| i == h)) {
+            Some(pos) => {
+                let n = enabled_idxs.len() as isize;
+                enabled_idxs[((pos as isize + delta).rem_euclid(n)) as usize]
+            }
+            None => {
+                if delta < 0 {
+                    enabled_idxs[enabled_idxs.len() - 1]
+                } else {
+                    enabled_idxs[0]
+                }
+            }
+        };
+        self.hovered_idx = Some(next);
+        true
+    }
+
+    /// Return the currently highlighted enabled `WindowMenuAction` (for `Return` / `Space`).
+    pub fn selected_action(&self) -> Option<WindowMenuAction> {
+        let idx = self.hovered_idx?;
+        self.rows.get(idx).and_then(|r| if r.enabled { r.action } else { None })
+    }
+
+    /// Resolve a Win7 System Menu mnemonic (`R` Restore, `M` Move, `S` Size, `N` Minimize,
+    /// `X` Maximize, `C` Close) strictly against currently enabled rows.
+    pub fn mnemonic_action(&self, ch: char) -> Option<WindowMenuAction> {
+        let target = match ch.to_ascii_uppercase() {
+            'R' => WindowMenuAction::Restore,
+            'M' => WindowMenuAction::Move,
+            'S' => WindowMenuAction::Size,
+            'N' => WindowMenuAction::Minimize,
+            'X' => WindowMenuAction::Maximize,
+            'C' => WindowMenuAction::Close,
+            _ => return None,
+        };
+        self.rows
+            .iter()
+            .find(|r| r.action == Some(target) && r.enabled)
+            .and_then(|r| r.action)
+    }
 }
 
 unsafe fn fill_rect_rgba(f: &ShellCairoFns, cr: *mut c_void, x: f64, y: f64, w: f64, h: f64, rgba: (f64, f64, f64, f64)) {
@@ -282,5 +334,45 @@ mod tests {
         assert_eq!(m_max.hit_action(restore_pt), Some(WindowMenuAction::Restore));
         let max_pt = Point::from(((r.loc.x + 50) as f64, (r.loc.y + m_max.rows[4].y + 8) as f64));
         assert_eq!(m_max.hit_action(max_pt), None);
+    }
+
+    #[test]
+    fn test_window_system_menu_keyboard_navigation_and_mnemonics() {
+        let key = AeroWindowKey::X11(99);
+        let out = Size::from((2560, 1440));
+        // Restored window: Restore(0) is disabled, Move(1)..Maximize(4) + Close(6) enabled, separator(5) skipped
+        let mut m = WindowSystemMenu::open_at(key.clone(), Point::from((200, 120)), out, false, true, true, true);
+        assert_eq!(m.selected_action(), None);
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Move));
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Size));
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Minimize));
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Maximize));
+        // Next Down skips separator(5) directly to Close(6)
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Close));
+        // Wraps around skipping disabled Restore(0) back to Move(1)
+        assert!(m.step_selection(1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Move));
+        // Up wraps back to Close(6)
+        assert!(m.step_selection(-1));
+        assert_eq!(m.selected_action(), Some(WindowMenuAction::Close));
+
+        // Mnemonics respect enabled state: R disabled on restored, X/N/C/M/S enabled!
+        assert_eq!(m.mnemonic_action('r'), None);
+        assert_eq!(m.mnemonic_action('X'), Some(WindowMenuAction::Maximize));
+        assert_eq!(m.mnemonic_action('n'), Some(WindowMenuAction::Minimize));
+        assert_eq!(m.mnemonic_action('c'), Some(WindowMenuAction::Close));
+        assert_eq!(m.mnemonic_action('m'), Some(WindowMenuAction::Move));
+        assert_eq!(m.mnemonic_action('s'), Some(WindowMenuAction::Size));
+
+        // Maximized window: R enabled, M/S/X disabled
+        let m_max = WindowSystemMenu::open_at(key, Point::from((200, 120)), out, true, true, true, true);
+        assert_eq!(m_max.mnemonic_action('r'), Some(WindowMenuAction::Restore));
+        assert_eq!(m_max.mnemonic_action('m'), None);
+        assert_eq!(m_max.mnemonic_action('x'), None);
     }
 }

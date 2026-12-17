@@ -120,14 +120,21 @@ fn push_glass_backdrop(
             scale,
         );
     } else {
+        let elem_rect = Rectangle::new(
+            Point::from((rect.loc.x - shadow_pad, rect.loc.y - shadow_pad)),
+            Size::from((
+                rect.size.w + shadow_pad * 2,
+                rect.size.h + shadow_pad * 2,
+            )),
+        );
         elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
             shaders.aero_frame_fallback.clone(),
-            rect,
+            elem_rect,
             None,
             1.0,
             vec![
-                Uniform::new("u_origin", [rect.loc.x as f32, rect.loc.y as f32]),
-                Uniform::new("u_shadow_pad", 0.0f32),
+                Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
+                Uniform::new("u_shadow_pad", shadow_pad as f32),
                 Uniform::new("u_focused", 1.0f32),
                 Uniform::new("u_maximized", 0.0f32),
                 Uniform::new("u_hover_glow", [0.0f32; 3]),
@@ -493,9 +500,15 @@ pub fn push_superbar_elements(
                 Uniform::new("u_glass_balances", glass_balances),
                 Uniform::new("u_maximized", if any_maximized { 1.0f32 } else { 0.0f32 }),
                 Uniform::new("u_draw_proc_orb", if skin_cache.has_start_orb() { 0.0f32 } else { 1.0f32 }),
+                Uniform::new("u_edge", edge.shader_edge_id()),
             ],
         )));
     } else {
+        let opaque_mode = if !state.shell.settings.glass_transparency {
+            1.0f32
+        } else {
+            0.0f32
+        };
         elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
             shaders.aero_taskbar_fallback.clone(),
             bar_rect,
@@ -506,6 +519,8 @@ pub fn push_superbar_elements(
                 Uniform::new("u_glass_balances", glass_balances),
                 Uniform::new("u_maximized", if any_maximized { 1.0f32 } else { 0.0f32 }),
                 Uniform::new("u_draw_proc_orb", if skin_cache.has_start_orb() { 0.0f32 } else { 1.0f32 }),
+                Uniform::new("u_edge", edge.shader_edge_id()),
+                Uniform::new("u_opaque", opaque_mode),
             ],
             Kind::Unspecified,
         )));

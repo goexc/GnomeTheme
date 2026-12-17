@@ -215,164 +215,169 @@ impl PangoCairoFfi {
         focused: bool,
         is_dark_glass: bool,
         dpi: u32,
-    ) -> Option<Vec<u8>> {
-        if width <= 8 || height <= 8 || text.is_empty() {
+    ) -> Option<(Vec<u8>, i32)> {
+        let has_icon = app_id.map(|s| !s.trim().is_empty()).unwrap_or(false);
+        if width < 24 || height <= 8 || (text.is_empty() && !has_icon) {
             return None;
         }
-        let c_text = CString::new(text).ok()?;
-        // ADR-0003 L12 pure 9pt base scaled crisply via ClearType integer DPI (96..144 DPI = 12..18px)
-        let c_font = CString::new("Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9").ok()?;
-        let has_icon = app_id.map(|s| !s.trim().is_empty()).unwrap_or(false);
+        let w = width as usize;
+        let h = height as usize;
         let text_left_pad: i32 = if has_icon { 28 } else { 12 };
+        let text_avail = width - text_left_pad - 8;
+        let mut out = vec![0u8; w * h * 4];
+        let mut measured_text_w: i32 = 0;
 
         unsafe {
-            // Pass 1: Render crisp solid text alpha mask onto a scratch surface for true Gaussian glow
-            let mask_surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, width, height);
-            if mask_surf.is_null() {
-                return None;
-            }
-            let mask_cr = (self.cairo_create)(mask_surf);
-            if mask_cr.is_null() {
-                (self.cairo_surface_destroy)(mask_surf);
-                return None;
-            }
-
-            let layout = (self.pango_cairo_create_layout)(mask_cr);
-            self.apply_transparent_font_options(mask_cr, layout, dpi);
-            let font_desc = (self.pango_font_description_from_string)(c_font.as_ptr());
-            if !font_desc.is_null() {
-                (self.pango_layout_set_font_description)(layout, font_desc);
-            }
-            (self.pango_layout_set_single_paragraph_mode)(layout, 1);
-            (self.pango_layout_set_width)(layout, (width - text_left_pad - 10).max(16) * PANGO_SCALE);
-            (self.pango_layout_set_ellipsize)(layout, PANGO_ELLIPSIZE_END);
-            (self.pango_layout_set_text)(layout, c_text.as_ptr(), -1);
-
-            let mut layout_w: c_int = 0;
-            let mut layout_h: c_int = 0;
-            (self.pango_layout_get_pixel_size)(layout, &mut layout_w, &mut layout_h);
-            let measured_h = if layout_h > 4 { layout_h as f64 } else { 19.0 };
-            let base_x = text_left_pad as f64;
-            let base_y = (((height as f64) - measured_h) * 0.5).max(1.0);
-
-            (self.cairo_set_source_rgba)(mask_cr, 1.0, 1.0, 1.0, 1.0);
-            (self.cairo_move_to)(mask_cr, base_x, base_y);
-            (self.pango_cairo_show_layout)(mask_cr, layout);
-            (self.cairo_surface_flush)(mask_surf);
-
-            let w = width as usize;
-            let h = height as usize;
-            let m_ptr = (self.cairo_image_surface_get_data)(mask_surf);
-            let m_stride = (self.cairo_image_surface_get_stride)(mask_surf) as usize;
-            let mut alpha_mask = vec![0.0f32; w * h];
-            if !m_ptr.is_null() && m_stride >= w * 4 {
-                for y in 0..h {
-                    let row = std::slice::from_raw_parts(m_ptr.add(y * m_stride), w * 4);
-                    for x in 0..w {
-                        alpha_mask[y * w + x] = row[x * 4 + 3] as f32 / 255.0;
-                    }
-                }
-            }
-
-            // Pass 2: Subtle 3x3 morphological dilation + 2-pass separable Gaussian blur
-            // Reproduces Win7 DrawThemeTextEx(DTT_GLOWSIZE=12) creamy white halo (or dark halo on dark glass)
-            let mut dilated = vec![0.0f32; w * h];
-            for y in 0..h {
-                let y0 = y.saturating_sub(1);
-                let y1 = (y + 1).min(h - 1);
-                for x in 0..w {
-                    let x0 = x.saturating_sub(1);
-                    let x1 = (x + 1).min(w - 1);
-                    let mut m = 0.0f32;
-                    for ny in y0..=y1 {
-                        for nx in x0..=x1 {
-                            m = m.max(alpha_mask[ny * w + nx]);
-                        }
-                    }
-                    dilated[y * w + x] = m;
-                }
-            }
-            let glow_cloud = separable_gaussian_blur_alpha(&dilated, w, h, 4.3, 11);
-
-            // Pass 3: Render razor-sharp foreground text onto a clean transparent surface
-            let fg_surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, width, height);
-            let mut out = vec![0u8; w * h * 4];
-            if !fg_surf.is_null() {
-                let fg_cr = (self.cairo_create)(fg_surf);
-                if !fg_cr.is_null() {
-                    let fg_layout = (self.pango_cairo_create_layout)(fg_cr);
-                    self.apply_transparent_font_options(fg_cr, fg_layout, dpi);
-                    if !font_desc.is_null() {
-                        (self.pango_layout_set_font_description)(fg_layout, font_desc);
-                    }
-                    (self.pango_layout_set_single_paragraph_mode)(fg_layout, 1);
-                    (self.pango_layout_set_width)(fg_layout, (width - text_left_pad - 10).max(16) * PANGO_SCALE);
-                    (self.pango_layout_set_ellipsize)(fg_layout, PANGO_ELLIPSIZE_END);
-                    (self.pango_layout_set_text)(fg_layout, c_text.as_ptr(), -1);
-
-                    if is_dark_glass {
-                        if focused {
-                            (self.cairo_set_source_rgba)(fg_cr, 1.0, 1.0, 1.0, 0.98);
-                        } else {
-                            (self.cairo_set_source_rgba)(fg_cr, 0.88, 0.92, 0.96, 0.90);
-                        }
-                    } else if focused {
-                        (self.cairo_set_source_rgba)(fg_cr, 0.0, 0.0, 0.0, 0.98);
-                    } else {
-                        (self.cairo_set_source_rgba)(fg_cr, 0.12, 0.16, 0.22, 0.90);
-                    }
-                    (self.cairo_move_to)(fg_cr, base_x, base_y);
-                    (self.pango_cairo_show_layout)(fg_cr, fg_layout);
-                    (self.cairo_surface_flush)(fg_surf);
-
-                    let f_ptr = (self.cairo_image_surface_get_data)(fg_surf);
-                    let f_stride = (self.cairo_image_surface_get_stride)(fg_surf) as usize;
-                    let (glow_gain, glow_cap, halo_rgb) = if is_dark_glass {
-                        (if focused { 3.8f32 } else { 2.6f32 }, if focused { 0.72f32 } else { 0.52f32 }, [0.02f32, 0.05f32, 0.10f32])
-                    } else {
-                        (if focused { 4.6f32 } else { 3.2f32 }, if focused { 0.92f32 } else { 0.76f32 }, [1.0f32, 1.0f32, 1.0f32])
-                    };
-
-                    if !f_ptr.is_null() && f_stride >= w * 4 {
-                        for y in 0..h {
-                            let fg_row = std::slice::from_raw_parts(f_ptr.add(y * f_stride), w * 4);
-                            let dst_row = &mut out[y * w * 4..(y + 1) * w * 4];
-                            for x in 0..w {
-                                let g = glow_cloud[y * w + x];
-                                let ga = (1.0 - (-g * glow_gain).exp()).min(1.0) * glow_cap;
-                                let fg_b = fg_row[x * 4] as f32 / 255.0;
-                                let fg_g = fg_row[x * 4 + 1] as f32 / 255.0;
-                                let fg_r = fg_row[x * 4 + 2] as f32 / 255.0;
-                                let fg_a = fg_row[x * 4 + 3] as f32 / 255.0;
-
-                                // Porter-Duff SrcOver: foreground glyphs OVER premultiplied white/dark halo
-                                let inv_fg = 1.0 - fg_a;
-                                let out_a = (fg_a + ga * inv_fg).clamp(0.0, 1.0);
-                                let out_b = (fg_b + halo_rgb[2] * ga * inv_fg).clamp(0.0, out_a);
-                                let out_g = (fg_g + halo_rgb[1] * ga * inv_fg).clamp(0.0, out_a);
-                                let out_r = (fg_r + halo_rgb[0] * ga * inv_fg).clamp(0.0, out_a);
-
-                                dst_row[x * 4] = (out_b * 255.0).round() as u8;
-                                dst_row[x * 4 + 1] = (out_g * 255.0).round() as u8;
-                                dst_row[x * 4 + 2] = (out_r * 255.0).round() as u8;
-                                dst_row[x * 4 + 3] = (out_a * 255.0).round() as u8;
+            if !text.is_empty() && text_avail >= 16 {
+                if let (Ok(c_text), Ok(c_font)) = (
+                    CString::new(text),
+                    // ADR-0003 L12 pure 9pt base scaled crisply via ClearType integer DPI (96..144 DPI = 12..18px)
+                    CString::new("Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9"),
+                ) {
+                    // Pass 1: Render crisp solid text alpha mask onto a scratch surface for true Gaussian glow
+                    let mask_surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, width, height);
+                    if !mask_surf.is_null() {
+                        let mask_cr = (self.cairo_create)(mask_surf);
+                        if !mask_cr.is_null() {
+                            let layout = (self.pango_cairo_create_layout)(mask_cr);
+                            self.apply_transparent_font_options(mask_cr, layout, dpi);
+                            let font_desc = (self.pango_font_description_from_string)(c_font.as_ptr());
+                            if !font_desc.is_null() {
+                                (self.pango_layout_set_font_description)(layout, font_desc);
                             }
+                            (self.pango_layout_set_single_paragraph_mode)(layout, 1);
+                            (self.pango_layout_set_width)(layout, text_avail * PANGO_SCALE);
+                            (self.pango_layout_set_ellipsize)(layout, PANGO_ELLIPSIZE_END);
+                            (self.pango_layout_set_text)(layout, c_text.as_ptr(), -1);
+
+                            let mut layout_w: c_int = 0;
+                            let mut layout_h: c_int = 0;
+                            (self.pango_layout_get_pixel_size)(layout, &mut layout_w, &mut layout_h);
+                            measured_text_w = layout_w.clamp(0, text_avail);
+                            let measured_h = if layout_h > 4 { layout_h as f64 } else { 19.0 };
+                            let base_x = text_left_pad as f64;
+                            let base_y = (((height as f64) - measured_h) * 0.5).max(1.0);
+
+                            (self.cairo_set_source_rgba)(mask_cr, 1.0, 1.0, 1.0, 1.0);
+                            (self.cairo_move_to)(mask_cr, base_x, base_y);
+                            (self.pango_cairo_show_layout)(mask_cr, layout);
+                            (self.cairo_surface_flush)(mask_surf);
+
+                            let m_ptr = (self.cairo_image_surface_get_data)(mask_surf);
+                            let m_stride = (self.cairo_image_surface_get_stride)(mask_surf) as usize;
+                            let mut alpha_mask = vec![0.0f32; w * h];
+                            if !m_ptr.is_null() && m_stride >= w * 4 {
+                                for y in 0..h {
+                                    let row = std::slice::from_raw_parts(m_ptr.add(y * m_stride), w * 4);
+                                    for x in 0..w {
+                                        alpha_mask[y * w + x] = row[x * 4 + 3] as f32 / 255.0;
+                                    }
+                                }
+                            }
+
+                            // Pass 2: Subtle 3x3 morphological dilation + 2-pass separable Gaussian blur
+                            // Reproduces Win7 DrawThemeTextEx(DTT_GLOWSIZE=12) creamy white halo (or dark halo on dark glass)
+                            let mut dilated = vec![0.0f32; w * h];
+                            for y in 0..h {
+                                let y0 = y.saturating_sub(1);
+                                let y1 = (y + 1).min(h - 1);
+                                for x in 0..w {
+                                    let x0 = x.saturating_sub(1);
+                                    let x1 = (x + 1).min(w - 1);
+                                    let mut m = 0.0f32;
+                                    for ny in y0..=y1 {
+                                        for nx in x0..=x1 {
+                                            m = m.max(alpha_mask[ny * w + nx]);
+                                        }
+                                    }
+                                    dilated[y * w + x] = m;
+                                }
+                            }
+                            let glow_cloud = separable_gaussian_blur_alpha(&dilated, w, h, 4.3, 11);
+
+                            // Pass 3: Render razor-sharp foreground text onto a clean transparent surface
+                            let fg_surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, width, height);
+                            if !fg_surf.is_null() {
+                                let fg_cr = (self.cairo_create)(fg_surf);
+                                if !fg_cr.is_null() {
+                                    let fg_layout = (self.pango_cairo_create_layout)(fg_cr);
+                                    self.apply_transparent_font_options(fg_cr, fg_layout, dpi);
+                                    if !font_desc.is_null() {
+                                        (self.pango_layout_set_font_description)(fg_layout, font_desc);
+                                    }
+                                    (self.pango_layout_set_single_paragraph_mode)(fg_layout, 1);
+                                    (self.pango_layout_set_width)(fg_layout, text_avail * PANGO_SCALE);
+                                    (self.pango_layout_set_ellipsize)(fg_layout, PANGO_ELLIPSIZE_END);
+                                    (self.pango_layout_set_text)(fg_layout, c_text.as_ptr(), -1);
+
+                                    if is_dark_glass {
+                                        if focused {
+                                            (self.cairo_set_source_rgba)(fg_cr, 1.0, 1.0, 1.0, 0.98);
+                                        } else {
+                                            (self.cairo_set_source_rgba)(fg_cr, 0.88, 0.92, 0.96, 0.90);
+                                        }
+                                    } else if focused {
+                                        (self.cairo_set_source_rgba)(fg_cr, 0.0, 0.0, 0.0, 0.98);
+                                    } else {
+                                        (self.cairo_set_source_rgba)(fg_cr, 0.12, 0.16, 0.22, 0.90);
+                                    }
+                                    (self.cairo_move_to)(fg_cr, base_x, base_y);
+                                    (self.pango_cairo_show_layout)(fg_cr, fg_layout);
+                                    (self.cairo_surface_flush)(fg_surf);
+
+                                    let f_ptr = (self.cairo_image_surface_get_data)(fg_surf);
+                                    let f_stride = (self.cairo_image_surface_get_stride)(fg_surf) as usize;
+                                    let (glow_gain, glow_cap, halo_rgb) = if is_dark_glass {
+                                        (if focused { 3.8f32 } else { 2.6f32 }, if focused { 0.72f32 } else { 0.52f32 }, [0.02f32, 0.05f32, 0.10f32])
+                                    } else {
+                                        (if focused { 4.6f32 } else { 3.2f32 }, if focused { 0.92f32 } else { 0.76f32 }, [1.0f32, 1.0f32, 1.0f32])
+                                    };
+
+                                    if !f_ptr.is_null() && f_stride >= w * 4 {
+                                        for y in 0..h {
+                                            let fg_row = std::slice::from_raw_parts(f_ptr.add(y * f_stride), w * 4);
+                                            let dst_row = &mut out[y * w * 4..(y + 1) * w * 4];
+                                            for x in 0..w {
+                                                let g = glow_cloud[y * w + x];
+                                                let ga = (1.0 - (-g * glow_gain).exp()).min(1.0) * glow_cap;
+                                                let fg_b = fg_row[x * 4] as f32 / 255.0;
+                                                let fg_g = fg_row[x * 4 + 1] as f32 / 255.0;
+                                                let fg_r = fg_row[x * 4 + 2] as f32 / 255.0;
+                                                let fg_a = fg_row[x * 4 + 3] as f32 / 255.0;
+
+                                                // Porter-Duff SrcOver: foreground glyphs OVER premultiplied white/dark halo
+                                                let inv_fg = 1.0 - fg_a;
+                                                let out_a = (fg_a + ga * inv_fg).clamp(0.0, 1.0);
+                                                let out_b = (fg_b + halo_rgb[2] * ga * inv_fg).clamp(0.0, out_a);
+                                                let out_g = (fg_g + halo_rgb[1] * ga * inv_fg).clamp(0.0, out_a);
+                                                let out_r = (fg_r + halo_rgb[0] * ga * inv_fg).clamp(0.0, out_a);
+
+                                                dst_row[x * 4] = (out_b * 255.0).round() as u8;
+                                                dst_row[x * 4 + 1] = (out_g * 255.0).round() as u8;
+                                                dst_row[x * 4 + 2] = (out_r * 255.0).round() as u8;
+                                                dst_row[x * 4 + 3] = (out_a * 255.0).round() as u8;
+                                            }
+                                        }
+                                    }
+                                    (self.g_object_unref)(fg_layout);
+                                    (self.cairo_destroy)(fg_cr);
+                                }
+                                (self.cairo_surface_destroy)(fg_surf);
+                            }
+
+                            if !font_desc.is_null() {
+                                (self.pango_font_description_free)(font_desc);
+                            }
+                            (self.g_object_unref)(layout);
+                            (self.cairo_destroy)(mask_cr);
                         }
+                        (self.cairo_surface_destroy)(mask_surf);
                     }
-                    (self.g_object_unref)(fg_layout);
-                    (self.cairo_destroy)(fg_cr);
                 }
-                (self.cairo_surface_destroy)(fg_surf);
             }
 
-            if !font_desc.is_null() {
-                (self.pango_font_description_free)(font_desc);
-            }
-            (self.g_object_unref)(layout);
-            (self.cairo_destroy)(mask_cr);
-            (self.cairo_surface_destroy)(mask_surf);
-
-            // Pass 4 (DWM2-12): Composite crisp 20x20 real app icon on the left of the SSD titlebar
+            // Pass 4 (DWM2-12 + Item 5): Always composite crisp 20x20 real app icon independently
+            // even when title is empty or narrow (`avail_w < 64`)!
             if let Some(aid) = app_id.filter(|s| !s.trim().is_empty()) {
                 if let Some(icon) = crate::shell::icon_theme::load_theme_icon(aid, 20)
                     .or_else(|| crate::shell::icon_theme::load_theme_icon("application-x-executable", 20))
@@ -415,7 +420,7 @@ impl PangoCairoFfi {
                 }
             }
 
-            Some(out)
+            Some((out, measured_text_w))
         }
     }
 }
@@ -482,8 +487,22 @@ const TITLE_CACHE_CAPACITY: usize = 64;
 /// Zero-per-frame-CPU LRU cache for compositor-rendered Win7 SSD window title textures.
 pub struct TitleTextCache {
     ffi: Option<&'static PangoCairoFfi>,
-    entries: HashMap<TitleCacheKey, (MemoryRenderBuffer, u64)>,
+    entries: HashMap<TitleCacheKey, ((MemoryRenderBuffer, i32), u64)>,
     lru_clock: u64,
+}
+
+/// Floor-quantize available titlebar width into a 16px cache bucket without EVER rounding up
+/// into the Minimize button, supporting full monitor widths (no 960px cap!) and narrow
+/// icon-only windows down to 24px.
+pub fn quantize_title_width(avail_w: i32, has_icon: bool) -> Option<i32> {
+    if avail_w < 24 {
+        return None;
+    }
+    let clamped = avail_w.min(4096);
+    if clamped < 32 {
+        return if has_icon { Some(clamped) } else { None };
+    }
+    Some((clamped / 16) * 16)
 }
 
 impl TitleTextCache {
@@ -513,6 +532,7 @@ impl TitleTextCache {
     }
 
     /// Retrieve or rasterize a cached `MemoryRenderBuffer` with left 20x20 app icon + glowing title text.
+    #[allow(dead_code)]
     pub fn get_or_render_with_icon(
         &mut self,
         title: &str,
@@ -524,7 +544,8 @@ impl TitleTextCache {
     }
 
     /// Retrieve or rasterize with explicit `is_dark_glass` (`maximized || dark_tint`) contrast switching
-    /// and true LRU eviction (replaces abrupt 64-entry full cache clear).
+    /// and true LRU eviction.
+    #[allow(dead_code)]
     pub fn get_or_render_with_icon_ex(
         &mut self,
         title: &str,
@@ -533,15 +554,30 @@ impl TitleTextCache {
         focused: bool,
         is_dark_glass: bool,
     ) -> Option<&MemoryRenderBuffer> {
+        self.get_or_render_with_icon_measured(title, app_id, max_width, focused, is_dark_glass)
+            .map(|(buf, _)| buf)
+    }
+
+    /// Retrieve or rasterize titlebar icon+text buffer alongside the measured text width in pixels
+    /// (for tight `STREAM/971` `p=55` soft white mist compositing behind restored title text).
+    pub fn get_or_render_with_icon_measured(
+        &mut self,
+        title: &str,
+        app_id: Option<&str>,
+        max_width: i32,
+        focused: bool,
+        is_dark_glass: bool,
+    ) -> Option<(&MemoryRenderBuffer, i32)> {
         let ffi = self.ffi?;
         let trimmed = title.trim();
-        if trimmed.is_empty() {
+        let aid_norm = app_id.unwrap_or("").trim().to_string();
+        let has_icon = !aid_norm.is_empty();
+        if trimmed.is_empty() && !has_icon {
             return None;
         }
-        let w = ((max_width.clamp(64, 960) + 15) / 16) * 16;
+        let w = quantize_title_width(max_width, has_icon)?;
         let h = 34;
         let dpi = crate::shell::cairo_util::cleartype_dpi();
-        let aid_norm = app_id.unwrap_or("").trim().to_string();
         let key = TitleCacheKey {
             title: trimmed.to_string(),
             app_id: aid_norm.clone(),
@@ -560,8 +596,9 @@ impl TitleTextCache {
             if self.entries.len() >= TITLE_CACHE_CAPACITY {
                 evict_lru_entry(&mut self.entries);
             }
-            let aid_opt = if aid_norm.is_empty() { None } else { Some(aid_norm.as_str()) };
-            let pixels = ffi.rasterize_win7_title(trimmed, aid_opt, w, h, focused, is_dark_glass, dpi)?;
+            let aid_opt = if has_icon { Some(aid_norm.as_str()) } else { None };
+            let (pixels, text_w) =
+                ffi.rasterize_win7_title(trimmed, aid_opt, w, h, focused, is_dark_glass, dpi)?;
             let buf = MemoryRenderBuffer::from_slice(
                 &pixels,
                 Fourcc::Argb8888,
@@ -570,10 +607,10 @@ impl TitleTextCache {
                 Transform::Normal,
                 None,
             );
-            self.entries.insert(key.clone(), (buf, tick));
+            self.entries.insert(key.clone(), ((buf, text_w), tick));
         }
 
-        self.entries.get(&key).map(|(buf, _)| buf)
+        self.entries.get(&key).map(|((buf, tw), _)| (buf, *tw))
     }
 }
 
@@ -595,4 +632,25 @@ pub fn is_dark_title_glass(maximized: bool, chroma_rgb: [f32; 3], color_balance:
     }
     let luma = 0.299 * chroma_rgb[0] + 0.587 * chroma_rgb[1] + 0.114 * chroma_rgb[2];
     luma < 0.34 && color_balance >= 0.35
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_title_width_quantization_full_width_floor_and_icon_only() {
+        // Full 2K/4K widths are never clamped to 960px!
+        assert_eq!(quantize_title_width(2390, true), Some(2384));
+        assert!(quantize_title_width(2390, true).unwrap() <= 2390);
+        // Never rounds UP into Minimize button (159 -> 144, NOT 160!)
+        assert_eq!(quantize_title_width(159, true), Some(144));
+        assert_eq!(quantize_title_width(160, true), Some(160));
+        // Narrow window with app icon (24..31px) still renders 20x20 icon cleanly
+        assert_eq!(quantize_title_width(28, true), Some(28));
+        assert_eq!(quantize_title_width(28, false), None);
+        assert_eq!(quantize_title_width(20, true), None);
+        // Upper bound safety clamp
+        assert_eq!(quantize_title_width(9000, true), Some(4096));
+    }
 }
