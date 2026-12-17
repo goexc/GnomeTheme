@@ -72,6 +72,9 @@ try:
     _a7c = _import_sibling("aero7_controls")
     Win32ComboBox = _a7c.Win32ComboBox
     Win32SplitButton = _a7c.Win32SplitButton
+    Aero7NineSliceButton = getattr(_a7c, "Aero7NineSliceButton", None)
+    attach_aero7_nine_slice_button = getattr(_a7c, "attach_aero7_nine_slice_button", None)
+    Aero7ScrolledWindow = getattr(_a7c, "Aero7ScrolledWindow", None)
 
     _a7d = _import_sibling("aero7_dialogs")
     Aero7TaskDialog = _a7d.Aero7TaskDialog
@@ -94,6 +97,9 @@ except Exception:
     Win32MenuPopover = None  # type: ignore[assignment]
     Win32ComboBox = None  # type: ignore[assignment]
     Win32SplitButton = None  # type: ignore[assignment]
+    Aero7NineSliceButton = None  # type: ignore[assignment]
+    attach_aero7_nine_slice_button = None  # type: ignore[assignment]
+    Aero7ScrolledWindow = None  # type: ignore[assignment]
     Aero7TaskDialog = None  # type: ignore[assignment]
     Win7NavBar = None  # type: ignore[assignment]
 
@@ -1219,11 +1225,14 @@ class Aero7FileDialog(Aero7DialogWindow):
         paned.set_hexpand(True)
         paned.set_vexpand(True)
 
-        # Left sidebar
-        left_scroll = Gtk.ScrolledWindow()
+        # Left sidebar (with authentic 17px Win7 scrollbar steppers)
+        left_scroll = (
+            Aero7ScrolledWindow() if Aero7ScrolledWindow is not None else Gtk.ScrolledWindow()
+        )
         left_scroll.add_css_class("aero7-filedlg-places-scroll")
         left_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         left_scroll.set_size_request(156, -1)
+        self.places_scroll = left_scroll
 
         self.places_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.places_box.add_css_class("aero7-filedlg-places")
@@ -1274,12 +1283,15 @@ class Aero7FileDialog(Aero7DialogWindow):
         details_page.append(hdr_row)
         self._refresh_sort_headers()
 
-        # Details ListBox scrollable view
-        list_scroll = Gtk.ScrolledWindow()
+        # Details ListBox scrollable view (with authentic 17px Win7 scrollbar steppers)
+        list_scroll = (
+            Aero7ScrolledWindow() if Aero7ScrolledWindow is not None else Gtk.ScrolledWindow()
+        )
         list_scroll.add_css_class("aero7-filedlg-list-scroll")
         list_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         list_scroll.set_hexpand(True)
         list_scroll.set_vexpand(True)
+        self.list_scroll = list_scroll
 
         self.file_listbox = Gtk.ListBox()
         self.file_listbox.add_css_class("aero7-filedlg-listbox")
@@ -1291,12 +1303,15 @@ class Aero7FileDialog(Aero7DialogWindow):
         details_page.append(list_scroll)
         self.view_stack.add_named(details_page, "details")
 
-        # Icons / List FlowBox scrollable view
-        icon_scroll = Gtk.ScrolledWindow()
+        # Icons / List FlowBox scrollable view (with authentic 17px Win7 scrollbar steppers)
+        icon_scroll = (
+            Aero7ScrolledWindow() if Aero7ScrolledWindow is not None else Gtk.ScrolledWindow()
+        )
         icon_scroll.add_css_class("aero7-filedlg-list-scroll")
         icon_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         icon_scroll.set_hexpand(True)
         icon_scroll.set_vexpand(True)
+        self.icon_scroll = icon_scroll
 
         self.file_flowbox = Gtk.FlowBox()
         self.file_flowbox.add_css_class("aero7-filedlg-flowbox")
@@ -1405,25 +1420,35 @@ class Aero7FileDialog(Aero7DialogWindow):
             "select_folder": "fd.btn.select_folder",
         }[self.mode]
         uistate = getattr(self, "uistate_mnemonics", None)
-        self.btn_accept = Gtk.Button()
+        self.btn_accept = (
+            Aero7NineSliceButton(button_class="aero7-win7-btn")
+            if Aero7NineSliceButton is not None
+            else Gtk.Button()
+        )
         accept_txt = t(accept_key)
         if uistate is not None and hasattr(uistate, "register_button"):
             uistate.register_button(self.btn_accept, accept_txt)
         else:
             self.btn_accept.set_label(accept_txt)
-        self.btn_accept.add_css_class("aero7-win7-btn")
+        if not (hasattr(self.btn_accept, "has_css_class") and self.btn_accept.has_css_class("aero7-win7-btn")):
+            self.btn_accept.add_css_class("aero7-win7-btn")
         self.btn_accept.add_css_class("primary")
         self.btn_accept.add_css_class("default")
         self.btn_accept.connect("clicked", lambda _b: self._on_accept())
         row2.append(self.btn_accept)
 
-        self.btn_cancel = Gtk.Button()
+        self.btn_cancel = (
+            Aero7NineSliceButton(button_class="aero7-win7-btn")
+            if Aero7NineSliceButton is not None
+            else Gtk.Button()
+        )
         cancel_txt = t("fd.btn.cancel")
         if uistate is not None and hasattr(uistate, "register_button"):
             uistate.register_button(self.btn_cancel, cancel_txt)
         else:
             self.btn_cancel.set_label(cancel_txt)
-        self.btn_cancel.add_css_class("aero7-win7-btn")
+        if not (hasattr(self.btn_cancel, "has_css_class") and self.btn_cancel.has_css_class("aero7-win7-btn")):
+            self.btn_cancel.add_css_class("aero7-win7-btn")
         self.btn_cancel.connect("clicked", lambda _b: self._finish(None))
         row2.append(self.btn_cancel)
 
@@ -2616,4 +2641,7 @@ __all__ = [
     "record_file_dialog_mru",
     "list_sibling_subfolders",
     "next_unique_paste_path",
+    "Aero7NineSliceButton",
+    "attach_aero7_nine_slice_button",
+    "Aero7ScrolledWindow",
 ]

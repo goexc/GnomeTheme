@@ -3136,6 +3136,43 @@ class Win32MenuPopover(Gtk.Popover):
         self.popup()
 
 
+def _create_win7_pushbutton(button_class: str = "aero7-win7-btn") -> Gtk.Button:
+    """Create a Win7 PushButton upgraded with 3px corner-locked 9-slice + dual-frame animation."""
+    ns_cls = globals().get("Aero7NineSliceButton")
+    attach_fn = globals().get("attach_aero7_nine_slice_button")
+    if ns_cls is None and attach_fn is None:
+        try:
+            ctrl_mod = _load_sibling_module("aero7_controls")
+            ns_cls = getattr(ctrl_mod, "Aero7NineSliceButton", None)
+            attach_fn = getattr(ctrl_mod, "attach_aero7_nine_slice_button", None)
+        except Exception:
+            ns_cls = None
+            attach_fn = None
+
+    if ns_cls is not None and button_class not in (
+        "minimize",
+        "maximize",
+        "close",
+        "aero7-cap-btn",
+        "titlebutton",
+        "flat",
+    ):
+        try:
+            return ns_cls(button_class=button_class)
+        except Exception:
+            pass
+
+    btn = Gtk.Button()
+    if button_class:
+        btn.add_css_class(button_class)
+    if callable(attach_fn):
+        try:
+            attach_fn(btn)
+        except Exception:
+            pass
+    return btn
+
+
 def make_dialog_footer(
     buttons: list[tuple[str, Callable[[], Any], bool]],
     *,
@@ -3155,13 +3192,14 @@ def make_dialog_footer(
 
     created: list[Gtk.Button] = []
     for label, callback, is_primary in buttons:
-        btn = Gtk.Button()
+        btn = _create_win7_pushbutton(button_class=button_class)
         if uistate_mnemonics is not None and hasattr(uistate_mnemonics, "register_button"):
             uistate_mnemonics.register_button(btn, label)
         else:
             plain, _markup, _accel, _has = _parse_menu_label_uistate(label, use_underline=True)
             btn.set_label(plain)
-        btn.add_css_class(button_class)
+        if button_class and not (hasattr(btn, "has_css_class") and btn.has_css_class(button_class)):
+            btn.add_css_class(button_class)
         if is_primary:
             btn.add_css_class("primary")
             btn.add_css_class("default")
@@ -3458,11 +3496,23 @@ class Aero7DialogWindow(Gtk.Window):
                 prev.remove_css_class("default")
             except Exception:
                 pass
+            prev_ctrl = getattr(prev, "_aero7_nine_slice_controller", None)
+            if prev_ctrl is not None and hasattr(prev_ctrl, "sync_widget_state"):
+                try:
+                    prev_ctrl.sync_widget_state()
+                except Exception:
+                    pass
         if target is not None:
             try:
                 target.add_css_class("default")
             except Exception:
                 pass
+            tgt_ctrl = getattr(target, "_aero7_nine_slice_controller", None)
+            if tgt_ctrl is not None and hasattr(tgt_ctrl, "sync_widget_state"):
+                try:
+                    tgt_ctrl.sync_widget_state()
+                except Exception:
+                    pass
         self._current_default_btn = target
         self._defid_updating = True
         try:
@@ -4479,6 +4529,34 @@ if hasattr(_controls_mod, "UiStateMnemonicController"):
     UiStateMnemonicController = _controls_mod.UiStateMnemonicController
 if hasattr(_controls_mod, "parse_mnemonic_label"):
     parse_mnemonic_label = _controls_mod.parse_mnemonic_label
+for _r4_sym in (
+    "PUSHBUTTON_STATES",
+    "SCROLLBAR_DIRECTIONS",
+    "SCROLLBAR_STEPPER_SIZE",
+    "STEPPER_REPEAT_INITIAL_MS",
+    "STEPPER_REPEAT_INTERVAL_MS",
+    "STEPPER_DEFAULT_INCREMENT",
+    "UXTHEME_PUSHBUTTON_TRANSITIONS_MS",
+    "NineSlicePatch",
+    "TransitionFrame",
+    "default_msstyles_search_dirs",
+    "Aero7ThemeSpriteCache",
+    "get_theme_sprite_cache",
+    "compute_nine_slice_rects",
+    "draw_nine_slice_surface",
+    "draw_win7_pushbutton_fallback",
+    "draw_win7_scrollbar_stepper_fallback",
+    "lookup_pushbutton_transition_ms",
+    "UxThemeBufferedTransition",
+    "Aero7NineSliceController",
+    "attach_aero7_nine_slice_button",
+    "Aero7NineSliceButton",
+    "should_show_scrollbar_rail",
+    "compute_stepper_scroll_value",
+    "Aero7ScrolledWindow",
+):
+    if hasattr(_controls_mod, _r4_sym):
+        globals()[_r4_sym] = getattr(_controls_mod, _r4_sym)
 
 _file_dialog_mod = _load_sibling_module("aero7_file_dialog")
 if hasattr(_file_dialog_mod, "Aero7FileDialog"):

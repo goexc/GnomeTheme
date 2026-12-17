@@ -1206,13 +1206,23 @@ class Aero7TaskDialog(Aero7DialogWindow):
             cand = std_en_mnemonics.get(rid.lower())
             if cand and text.lower() == rid.lower():
                 mnemonic_text = cand
-        btn = Gtk.Button()
+        create_btn = getattr(_a7w, "_create_win7_pushbutton", None)
+        if callable(create_btn):
+            btn = create_btn(button_class="aero7-win7-btn")
+        else:
+            ns_cls = getattr(_a7w, "Aero7NineSliceButton", None)
+            if ns_cls is not None:
+                btn = ns_cls(button_class="aero7-win7-btn")
+            else:
+                btn = Gtk.Button()
+                btn.add_css_class("aero7-win7-btn")
         uistate = getattr(self, "uistate_mnemonics", None)
         if uistate is not None and hasattr(uistate, "register_button"):
             uistate.register_button(btn, mnemonic_text)
         else:
             btn.set_label(text)
-        btn.add_css_class("aero7-win7-btn")
+        if not (hasattr(btn, "has_css_class") and btn.has_css_class("aero7-win7-btn")):
+            btn.add_css_class("aero7-win7-btn")
         if is_default:
             btn.add_css_class("primary")
             btn.add_css_class("default")

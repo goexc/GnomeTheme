@@ -18,17 +18,24 @@ with zero inline Python CSS and full keyboard accessibility:
 from __future__ import annotations
 
 import html
+import math
 import re
 import sys
+import time
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, NamedTuple, Sequence
+
+try:
+    import cairo
+except Exception:  # pragma: no cover - headless environments without pycairo
+    cairo = None  # type: ignore[assignment]
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 
-from gi.repository import Gdk, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 
 def _import_aero7_window() -> Any:
@@ -1212,6 +1219,9 @@ class UiStateMnemonicController:
                 button.set_use_underline(False)
         except Exception:
             pass
+        ns_lbl = getattr(button, "_aero7_nine_slice_label", None)
+        if ns_lbl is not None and isinstance(ns_lbl, Gtk.Label):
+            return ns_lbl
         try:
             child = button.get_child() if hasattr(button, "get_child") else None
         except Exception:
@@ -2025,14 +2035,2155 @@ class Win32MenuBarController:
         self._window_key_ctrl = None
 
 
+# ---------------------------------------------------------------------------
+# Win7 UxTheme Sprite Cache, 3px Corner-Locked 9-Slice & Dual-Frame Animation
+# ---------------------------------------------------------------------------
+
+PUSHBUTTON_STATES: tuple[str, ...] = (
+    "normal",
+    "hover",
+    "pressed",
+    "defaulted",
+    "defaulted-anim",
+    "disabled",
+)
+SCROLLBAR_DIRECTIONS: tuple[str, ...] = ("up", "down", "left", "right")
+SCROLLBAR_BG_STATES: tuple[str, ...] = (
+    "normal",
+    "hover",
+    "pressed",
+    "disabled",
+    "trackhover",
+)
+SCROLLBAR_GLYPH_STATES: tuple[str, ...] = ("normal", "hover", "pressed", "disabled")
+
+SCROLLBAR_STEPPER_SIZE: int = 17
+STEPPER_REPEAT_INITIAL_MS: int = 320
+STEPPER_REPEAT_INTERVAL_MS: int = 45
+STEPPER_DEFAULT_INCREMENT: float = 32.0
+
+_NINE_SLICE_EXCLUDED_CLASSES: frozenset[str] = frozenset(
+    {
+        "minimize",
+        "maximize",
+        "close",
+        "aero7-cap-btn",
+        "titlebutton",
+        "flat",
+    }
+)
+
+# Authentic Win7 aero.msstyles PushButton (Button:p1) transition durations (ms)
+UXTHEME_PUSHBUTTON_TRANSITIONS_MS: dict[tuple[str, str], int] = {
+    ("normal", "hover"): 225,
+    ("hover", "normal"): 1000,
+    ("normal", "pressed"): 150,
+    ("hover", "pressed"): 150,
+    ("defaulted", "pressed"): 150,
+    ("defaulted-anim", "pressed"): 150,
+    ("pressed", "hover"): 150,
+    ("pressed", "normal"): 150,
+    ("pressed", "defaulted"): 150,
+    ("defaulted", "hover"): 225,
+    ("defaulted-anim", "hover"): 225,
+    ("hover", "defaulted"): 1000,
+    ("defaulted", "defaulted-anim"): 2000,
+    ("defaulted-anim", "defaulted"): 2000,
+    ("normal", "defaulted"): 225,
+    ("defaulted", "normal"): 225,
+    ("defaulted-anim", "normal"): 225,
+}
+
+
+class NineSlicePatch(NamedTuple):
+    """Single 9-slice region pairing source sprite pixels with destination rect."""
+
+    name: str
+    src: tuple[float, float, float, float]
+    dst: tuple[float, float, float, float]
+
+
+class TransitionFrame(NamedTuple):
+    """Dual-frame alpha cross-fade sample produced by UxThemeBufferedTransition."""
+
+    prev_state: str
+    prev_alpha: float
+    curr_state: str
+    curr_alpha: float
+    progress: float
+    animating: bool
+
+
+def _default_repo_root() -> Path:
+    """Resolve repository root when running from `<repo>/src/apps/common/`."""
+    here = Path(__file__).resolve()
+    parents = here.parents
+    if len(parents) >= 4:
+        return parents[3]
+    return parents[-1]
+
+
+def default_msstyles_search_dirs(
+    *,
+    home_dir: Path | str | None = None,
+    repo_root: Path | str | None = None,
+) -> tuple[Path, ...]:
+    """
+    Return the ordered runtime search directories for extracted Win7 aero.msstyles
+    sprites (strict priority: user theme -> system theme -> repo local-assets -> repo dist).
+    """
+    home = Path(home_dir) if home_dir is not None else Path.home()
+    repo = Path(repo_root) if repo_root is not None else _default_repo_root()
+    return (
+        home / ".themes" / "Aero7-Glass" / "gtk-4.0" / "assets" / "msstyles",
+        Path("/usr/share/themes/Aero7-Glass/gtk-4.0/assets/msstyles"),
+        repo / "local-assets" / "msstyles" / "gtk",
+        repo / "dist" / "themes" / "Aero7-Glass" / "gtk-4.0" / "assets" / "msstyles",
+    )
+
+
+def _normalize_button_state(state: str) -> str:
+    st = str(state or "normal").strip().lower()
+    if st == "default":
+        return "defaulted"
+    if st in PUSHBUTTON_STATES:
+        return st
+    return "normal"
+
+
+class Aero7ThemeSpriteCache:
+    """
+    Runtime sprite resolver & Cairo ImageSurface cache for extracted Win7
+    `aero.msstyles` PushButton and ScrollBar stepper PNGs with graceful
+    missing-asset fallback to clean-room Cairo vector rendering.
+    """
+
+    def __init__(
+        self,
+        search_dirs: Sequence[Path | str] | None = None,
+        *,
+        surface_loader: Callable[[Path], Any] | None = None,
+    ) -> None:
+        if search_dirs is None:
+            self._search_dirs: tuple[Path, ...] = default_msstyles_search_dirs()
+        else:
+            self._search_dirs = tuple(Path(p) for p in search_dirs)
+        self._surface_loader = surface_loader
+        self._path_cache: dict[str, Path | None] = {}
+        self._surface_cache: dict[str, Any] = {}
+
+    @property
+    def search_dirs(self) -> tuple[Path, ...]:
+        return self._search_dirs
+
+    def clear(self) -> None:
+        self._path_cache.clear()
+        self._surface_cache.clear()
+
+    def resolve_path(self, filename: str) -> Path | None:
+        """Resolve `filename` across `search_dirs` in strict priority order."""
+        name = str(filename or "").strip()
+        if not name or "/" in name or "\\" in name or ".." in name:
+            return None
+        if name in self._path_cache:
+            return self._path_cache[name]
+        found: Path | None = None
+        for root in self._search_dirs:
+            try:
+                cand = root / name
+                if cand.is_file():
+                    found = cand
+                    break
+            except OSError:
+                continue
+        self._path_cache[name] = found
+        return found
+
+    def get_surface(self, filename: str) -> Any | None:
+        """Load and cache a Cairo ImageSurface for `filename`, or None if unavailable."""
+        name = str(filename or "").strip()
+        if not name:
+            return None
+        if name in self._surface_cache:
+            return self._surface_cache[name]
+        path = self.resolve_path(name)
+        if path is None:
+            self._surface_cache[name] = None
+            return None
+        surf: Any = None
+        if self._surface_loader is not None:
+            try:
+                surf = self._surface_loader(path)
+            except Exception:
+                surf = None
+        elif cairo is not None and hasattr(cairo, "ImageSurface") and hasattr(
+            cairo.ImageSurface, "create_from_png"
+        ):
+            try:
+                surf = cairo.ImageSurface.create_from_png(str(path))
+            except Exception:
+                surf = None
+        self._surface_cache[name] = surf
+        return surf
+
+    def get_button_surface(self, state: str) -> Any | None:
+        st = _normalize_button_state(state)
+        surf = self.get_surface(f"btn-{st}.png")
+        if surf is None and st == "defaulted-anim":
+            surf = self.get_surface("btn-defaulted.png")
+        return surf
+
+    def get_scrollbar_arrow_bg_surface(self, direction: str, state: str) -> Any | None:
+        d = str(direction or "up").strip().lower()
+        st = str(state or "normal").strip().lower()
+        if d not in SCROLLBAR_DIRECTIONS:
+            return None
+        if st not in SCROLLBAR_BG_STATES:
+            st = "normal"
+        surf = self.get_surface(f"scrollbar-arrow-bg-{d}-{st}.png")
+        if surf is None and st == "trackhover":
+            surf = self.get_surface(f"scrollbar-arrow-bg-{d}-normal.png")
+        return surf
+
+    def get_scrollbar_arrow_glyph_surface(self, direction: str, state: str) -> Any | None:
+        d = str(direction or "up").strip().lower()
+        st = str(state or "normal").strip().lower()
+        if d not in SCROLLBAR_DIRECTIONS:
+            return None
+        if st == "trackhover" or st not in SCROLLBAR_GLYPH_STATES:
+            st = "normal"
+        return self.get_surface(f"scrollbar-arrow-{d}-{st}.png")
+
+    def has_button_sprites(self) -> bool:
+        return self.resolve_path("btn-normal.png") is not None
+
+    def has_scrollbar_sprites(self) -> bool:
+        return self.resolve_path("scrollbar-arrow-bg-up-normal.png") is not None
+
+
+_THEME_SPRITE_CACHE_SINGLETON: Aero7ThemeSpriteCache | None = None
+
+
+def get_theme_sprite_cache() -> Aero7ThemeSpriteCache:
+    """Return the process-wide singleton Aero7ThemeSpriteCache."""
+    global _THEME_SPRITE_CACHE_SINGLETON
+    if _THEME_SPRITE_CACHE_SINGLETON is None:
+        _THEME_SPRITE_CACHE_SINGLETON = Aero7ThemeSpriteCache()
+    return _THEME_SPRITE_CACHE_SINGLETON
+
+
+def compute_nine_slice_rects(
+    src_w: int,
+    src_h: int,
+    dst_w: int,
+    dst_h: int,
+    inset: int = 3,
+) -> list[NineSlicePatch]:
+    """
+    Compute strict corner-locked 9-slice patches (`SIZINGMARGINS=(inset, inset, inset, inset)`).
+
+    Invariants:
+      - 4 corners are drawn at exact 1:1 unstretched pixels whenever
+        `dst_w >= 2 * inset` and `dst_h >= 2 * inset` (and source is large enough).
+      - Top & bottom edges stretch horizontally only (`dst_h == src_h == inset`).
+      - Left & right edges stretch vertically only (`dst_w == src_w == inset`).
+      - Center fills the remaining interior.
+      - Tiny targets (e.g. `4x4` with `inset=3`) gracefully clamp corners without
+        overlap, gap, or negative dimensions; sum of destination patch areas == `dst_w * dst_h`.
+    """
+    sw = int(src_w)
+    sh = int(src_h)
+    dw = int(dst_w)
+    dh = int(dst_h)
+    if sw <= 0 or sh <= 0 or dw <= 0 or dh <= 0:
+        return []
+
+    ins = max(0, int(inset))
+    if ins == 0:
+        return [
+            NineSlicePatch(
+                "center",
+                (0.0, 0.0, float(sw), float(sh)),
+                (0.0, 0.0, float(dw), float(dh)),
+            )
+        ]
+
+    # Source corner insets (reserve >=1px stretchable center when source >= 3px)
+    if sw >= 2 * ins + 1:
+        sl = ins
+        sr = ins
+    elif sw >= 3:
+        sl = min(ins, (sw - 1) // 2)
+        sr = min(ins, sw - 1 - sl)
+    else:
+        sl = 0
+        sr = 0
+
+    if sh >= 2 * ins + 1:
+        st = ins
+        sb = ins
+    elif sh >= 3:
+        st = min(ins, (sh - 1) // 2)
+        sb = min(ins, sh - 1 - st)
+    else:
+        st = 0
+        sb = 0
+
+    # Destination corner dimensions (exact 1:1 when space allows; proportional clamp on tiny targets)
+    if dw >= sl + sr:
+        dl = sl
+        dr = sr
+        dcw = dw - dl - dr
+    else:
+        dl = dw // 2
+        dr = dw - dl
+        sl = min(sl, dl)
+        sr = min(sr, dr)
+        dcw = 0
+
+    if dh >= st + sb:
+        dt = st
+        db = sb
+        dch = dh - dt - db
+    else:
+        dt = dh // 2
+        db = dh - dt
+        st = min(st, dt)
+        sb = min(sb, db)
+        dch = 0
+
+    scw = sw - sl - sr
+    sch = sh - st - sb
+
+    cols: list[tuple[str, float, float, float, float]] = [
+        ("left", 0.0, float(sl), 0.0, float(dl)),
+        ("center", float(sl), float(scw), float(dl), float(dcw)),
+        ("right", float(sw - sr), float(sr), float(dw - dr), float(dr)),
+    ]
+    rows: list[tuple[str, float, float, float, float]] = [
+        ("top", 0.0, float(st), 0.0, float(dt)),
+        ("middle", float(st), float(sch), float(dt), float(dch)),
+        ("bottom", float(sh - sb), float(sb), float(dh - db), float(db)),
+    ]
+
+    name_map = {
+        ("top", "left"): "top-left",
+        ("top", "center"): "top",
+        ("top", "right"): "top-right",
+        ("middle", "left"): "left",
+        ("middle", "center"): "center",
+        ("middle", "right"): "right",
+        ("bottom", "left"): "bottom-left",
+        ("bottom", "center"): "bottom",
+        ("bottom", "right"): "bottom-right",
+    }
+
+    patches: list[NineSlicePatch] = []
+    for r_key, sy, r_sh, dy, r_dh in rows:
+        if r_sh <= 0.0 or r_dh <= 0.0:
+            continue
+        for c_key, sx, c_sw, dx, c_dw in cols:
+            if c_sw <= 0.0 or c_dw <= 0.0:
+                continue
+            patches.append(
+                NineSlicePatch(
+                    name_map[(r_key, c_key)],
+                    (sx, sy, c_sw, r_sh),
+                    (dx, dy, c_dw, r_dh),
+                )
+            )
+    return patches
+
+
+def draw_nine_slice_surface(
+    cr: Any,
+    surface: Any,
+    dst_w: int | float,
+    dst_h: int | float,
+    inset: int = 3,
+    alpha: float = 1.0,
+) -> bool:
+    """
+    Paint `surface` onto Cairo context `cr` at `(0, 0, dst_w, dst_h)` using strict
+    corner-locked 9-slice geometry so 4 corners remain exact 1:1 unstretched pixels.
+    """
+    a = min(1.0, max(0.0, float(alpha)))
+    if cr is None or surface is None or a <= 0.0:
+        return False
+    dw = int(round(float(dst_w)))
+    dh = int(round(float(dst_h)))
+    if dw <= 0 or dh <= 0:
+        return False
+    try:
+        src_w = int(surface.get_width())
+        src_h = int(surface.get_height())
+    except Exception:
+        return False
+    patches = compute_nine_slice_rects(src_w, src_h, dw, dh, inset=inset)
+    if not patches:
+        return False
+
+    for patch in patches:
+        sx, sy, sw, sh = patch.src
+        dx, dy, pdw, pdh = patch.dst
+        scale_x = pdw / sw
+        scale_y = pdh / sh
+        is_one_to_one = abs(scale_x - 1.0) < 1e-6 and abs(scale_y - 1.0) < 1e-6
+
+        cr.save()
+        cr.rectangle(dx, dy, pdw, pdh)
+        cr.clip()
+        cr.translate(dx, dy)
+        if not is_one_to_one:
+            cr.scale(scale_x, scale_y)
+
+        sub = None
+        if hasattr(surface, "create_for_rectangle"):
+            try:
+                sub = surface.create_for_rectangle(sx, sy, sw, sh)
+            except Exception:
+                sub = None
+        if sub is not None:
+            cr.set_source_surface(sub, 0.0, 0.0)
+        else:
+            cr.set_source_surface(surface, -sx, -sy)
+
+        pat = cr.get_source() if hasattr(cr, "get_source") else None
+        if pat is not None and cairo is not None:
+            try:
+                if hasattr(pat, "set_extend") and hasattr(cairo, "EXTEND_PAD"):
+                    pat.set_extend(cairo.EXTEND_PAD)
+                if hasattr(pat, "set_filter"):
+                    filt = (
+                        getattr(cairo, "FILTER_NEAREST", None)
+                        if is_one_to_one
+                        else getattr(cairo, "FILTER_BILINEAR", None)
+                    )
+                    if filt is not None:
+                        pat.set_filter(filt)
+            except Exception:
+                pass
+
+        if a >= 0.999:
+            cr.paint()
+        else:
+            cr.paint_with_alpha(a)
+        cr.restore()
+    return True
+
+
+def _cairo_rounded_rect_path(
+    cr: Any,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    r: float,
+) -> None:
+    rad = max(0.0, min(float(r), w / 2.0, h / 2.0))
+    if rad <= 0.01:
+        cr.rectangle(x, y, w, h)
+        return
+    cr.new_sub_path()
+    cr.arc(x + w - rad, y + rad, rad, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, math.pi / 2.0)
+    cr.arc(x + rad, y + h - rad, rad, math.pi / 2.0, math.pi)
+    cr.arc(x + rad, y + rad, rad, math.pi, 1.5 * math.pi)
+    cr.close_path()
+
+
+def draw_win7_pushbutton_fallback(
+    cr: Any,
+    width: int | float,
+    height: int | float,
+    state: str = "normal",
+    alpha: float = 1.0,
+) -> None:
+    """Clean-room Win7 Aero glossy PushButton Cairo vector fallback when BYOA sprites are absent."""
+    a = min(1.0, max(0.0, float(alpha)))
+    w = float(width)
+    h = float(height)
+    if cr is None or w <= 1.0 or h <= 1.0 or a <= 0.0:
+        return
+    st = _normalize_button_state(state)
+
+    # Clean-room Win7 PushButton two-band gloss stops & border colors
+    palettes: dict[str, tuple[tuple[float, float, float], ...]] = {
+        "normal": (
+            (0.949, 0.949, 0.949),
+            (0.922, 0.922, 0.922),
+            (0.867, 0.867, 0.867),
+            (0.812, 0.812, 0.812),
+            (0.439, 0.439, 0.439),  # outer border #707070
+            (1.000, 1.000, 1.000),  # inner highlight
+        ),
+        "hover": (
+            (0.918, 0.965, 0.992),
+            (0.851, 0.941, 0.988),
+            (0.745, 0.902, 0.992),
+            (0.655, 0.851, 0.961),
+            (0.235, 0.498, 0.694),  # outer border #3C7FB1
+            (0.950, 0.988, 1.000),
+        ),
+        "pressed": (
+            (0.898, 0.957, 0.988),
+            (0.769, 0.898, 0.965),
+            (0.596, 0.820, 0.937),
+            (0.408, 0.702, 0.859),
+            (0.173, 0.384, 0.545),  # outer border #2C628B
+            (0.680, 0.855, 0.945),
+        ),
+        "defaulted": (
+            (0.949, 0.949, 0.949),
+            (0.922, 0.922, 0.922),
+            (0.867, 0.867, 0.867),
+            (0.812, 0.812, 0.812),
+            (0.235, 0.498, 0.694),  # #3C7FB1 default ring
+            (0.745, 0.902, 0.992),  # #BEE6FD inner cyan glow
+        ),
+        "defaulted-anim": (
+            (0.929, 0.973, 0.996),
+            (0.867, 0.949, 0.992),
+            (0.784, 0.918, 0.992),
+            (0.710, 0.878, 0.976),
+            (0.180, 0.569, 0.835),  # bright cyan breathing border
+            (0.349, 0.761, 0.973),  # #59C2F8 intensified breathing halo
+        ),
+        "disabled": (
+            (0.957, 0.957, 0.957),
+            (0.957, 0.957, 0.957),
+            (0.957, 0.957, 0.957),
+            (0.957, 0.957, 0.957),
+            (0.678, 0.698, 0.710),  # #ADB2B5
+            (0.980, 0.980, 0.980),
+        ),
+    }
+    c0, c1, c2, c3, border_rgb, inner_rgb = palettes.get(st, palettes["normal"])
+
+    use_group = a < 0.999 and hasattr(cr, "push_group") and hasattr(cr, "pop_group_to_source")
+    cr.save()
+    if use_group:
+        cr.push_group()
+        eff_a = 1.0
+    else:
+        eff_a = a
+
+    try:
+        _cairo_rounded_rect_path(cr, 0.5, 0.5, w - 1.0, h - 1.0, 2.0)
+        if cairo is not None and hasattr(cairo, "LinearGradient"):
+            grad = cairo.LinearGradient(0.0, 0.5, 0.0, h - 0.5)
+            grad.add_color_stop_rgba(0.0, c0[0], c0[1], c0[2], eff_a)
+            grad.add_color_stop_rgba(0.47, c1[0], c1[1], c1[2], eff_a)
+            grad.add_color_stop_rgba(0.50, c2[0], c2[1], c2[2], eff_a)
+            grad.add_color_stop_rgba(1.0, c3[0], c3[1], c3[2], eff_a)
+            cr.set_source(grad)
+        else:
+            cr.set_source_rgba(c1[0], c1[1], c1[2], eff_a)
+        cr.fill_preserve()
+
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(border_rgb[0], border_rgb[1], border_rgb[2], eff_a)
+        cr.stroke()
+
+        # Inner bevel / default cyan halo
+        if w > 4.0 and h > 4.0:
+            _cairo_rounded_rect_path(cr, 1.5, 1.5, w - 3.0, h - 3.0, 1.5)
+            inner_a = eff_a * (0.92 if st in ("defaulted", "defaulted-anim") else 0.72)
+            cr.set_line_width(1.0)
+            cr.set_source_rgba(inner_rgb[0], inner_rgb[1], inner_rgb[2], inner_a)
+            cr.stroke()
+    finally:
+        if use_group:
+            cr.pop_group_to_source()
+            cr.paint_with_alpha(a)
+        cr.restore()
+
+
+def _draw_win7_scrollbar_arrow_glyph(
+    cr: Any,
+    width: float,
+    height: float,
+    direction: str,
+    state: str,
+) -> None:
+    """Draw a crisp pixel-aligned clean-room Win7 scrollbar chevron triangle."""
+    cx = width / 2.0
+    cy = height / 2.0
+    if state == "disabled":
+        r, g, b = (0.64, 0.65, 0.67)
+    elif state in ("hover", "pressed"):
+        r, g, b = (0.12, 0.16, 0.22)
+    else:
+        r, g, b = (0.37, 0.39, 0.42)
+
+    cr.save()
+    cr.set_source_rgba(r, g, b, 1.0)
+    cr.new_path()
+    if direction == "up":
+        cr.move_to(cx, cy - 2.5)
+        cr.line_to(cx + 3.5, cy + 1.8)
+        cr.line_to(cx - 3.5, cy + 1.8)
+    elif direction == "down":
+        cr.move_to(cx, cy + 2.5)
+        cr.line_to(cx + 3.5, cy - 1.8)
+        cr.line_to(cx - 3.5, cy - 1.8)
+    elif direction == "left":
+        cr.move_to(cx - 2.5, cy)
+        cr.line_to(cx + 1.8, cy - 3.5)
+        cr.line_to(cx + 1.8, cy + 3.5)
+    else:
+        cr.move_to(cx + 2.5, cy)
+        cr.line_to(cx - 1.8, cy - 3.5)
+        cr.line_to(cx - 1.8, cy + 3.5)
+    cr.close_path()
+    cr.fill()
+    cr.restore()
+
+
+def draw_win7_scrollbar_stepper_fallback(
+    cr: Any,
+    width: int | float,
+    height: int | float,
+    direction: str = "up",
+    state: str = "normal",
+) -> None:
+    """Clean-room Win7 17x17 scrollbar stepper plate + arrow glyph Cairo fallback."""
+    w = float(width)
+    h = float(height)
+    if cr is None or w <= 1.0 or h <= 1.0:
+        return
+    d = str(direction or "up").strip().lower()
+    st = str(state or "normal").strip().lower()
+
+    cr.save()
+    # Base trough background (#F0F0F0)
+    cr.set_source_rgba(0.941, 0.941, 0.941, 1.0)
+    cr.rectangle(0.0, 0.0, w, h)
+    cr.fill()
+
+    if st in ("trackhover", "hover", "pressed"):
+        if st == "pressed":
+            top_c, mid_c, bot_c, brd_c = (
+                (0.87, 0.95, 0.99),
+                (0.65, 0.85, 0.96),
+                (0.45, 0.74, 0.90),
+                (0.17, 0.38, 0.55),
+            )
+        elif st == "hover":
+            top_c, mid_c, bot_c, brd_c = (
+                (0.92, 0.97, 1.00),
+                (0.80, 0.92, 0.99),
+                (0.68, 0.87, 0.97),
+                (0.24, 0.50, 0.69),
+            )
+        else:  # trackhover
+            top_c, mid_c, bot_c, brd_c = (
+                (0.96, 0.96, 0.96),
+                (0.91, 0.91, 0.91),
+                (0.85, 0.85, 0.85),
+                (0.64, 0.66, 0.69),
+            )
+        _cairo_rounded_rect_path(cr, 0.5, 0.5, w - 1.0, h - 1.0, 1.5)
+        if cairo is not None and hasattr(cairo, "LinearGradient"):
+            if d in ("up", "down"):
+                grad = cairo.LinearGradient(0.5, 0.0, w - 0.5, 0.0)
+            else:
+                grad = cairo.LinearGradient(0.0, 0.5, 0.0, h - 0.5)
+            grad.add_color_stop_rgba(0.0, *top_c, 1.0)
+            grad.add_color_stop_rgba(0.5, *mid_c, 1.0)
+            grad.add_color_stop_rgba(1.0, *bot_c, 1.0)
+            cr.set_source(grad)
+        else:
+            cr.set_source_rgba(*mid_c, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(*brd_c, 1.0)
+        cr.stroke()
+
+    glyph_st = "normal" if st == "trackhover" else st
+    _draw_win7_scrollbar_arrow_glyph(cr, w, h, d, glyph_st)
+    cr.restore()
+
+
+def lookup_pushbutton_transition_ms(from_state: str, to_state: str) -> int:
+    """Return the exact Win7 aero.msstyles PushButton cross-fade duration in ms."""
+    src = _normalize_button_state(from_state)
+    dst = _normalize_button_state(to_state)
+    if src == dst:
+        return 0
+    if src == "disabled" or dst == "disabled":
+        return 0
+    return int(UXTHEME_PUSHBUTTON_TRANSITIONS_MS.get((src, dst), 150))
+
+
+class UxThemeBufferedTransition:
+    """
+    Pure-Python Win7 `BeginBufferedAnimation` Dual-Frame Pixel Alpha Cross-Fade
+    controller with exact `aero.msstyles` durations, smooth easing, `CStoryboard`-like
+    zero-pop mid-flight retargeting, and idle completion (`is_animating == False`).
+    """
+
+    def __init__(
+        self,
+        initial_state: str = "normal",
+        *,
+        clock_ms: Callable[[], float] | None = None,
+    ) -> None:
+        self._clock_ms: Callable[[], float] = (
+            clock_ms if clock_ms is not None else (lambda: time.monotonic() * 1000.0)
+        )
+        init = _normalize_button_state(initial_state)
+        self._prev_state: str = init
+        self._curr_state: str = init
+        self._start_ms: float = float(self._clock_ms())
+        self._duration_ms: float = 0.0
+        self._base_blend: float = 0.0
+        self._animating: bool = False
+        self._pulse_enabled: bool = False
+
+    def _now(self, now_ms: float | None = None) -> float:
+        return float(self._clock_ms()) if now_ms is None else float(now_ms)
+
+    @property
+    def prev_state(self) -> str:
+        return self._prev_state
+
+    @property
+    def curr_state(self) -> str:
+        return self._curr_state
+
+    @property
+    def duration_ms(self) -> float:
+        return self._duration_ms
+
+    @property
+    def pulse_enabled(self) -> bool:
+        return self._pulse_enabled
+
+    @property
+    def is_animating(self) -> bool:
+        return self._animating
+
+    def _ease(self, raw_t: float) -> float:
+        t = min(1.0, max(0.0, float(raw_t)))
+        if {self._prev_state, self._curr_state} == {"defaulted", "defaulted-anim"}:
+            return 0.5 - 0.5 * math.cos(math.pi * t)
+        inv = 1.0 - t
+        return 1.0 - inv * inv * inv
+
+    def _current_curr_alpha(self, now: float) -> tuple[float, float]:
+        if not self._animating or self._duration_ms <= 0.0:
+            return (1.0, 1.0)
+        elapsed = max(0.0, now - self._start_ms)
+        if elapsed >= self._duration_ms:
+            return (1.0, 1.0)
+        raw_t = elapsed / self._duration_ms
+        eased = self._ease(raw_t)
+        curr_alpha = self._base_blend + (1.0 - self._base_blend) * eased
+        curr_alpha = min(1.0, max(0.0, curr_alpha))
+        return (curr_alpha, raw_t)
+
+    def _start_next_pulse_leg(self, now: float) -> None:
+        nxt = "defaulted-anim" if self._curr_state == "defaulted" else "defaulted"
+        self._prev_state = self._curr_state
+        self._curr_state = nxt
+        self._base_blend = 0.0
+        self._duration_ms = float(lookup_pushbutton_transition_ms(self._prev_state, nxt))
+        self._start_ms = now
+        self._animating = self._duration_ms > 0.0
+
+    def snap_to(self, state: str, now_ms: float | None = None) -> TransitionFrame:
+        """Immediately settle at `state` with zero ongoing animation (`is_animating == False`)."""
+        now = self._now(now_ms)
+        st = _normalize_button_state(state)
+        self._prev_state = st
+        self._curr_state = st
+        self._start_ms = now
+        self._duration_ms = 0.0
+        self._base_blend = 0.0
+        self._animating = False
+        return TransitionFrame(st, 0.0, st, 1.0, 1.0, False)
+
+    def set_pulse_enabled(self, enabled: bool, now_ms: float | None = None) -> bool:
+        """
+        Enable or pause the 2000ms `defaulted <-> defaulted-anim` breathing pulse.
+        Disabling while pulsing settles cleanly so idle CPU stays at 0%.
+        """
+        now = self._now(now_ms)
+        want = bool(enabled)
+        if want == self._pulse_enabled:
+            if want and not self._animating and self._curr_state in ("defaulted", "defaulted-anim"):
+                self._start_next_pulse_leg(now)
+            return self._animating
+
+        self.advance(now)
+        self._pulse_enabled = want
+        if want:
+            if not self._animating and self._curr_state in ("defaulted", "defaulted-anim"):
+                self._start_next_pulse_leg(now)
+        else:
+            if {self._prev_state, self._curr_state} <= {"defaulted", "defaulted-anim"}:
+                self.snap_to("defaulted", now)
+        return self._animating
+
+    def transition_to(
+        self,
+        target_state: str,
+        now_ms: float | None = None,
+        *,
+        pulse_enabled: bool | None = None,
+    ) -> bool:
+        """
+        Begin (or seamlessly retarget mid-flight) a dual-frame cross-fade toward `target_state`.
+        Returns True iff an active transition or breathing pulse is now animating.
+        """
+        now = self._now(now_ms)
+        target = _normalize_button_state(target_state)
+        self.advance(now)
+
+        if pulse_enabled is not None:
+            self._pulse_enabled = bool(pulse_enabled)
+
+        # If pulse is active and caller re-asserts "defaulted" while already breathing, keep breathing
+        if (
+            self._pulse_enabled
+            and target == "defaulted"
+            and self._curr_state in ("defaulted", "defaulted-anim")
+            and self._prev_state in ("defaulted", "defaulted-anim")
+        ):
+            if not self._animating:
+                self._start_next_pulse_leg(now)
+            return self._animating
+
+        if target == self._curr_state:
+            if not self._pulse_enabled and self._curr_state == "defaulted-anim":
+                self.snap_to("defaulted", now)
+            return self._animating
+
+        if target == "disabled":
+            self._pulse_enabled = False
+            self.snap_to("disabled", now)
+            return False
+
+        if self._animating:
+            w_curr, _raw_t = self._current_curr_alpha(now)
+            if target == self._prev_state and 0.0 < w_curr < 1.0:
+                # Seamless zero-pop mid-flight reversal (CStoryboard handoff)
+                full_dur = float(lookup_pushbutton_transition_ms(self._curr_state, target))
+                old_curr = self._curr_state
+                self._prev_state = old_curr
+                self._curr_state = target
+                self._base_blend = 1.0 - w_curr
+                self._duration_ms = max(1.0, full_dur * w_curr) if full_dur > 0.0 else 0.0
+                self._start_ms = now
+                self._animating = self._duration_ms > 0.0
+            else:
+                # Three-way retargeting (e.g. normal->hover interrupted by click->pressed)
+                anchor = self._curr_state if w_curr >= 0.5 else self._prev_state
+                dur = float(lookup_pushbutton_transition_ms(anchor, target))
+                self._prev_state = anchor
+                self._curr_state = target
+                self._base_blend = 0.0
+                self._duration_ms = dur
+                self._start_ms = now
+                self._animating = dur > 0.0
+        else:
+            dur = float(lookup_pushbutton_transition_ms(self._curr_state, target))
+            self._prev_state = self._curr_state
+            self._curr_state = target
+            self._base_blend = 0.0
+            self._duration_ms = dur
+            self._start_ms = now
+            self._animating = dur > 0.0
+
+        if not self._animating:
+            self._prev_state = self._curr_state
+            self._base_blend = 0.0
+            if self._pulse_enabled and self._curr_state in ("defaulted", "defaulted-anim"):
+                self._start_next_pulse_leg(now)
+
+        return self._animating
+
+    def advance(self, now_ms: float | None = None) -> TransitionFrame:
+        """Advance state machine to `now_ms` and return the current dual-frame sample."""
+        now = self._now(now_ms)
+        if not self._animating:
+            if self._pulse_enabled and self._curr_state in ("defaulted", "defaulted-anim"):
+                self._start_next_pulse_leg(now)
+            else:
+                return TransitionFrame(
+                    self._curr_state, 0.0, self._curr_state, 1.0, 1.0, False
+                )
+
+        elapsed = max(0.0, now - self._start_ms)
+        if self._duration_ms <= 0.0 or elapsed >= self._duration_ms:
+            self._prev_state = self._curr_state
+            self._base_blend = 0.0
+            self._duration_ms = 0.0
+            self._animating = False
+            if self._pulse_enabled and self._curr_state in ("defaulted", "defaulted-anim"):
+                self._start_next_pulse_leg(now)
+                return TransitionFrame(
+                    self._prev_state, 1.0, self._curr_state, 0.0, 0.0, True
+                )
+            return TransitionFrame(
+                self._curr_state, 0.0, self._curr_state, 1.0, 1.0, False
+            )
+
+        curr_alpha, raw_t = self._current_curr_alpha(now)
+        prev_alpha = max(0.0, 1.0 - curr_alpha)
+        return TransitionFrame(
+            self._prev_state,
+            prev_alpha,
+            self._curr_state,
+            curr_alpha,
+            raw_t,
+            True,
+        )
+
+
+class Aero7NineSliceController:
+    """
+    Attaches Win7 3px corner-locked 9-slice rendering and idle-safe 60Hz
+    `BeginBufferedAnimation` dual-frame cross-fade to any standard `Gtk.Button`.
+    """
+
+    def __init__(
+        self,
+        button: Gtk.Button,
+        *,
+        sprite_cache: Aero7ThemeSpriteCache | None = None,
+        inset: int = 3,
+        clock_ms: Callable[[], float] | None = None,
+        initial_label: str | None = None,
+    ) -> None:
+        self._button = button
+        self._cache = sprite_cache if sprite_cache is not None else get_theme_sprite_cache()
+        self._inset = max(0, int(inset))
+        self._hovered: bool = False
+        self._pressed: bool = False
+        self._key_pressed: bool = False
+        self._backdrop: bool = False
+        self._mapped: bool = False
+        self._destroyed: bool = False
+        self._timer_id: int = 0
+        self._root_window: Any = None
+        self._root_active_sig_id: int = 0
+
+        try:
+            if hasattr(button, "get_mapped") and button.get_mapped() is True:
+                self._mapped = True
+        except Exception:
+            pass
+
+        # Extract or build interior label while preserving UiStateMnemonicController label reference
+        existing_child: Any = None
+        label_widget: Gtk.Label | None = None
+        try:
+            existing_child = button.get_child() if hasattr(button, "get_child") else None
+        except Exception:
+            existing_child = None
+
+        if existing_child is not None:
+            if isinstance(existing_child, Gtk.Label):
+                label_widget = existing_child
+            try:
+                button.set_child(None)
+            except Exception:
+                pass
+        else:
+            txt = initial_label
+            if txt is None and hasattr(button, "get_label"):
+                try:
+                    txt = button.get_label()
+                except Exception:
+                    txt = ""
+            label_widget = Gtk.Label(label=str(txt or ""))
+            label_widget.add_css_class("aero7-nineslice-label")
+            existing_child = label_widget
+
+        self._label: Gtk.Label | None = label_widget
+        if self._label is not None:
+            try:
+                self._label.add_css_class("aero7-nineslice-label")
+            except Exception:
+                pass
+
+        self._overlay = Gtk.Overlay()
+        self._overlay.add_css_class("aero7-nineslice-overlay")
+        self._overlay.set_hexpand(True)
+        self._overlay.set_vexpand(True)
+
+        self._bg_canvas = Gtk.DrawingArea()
+        self._bg_canvas.add_css_class("aero7-nineslice-canvas")
+        self._bg_canvas.set_hexpand(True)
+        self._bg_canvas.set_vexpand(True)
+        if hasattr(self._bg_canvas, "set_can_target"):
+            try:
+                self._bg_canvas.set_can_target(False)
+            except Exception:
+                pass
+        self._bg_canvas.set_draw_func(self._on_draw)
+        self._overlay.set_child(self._bg_canvas)
+
+        self._content_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self._content_box.add_css_class("aero7-nineslice-content")
+        self._content_box.set_halign(Gtk.Align.CENTER)
+        self._content_box.set_valign(Gtk.Align.CENTER)
+        self._content_box.set_hexpand(True)
+        self._content_box.set_vexpand(True)
+        if hasattr(self._content_box, "set_can_target"):
+            try:
+                self._content_box.set_can_target(False)
+            except Exception:
+                pass
+        self._content_box.append(existing_child)
+        self._overlay.add_overlay(self._content_box)
+        if hasattr(self._overlay, "set_measure_overlay"):
+            try:
+                self._overlay.set_measure_overlay(self._content_box, True)
+            except Exception:
+                pass
+        if hasattr(self._overlay, "set_clip_overlay"):
+            try:
+                self._overlay.set_clip_overlay(self._content_box, False)
+            except Exception:
+                pass
+
+        button.set_child(self._overlay)
+        button.add_css_class("aero7-nineslice-btn")
+        try:
+            setattr(button, "_aero7_nine_slice_controller", self)
+            if self._label is not None:
+                setattr(button, "_aero7_nine_slice_label", self._label)
+        except Exception:
+            pass
+
+        init_state, init_pulse = self._compute_target_state()
+        self._transition = UxThemeBufferedTransition(initial_state=init_state, clock_ms=clock_ms)
+        if init_pulse:
+            self._transition.set_pulse_enabled(True)
+
+        self._install_controllers()
+        if self._mapped and self._transition.is_animating:
+            self._ensure_timer()
+
+    @staticmethod
+    def is_excluded_button(button: Any) -> bool:
+        """Return True iff `button` is a window caption / flat / titlebutton that must never be touched."""
+        if button is None:
+            return True
+        try:
+            if hasattr(button, "has_css_class"):
+                for cls in _NINE_SLICE_EXCLUDED_CLASSES:
+                    if button.has_css_class(cls) is True:
+                        return True
+            if hasattr(button, "get_css_classes"):
+                classes = set(button.get_css_classes() or ())
+                if classes & _NINE_SLICE_EXCLUDED_CLASSES:
+                    return True
+        except Exception:
+            pass
+        return False
+
+    @property
+    def transition(self) -> UxThemeBufferedTransition:
+        return self._transition
+
+    @property
+    def sprite_cache(self) -> Aero7ThemeSpriteCache:
+        return self._cache
+
+    @property
+    def overlay(self) -> Gtk.Overlay:
+        return self._overlay
+
+    @property
+    def canvas(self) -> Gtk.DrawingArea:
+        return self._bg_canvas
+
+    @property
+    def label_widget(self) -> Gtk.Label | None:
+        return self._label
+
+    @property
+    def is_timer_active(self) -> bool:
+        return self._timer_id != 0
+
+    def _install_controllers(self) -> None:
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self._on_hover_enter)
+        motion.connect("leave", self._on_hover_leave)
+        self._button.add_controller(motion)
+
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        if hasattr(Gtk, "PropagationPhase") and hasattr(click, "set_propagation_phase"):
+            try:
+                click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            except Exception:
+                pass
+        click.connect("pressed", self._on_press_begin)
+        click.connect("released", self._on_press_end)
+        click.connect("stopped", self._on_press_end)
+        click.connect("unpaired-release", self._on_press_end)
+        self._button.add_controller(click)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        key_ctrl.connect("key-released", self._on_key_released)
+        self._button.add_controller(key_ctrl)
+
+        for sig, cb in (
+            ("state-flags-changed", self._on_state_flags_changed),
+            ("notify::sensitive", self._on_sensitive_changed),
+            ("notify::css-classes", self._on_css_classes_changed),
+            ("map", self._on_map),
+            ("unmap", self._on_unmap),
+            ("destroy", self._on_destroy),
+        ):
+            try:
+                self._button.connect(sig, cb)
+            except Exception:
+                pass
+
+    def _is_sensitive(self) -> bool:
+        try:
+            if hasattr(self._button, "get_sensitive") and self._button.get_sensitive() is False:
+                return False
+        except Exception:
+            pass
+        return True
+
+    def _is_default_button(self) -> bool:
+        try:
+            if hasattr(self._button, "has_css_class"):
+                if self._button.has_css_class("default") is True:
+                    return True
+                if self._button.has_css_class("suggested-action") is True:
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _compute_target_state(self) -> tuple[str, bool]:
+        if not self._is_sensitive():
+            return ("disabled", False)
+        if self._pressed or self._key_pressed:
+            return ("pressed", False)
+        if self._hovered:
+            return ("hover", False)
+        if self._is_default_button():
+            want_pulse = self._mapped and not self._backdrop
+            return ("defaulted", want_pulse)
+        return ("normal", False)
+
+    def _ensure_timer(self) -> None:
+        if self._destroyed or not self._mapped or self._timer_id:
+            return
+        if not self._transition.is_animating:
+            return
+        try:
+            tid = GLib.timeout_add(16, self._on_tick)
+            self._timer_id = int(tid) if tid else 0
+        except Exception:
+            self._timer_id = 0
+
+    def _stop_timer(self) -> None:
+        if self._timer_id:
+            try:
+                GLib.source_remove(self._timer_id)
+            except Exception:
+                pass
+            self._timer_id = 0
+
+    def _on_tick(self) -> bool:
+        if self._destroyed or not self._mapped:
+            self._timer_id = 0
+            return bool(getattr(GLib, "SOURCE_REMOVE", False))
+        frame = self._transition.advance()
+        try:
+            self._bg_canvas.queue_draw()
+        except Exception:
+            pass
+        if not frame.animating:
+            self._timer_id = 0
+            return bool(getattr(GLib, "SOURCE_REMOVE", False))
+        return bool(getattr(GLib, "SOURCE_CONTINUE", True))
+
+    def sync_widget_state(self, *, snap: bool = False) -> None:
+        """Re-evaluate button hover/pressed/default/disabled/backdrop state and update transition."""
+        if self._destroyed:
+            return
+        target, want_pulse = self._compute_target_state()
+        if snap or not self._mapped:
+            self._transition.set_pulse_enabled(False)
+            self._transition.snap_to(target)
+            self._stop_timer()
+        else:
+            animating = self._transition.transition_to(target, pulse_enabled=want_pulse)
+            if animating:
+                self._ensure_timer()
+            else:
+                self._stop_timer()
+        try:
+            self._bg_canvas.queue_draw()
+        except Exception:
+            pass
+
+    def _on_hover_enter(self, *_args: Any) -> None:
+        self._hovered = True
+        self.sync_widget_state()
+
+    def _on_hover_leave(self, *_args: Any) -> None:
+        self._hovered = False
+        self.sync_widget_state()
+
+    def _on_press_begin(self, *_args: Any) -> None:
+        self._pressed = True
+        self.sync_widget_state()
+
+    def _on_press_end(self, *_args: Any) -> None:
+        if self._pressed:
+            self._pressed = False
+            self.sync_widget_state()
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> bool:
+        if keyval in (
+            getattr(Gdk, "KEY_space", 0x020),
+            getattr(Gdk, "KEY_Return", 0xFF0D),
+            getattr(Gdk, "KEY_KP_Enter", 0xFF8D),
+        ):
+            self._key_pressed = True
+            self.sync_widget_state()
+        return False
+
+    def _on_key_released(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> None:
+        if self._key_pressed and keyval in (
+            getattr(Gdk, "KEY_space", 0x020),
+            getattr(Gdk, "KEY_Return", 0xFF0D),
+            getattr(Gdk, "KEY_KP_Enter", 0xFF8D),
+        ):
+            self._key_pressed = False
+            self.sync_widget_state()
+
+    def _on_state_flags_changed(self, *_args: Any) -> None:
+        state_flags_cls = getattr(Gtk, "StateFlags", None)
+        if state_flags_cls is not None and hasattr(self._button, "get_state_flags"):
+            try:
+                flags = self._button.get_state_flags()
+                if flags is not None:
+                    self._backdrop = bool(flags & state_flags_cls.BACKDROP)
+                    if bool(flags & state_flags_cls.INSENSITIVE):
+                        self._hovered = False
+                        self._pressed = False
+                        self._key_pressed = False
+            except Exception:
+                pass
+        self.sync_widget_state()
+
+    def _on_sensitive_changed(self, *_args: Any) -> None:
+        if not self._is_sensitive():
+            self._hovered = False
+            self._pressed = False
+            self._key_pressed = False
+        self.sync_widget_state()
+
+    def _on_css_classes_changed(self, *_args: Any) -> None:
+        self.sync_widget_state()
+
+    def _detach_root_listener(self) -> None:
+        if self._root_window is not None and self._root_active_sig_id:
+            try:
+                self._root_window.disconnect(self._root_active_sig_id)
+            except Exception:
+                pass
+        self._root_window = None
+        self._root_active_sig_id = 0
+
+    def _on_root_active_changed(self, *_args: Any) -> None:
+        win = self._root_window
+        if win is not None and hasattr(win, "is_active"):
+            try:
+                self._backdrop = not bool(win.is_active())
+            except Exception:
+                pass
+        self.sync_widget_state()
+
+    def _on_map(self, *_args: Any) -> None:
+        self._mapped = True
+        self._detach_root_listener()
+        try:
+            root = self._button.get_root() if hasattr(self._button, "get_root") else None
+        except Exception:
+            root = None
+        if root is not None and root is not self._button and hasattr(root, "is_active"):
+            try:
+                self._backdrop = not bool(root.is_active())
+                self._root_window = root
+                self._root_active_sig_id = int(
+                    root.connect("notify::is-active", self._on_root_active_changed) or 0
+                )
+            except Exception:
+                self._root_window = None
+                self._root_active_sig_id = 0
+        self.sync_widget_state()
+
+    def _on_unmap(self, *_args: Any) -> None:
+        self._mapped = False
+        self._hovered = False
+        self._pressed = False
+        self._key_pressed = False
+        self._detach_root_listener()
+        self._transition.set_pulse_enabled(False)
+        target, _ = self._compute_target_state()
+        self._transition.snap_to(target)
+        self._stop_timer()
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._destroyed = True
+        self._mapped = False
+        self._detach_root_listener()
+        self._transition.set_pulse_enabled(False)
+        self._stop_timer()
+
+    def _paint_single_state(
+        self,
+        cr: Any,
+        width: int,
+        height: int,
+        state: str,
+        alpha: float,
+    ) -> None:
+        surf = self._cache.get_button_surface(state)
+        if surf is not None:
+            draw_nine_slice_surface(cr, surf, width, height, inset=self._inset, alpha=alpha)
+        else:
+            draw_win7_pushbutton_fallback(cr, width, height, state=state, alpha=alpha)
+
+    def paint_frame(
+        self,
+        cr: Any,
+        width: int,
+        height: int,
+        frame: TransitionFrame,
+    ) -> None:
+        """Composite `frame.prev_state` at `prev_alpha` and `frame.curr_state` at `curr_alpha`."""
+        if cr is None or width <= 0 or height <= 0:
+            return
+        if frame.prev_alpha <= 0.001 or frame.prev_state == frame.curr_state:
+            self._paint_single_state(cr, width, height, frame.curr_state, 1.0)
+            return
+
+        # True Win7 BeginBufferedAnimation dual-frame linear pixel alpha blend
+        has_group = (
+            hasattr(cr, "push_group")
+            and hasattr(cr, "pop_group_to_source")
+            and hasattr(cr, "set_operator")
+            and cairo is not None
+            and hasattr(cairo, "OPERATOR_ADD")
+            and hasattr(cairo, "OPERATOR_SOURCE")
+        )
+        if has_group:
+            cr.save()
+            cr.push_group()
+            cr.set_operator(cairo.OPERATOR_SOURCE)
+            self._paint_single_state(cr, width, height, frame.prev_state, frame.prev_alpha)
+            cr.set_operator(cairo.OPERATOR_ADD)
+            self._paint_single_state(cr, width, height, frame.curr_state, frame.curr_alpha)
+            cr.pop_group_to_source()
+            cr.paint()
+            cr.restore()
+        else:
+            self._paint_single_state(cr, width, height, frame.prev_state, frame.prev_alpha)
+            self._paint_single_state(cr, width, height, frame.curr_state, frame.curr_alpha)
+
+    def _on_draw(
+        self,
+        _area: Gtk.DrawingArea,
+        cr: Any,
+        width: int,
+        height: int,
+    ) -> None:
+        frame = self._transition.advance()
+        self.paint_frame(cr, width, height, frame)
+        if not frame.animating:
+            self._stop_timer()
+
+
+def attach_aero7_nine_slice_button(
+    button: Gtk.Button,
+    *,
+    sprite_cache: Aero7ThemeSpriteCache | None = None,
+    inset: int = 3,
+    clock_ms: Callable[[], float] | None = None,
+    initial_label: str | None = None,
+) -> Aero7NineSliceController | None:
+    """
+    Upgrade a standard `Gtk.Button` in-place with Win7 3px corner-locked 9-slice
+    rendering and dual-frame `BeginBufferedAnimation` cross-fade.
+    Never modifies window caption buttons (`.minimize`, `.maximize`, `.close`, `.aero7-cap-btn`).
+    """
+    if Aero7NineSliceController.is_excluded_button(button):
+        return None
+    existing = getattr(button, "_aero7_nine_slice_controller", None)
+    if isinstance(existing, Aero7NineSliceController):
+        return existing
+    return Aero7NineSliceController(
+        button,
+        sprite_cache=sprite_cache,
+        inset=inset,
+        clock_ms=clock_ms,
+        initial_label=initial_label,
+    )
+
+
+class Aero7NineSliceButton(Gtk.Button):
+    """
+    Win7 Aero PushButton (`Gtk.Button` subclass) with built-in 3px corner-locked
+    9-slice rendering and dual-frame `BeginBufferedAnimation` cross-fade.
+    Preserves full `Gtk.Button`, `DM_SETDEFID`, and `WM_UPDATEUISTATE` compatibility.
+    """
+
+    def __init__(
+        self,
+        label: str = "",
+        *,
+        button_class: str = "aero7-win7-btn",
+        sprite_cache: Aero7ThemeSpriteCache | None = None,
+        inset: int = 3,
+        clock_ms: Callable[[], float] | None = None,
+    ) -> None:
+        super().__init__()
+        if button_class:
+            base_add = getattr(super(), "add_css_class", None)
+            if callable(base_add):
+                base_add(button_class)
+        self._nine_slice_ctrl = attach_aero7_nine_slice_button(
+            self,
+            sprite_cache=sprite_cache,
+            inset=inset,
+            clock_ms=clock_ms,
+            initial_label=str(label),
+        )
+
+    @property
+    def nine_slice_controller(self) -> Aero7NineSliceController | None:
+        return self._nine_slice_ctrl
+
+    @property
+    def transition(self) -> UxThemeBufferedTransition | None:
+        return self._nine_slice_ctrl.transition if self._nine_slice_ctrl is not None else None
+
+    def set_label(self, label: str) -> None:
+        txt = str(label)
+        lbl = getattr(self, "_aero7_nine_slice_label", None)
+        if lbl is not None:
+            lbl.set_text(txt)
+            return
+        base_fn = getattr(super(), "set_label", None)
+        if callable(base_fn):
+            base_fn(txt)
+
+    def get_label(self) -> str:
+        lbl = getattr(self, "_aero7_nine_slice_label", None)
+        if lbl is not None and hasattr(lbl, "get_text"):
+            return str(lbl.get_text())
+        base_fn = getattr(super(), "get_label", None)
+        return str((base_fn() if callable(base_fn) else "") or "")
+
+    def add_css_class(self, css_class: str) -> None:
+        base_fn = getattr(super(), "add_css_class", None)
+        if callable(base_fn):
+            base_fn(css_class)
+        ctrl = getattr(self, "_nine_slice_ctrl", None)
+        if ctrl is not None and css_class in ("default", "suggested-action"):
+            ctrl.sync_widget_state()
+
+    def remove_css_class(self, css_class: str) -> None:
+        base_fn = getattr(super(), "remove_css_class", None)
+        if callable(base_fn):
+            base_fn(css_class)
+        ctrl = getattr(self, "_nine_slice_ctrl", None)
+        if ctrl is not None and css_class in ("default", "suggested-action"):
+            ctrl.sync_widget_state()
+
+    def set_sensitive(self, sensitive: bool) -> None:
+        base_fn = getattr(super(), "set_sensitive", None)
+        if callable(base_fn):
+            base_fn(sensitive)
+        ctrl = getattr(self, "_nine_slice_ctrl", None)
+        if ctrl is not None:
+            ctrl._on_sensitive_changed()
+
+
+# ---------------------------------------------------------------------------
+# GTK4 Win7 Scrollbar Stepper Wrapper (Aero7ScrolledWindow)
+# ---------------------------------------------------------------------------
+
+def should_show_scrollbar_rail(
+    policy: Any,
+    lower: float,
+    upper: float,
+    page_size: float,
+    *,
+    never_policy: Any = None,
+    always_policy: Any = None,
+) -> bool:
+    """
+    Determine whether a Win7 scrollbar rail (`▲/▼` or `◀/▶`) should be visible.
+    Respects `PolicyType.NEVER` (always hidden), `PolicyType.ALWAYS` (always shown),
+    and hides dynamically whenever `upper - lower <= page_size + 0.5`.
+    """
+    pol_never = never_policy if never_policy is not None else getattr(Gtk.PolicyType, "NEVER", None)
+    pol_always = always_policy if always_policy is not None else getattr(Gtk.PolicyType, "ALWAYS", None)
+    if pol_never is not None and policy == pol_never:
+        return False
+    if pol_always is not None and policy == pol_always:
+        return True
+    span = float(upper) - float(lower)
+    return span > (float(page_size) + 0.5)
+
+
+def compute_stepper_scroll_value(
+    value: float,
+    lower: float,
+    upper: float,
+    page_size: float,
+    step_increment: float | None,
+    direction: str,
+    *,
+    default_step: float = STEPPER_DEFAULT_INCREMENT,
+) -> float:
+    """
+    Compute the next clamped Win32 `WM_VSCROLL`/`WM_HSCROLL` adjustment value
+    for a single stepper click or auto-repeat tick, clamped to `[lower, upper - page_size]`.
+    """
+    lo = float(lower)
+    hi = max(lo, float(upper) - float(page_size))
+    step = float(step_increment) if (step_increment is not None and float(step_increment) > 0.0) else float(default_step)
+    d = str(direction or "down").strip().lower()
+    delta = -step if d in ("up", "left") else step
+    nxt = float(value) + delta
+    if nxt < lo:
+        return lo
+    if nxt > hi:
+        return hi
+    return nxt
+
+
+class _Aero7ScrollbarStepper(Gtk.DrawingArea):
+    """Authentic 17x17 Win7 scrollbar arrow stepper with 320ms/45ms press-and-hold repeat."""
+
+    def __init__(
+        self,
+        direction: str,
+        on_step: Callable[[str], Any],
+        *,
+        sprite_cache: Aero7ThemeSpriteCache | None = None,
+    ) -> None:
+        super().__init__()
+        self._direction = str(direction).strip().lower()
+        self._on_step = on_step
+        self._cache = sprite_cache if sprite_cache is not None else get_theme_sprite_cache()
+        self._hovered: bool = False
+        self._rail_hovered: bool = False
+        self._pressed: bool = False
+        self._enabled: bool = True
+        self._repeat_timer_id: int = 0
+        self._repeat_phase: str = "idle"
+
+        self.add_css_class("aero7-scroll-stepper")
+        self.add_css_class(f"aero7-scroll-stepper-{self._direction}")
+        self.set_content_width(SCROLLBAR_STEPPER_SIZE)
+        self.set_content_height(SCROLLBAR_STEPPER_SIZE)
+        self.set_size_request(SCROLLBAR_STEPPER_SIZE, SCROLLBAR_STEPPER_SIZE)
+        if hasattr(self, "set_focusable"):
+            try:
+                self.set_focusable(False)
+            except Exception:
+                pass
+        self.set_draw_func(self._on_draw)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self._on_enter)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.connect("pressed", self._on_pressed)
+        click.connect("released", self._on_released)
+        click.connect("stopped", self._on_released)
+        click.connect("unpaired-release", self._on_released)
+        self.add_controller(click)
+
+        for sig, cb in (("unmap", self._on_teardown), ("destroy", self._on_teardown)):
+            try:
+                self.connect(sig, cb)
+            except Exception:
+                pass
+
+    @property
+    def direction(self) -> str:
+        return self._direction
+
+    @property
+    def is_repeating(self) -> bool:
+        return self._repeat_timer_id != 0
+
+    def set_enabled(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self._enabled:
+            return
+        self._enabled = val
+        if not val:
+            self._pressed = False
+            self._cancel_repeat()
+        self.set_sensitive(val)
+        self.queue_draw()
+
+    def set_rail_hovered(self, hovered: bool) -> None:
+        val = bool(hovered)
+        if val != self._rail_hovered:
+            self._rail_hovered = val
+            self.queue_draw()
+
+    def current_visual_state(self) -> str:
+        if not self._enabled or self.get_sensitive() is False:
+            return "disabled"
+        if self._pressed:
+            return "pressed"
+        if self._hovered:
+            return "hover"
+        if self._rail_hovered:
+            return "trackhover"
+        return "normal"
+
+    def _cancel_repeat(self) -> None:
+        if self._repeat_timer_id:
+            try:
+                GLib.source_remove(self._repeat_timer_id)
+            except Exception:
+                pass
+            self._repeat_timer_id = 0
+        self._repeat_phase = "idle"
+
+    def _on_enter(self, *_args: Any) -> None:
+        self._hovered = True
+        self.queue_draw()
+
+    def _on_leave(self, *_args: Any) -> None:
+        self._hovered = False
+        if self._pressed:
+            self._pressed = False
+            self._cancel_repeat()
+        self.queue_draw()
+
+    def _on_pressed(self, *_args: Any) -> None:
+        if not self._enabled or self.get_sensitive() is False:
+            return
+        self._pressed = True
+        self.queue_draw()
+        self._on_step(self._direction)
+        self._cancel_repeat()
+        self._repeat_phase = "initial"
+        try:
+            tid = GLib.timeout_add(STEPPER_REPEAT_INITIAL_MS, self._on_initial_repeat)
+            self._repeat_timer_id = int(tid) if tid else 0
+        except Exception:
+            self._repeat_timer_id = 0
+
+    def _on_initial_repeat(self) -> bool:
+        self._repeat_timer_id = 0
+        if not self._pressed or not self._enabled:
+            self._repeat_phase = "idle"
+            return bool(getattr(GLib, "SOURCE_REMOVE", False))
+        self._on_step(self._direction)
+        self._repeat_phase = "repeat"
+        try:
+            tid = GLib.timeout_add(STEPPER_REPEAT_INTERVAL_MS, self._on_continuous_repeat)
+            self._repeat_timer_id = int(tid) if tid else 0
+        except Exception:
+            self._repeat_timer_id = 0
+        return bool(getattr(GLib, "SOURCE_REMOVE", False))
+
+    def _on_continuous_repeat(self) -> bool:
+        if not self._pressed or not self._enabled:
+            self._repeat_timer_id = 0
+            self._repeat_phase = "idle"
+            return bool(getattr(GLib, "SOURCE_REMOVE", False))
+        self._on_step(self._direction)
+        return bool(getattr(GLib, "SOURCE_CONTINUE", True))
+
+    def _on_released(self, *_args: Any) -> None:
+        self._pressed = False
+        self._cancel_repeat()
+        self.queue_draw()
+
+    def _on_teardown(self, *_args: Any) -> None:
+        self._hovered = False
+        self._rail_hovered = False
+        self._pressed = False
+        self._cancel_repeat()
+
+    def _on_draw(
+        self,
+        _area: Gtk.DrawingArea,
+        cr: Any,
+        width: int,
+        height: int,
+    ) -> None:
+        if cr is None or width <= 0 or height <= 0:
+            return
+        st = self.current_visual_state()
+        bg_surf = self._cache.get_scrollbar_arrow_bg_surface(self._direction, st)
+        if bg_surf is not None:
+            try:
+                bw = int(bg_surf.get_width())
+                bh = int(bg_surf.get_height())
+            except Exception:
+                bw, bh = 0, 0
+            if bw > 0 and bh > 0:
+                cr.save()
+                if bw != width or bh != height:
+                    cr.scale(width / float(bw), height / float(bh))
+                cr.set_source_surface(bg_surf, 0.0, 0.0)
+                cr.paint()
+                cr.restore()
+
+                glyph_st = "normal" if st == "trackhover" else st
+                glyph_surf = self._cache.get_scrollbar_arrow_glyph_surface(
+                    self._direction, glyph_st
+                )
+                if glyph_surf is not None:
+                    try:
+                        gw = int(glyph_surf.get_width())
+                        gh = int(glyph_surf.get_height())
+                    except Exception:
+                        gw, gh = 0, 0
+                    if gw > 0 and gh > 0:
+                        ox = float((width - gw) // 2)
+                        oy = float((height - gh) // 2)
+                        cr.save()
+                        cr.set_source_surface(glyph_surf, ox, oy)
+                        pat = cr.get_source() if hasattr(cr, "get_source") else None
+                        if pat is not None and cairo is not None and hasattr(pat, "set_filter"):
+                            filt = getattr(cairo, "FILTER_NEAREST", None)
+                            if filt is not None:
+                                try:
+                                    pat.set_filter(filt)
+                                except Exception:
+                                    pass
+                        cr.paint()
+                        cr.restore()
+                        return
+                _draw_win7_scrollbar_arrow_glyph(
+                    cr, float(width), float(height), self._direction, glyph_st
+                )
+                return
+
+        draw_win7_scrollbar_stepper_fallback(
+            cr, float(width), float(height), direction=self._direction, state=st
+        )
+
+
+class Aero7ScrolledWindow(Gtk.Box):
+    """
+    Drop-in GTK4 `Gtk.ScrolledWindow` wrapper adding authentic 17px Windows 7
+    scrollbar stepper buttons (`▲/▼` vertical rail, `◀/▶` horizontal rail) with
+    Win32 `WM_VSCROLL`/`WM_HSCROLL` 320ms/45ms press-and-hold auto-repeat and
+    automatic dynamic visibility whenever `upper <= page_size + 0.5`.
+    """
+
+    def __init__(
+        self,
+        *,
+        sprite_cache: Aero7ThemeSpriteCache | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add_css_class("aero7-scrolled-window")
+        self._cache = sprite_cache if sprite_cache is not None else get_theme_sprite_cache()
+        self._hpolicy: Any = Gtk.PolicyType.AUTOMATIC
+        self._vpolicy: Any = Gtk.PolicyType.AUTOMATIC
+        self._vadj_sigs: tuple[Any, list[int]] = (None, [])
+        self._hadj_sigs: tuple[Any, list[int]] = (None, [])
+
+        self._grid = Gtk.Grid()
+        self._grid.set_row_spacing(0)
+        self._grid.set_column_spacing(0)
+        self._grid.set_hexpand(True)
+        self._grid.set_vexpand(True)
+
+        self._scrolled = Gtk.ScrolledWindow()
+        self._scrolled.add_css_class("aero7-scrolled-inner")
+        self._scrolled.set_overlay_scrolling(False)
+        self._scrolled.set_hexpand(True)
+        self._scrolled.set_vexpand(True)
+
+        self._fallback_vadj: Any = None
+        self._fallback_hadj: Any = None
+        vadj = self._ensure_adjustment("v")
+        hadj = self._ensure_adjustment("h")
+
+        # Vertical 17px Win7 scrollbar rail: ▲ + Gtk.Scrollbar + ▼
+        self._v_rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._v_rail.add_css_class("aero7-scroll-rail-v")
+        self._v_rail.set_vexpand(True)
+        self._v_rail.set_hexpand(False)
+
+        self.btn_up = _Aero7ScrollbarStepper("up", self.step_scroll, sprite_cache=self._cache)
+        self._v_scrollbar = Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL)
+        self._v_scrollbar.add_css_class("aero7-scroll-bar-v")
+        self._v_scrollbar.set_vexpand(True)
+        if vadj is not None and hasattr(self._v_scrollbar, "set_adjustment"):
+            try:
+                self._v_scrollbar.set_adjustment(vadj)
+            except Exception:
+                pass
+        self.btn_down = _Aero7ScrollbarStepper("down", self.step_scroll, sprite_cache=self._cache)
+
+        self._v_rail.append(self.btn_up)
+        self._v_rail.append(self._v_scrollbar)
+        self._v_rail.append(self.btn_down)
+
+        v_motion = Gtk.EventControllerMotion()
+        v_motion.connect("enter", lambda *_a: self._set_v_rail_hover(True))
+        v_motion.connect("leave", lambda *_a: self._set_v_rail_hover(False))
+        self._v_rail.add_controller(v_motion)
+
+        # Horizontal 17px Win7 scrollbar rail: ◀ + Gtk.Scrollbar + ▶
+        self._h_rail = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self._h_rail.add_css_class("aero7-scroll-rail-h")
+        self._h_rail.set_hexpand(True)
+        self._h_rail.set_vexpand(False)
+
+        self.btn_left = _Aero7ScrollbarStepper("left", self.step_scroll, sprite_cache=self._cache)
+        self._h_scrollbar = Gtk.Scrollbar(orientation=Gtk.Orientation.HORIZONTAL)
+        self._h_scrollbar.add_css_class("aero7-scroll-bar-h")
+        self._h_scrollbar.set_hexpand(True)
+        if hadj is not None and hasattr(self._h_scrollbar, "set_adjustment"):
+            try:
+                self._h_scrollbar.set_adjustment(hadj)
+            except Exception:
+                pass
+        self.btn_right = _Aero7ScrollbarStepper("right", self.step_scroll, sprite_cache=self._cache)
+
+        self._h_rail.append(self.btn_left)
+        self._h_rail.append(self._h_scrollbar)
+        self._h_rail.append(self.btn_right)
+
+        h_motion = Gtk.EventControllerMotion()
+        h_motion.connect("enter", lambda *_a: self._set_h_rail_hover(True))
+        h_motion.connect("leave", lambda *_a: self._set_h_rail_hover(False))
+        self._h_rail.add_controller(h_motion)
+
+        # Bottom-right 17x17 Win7 scrollbar junction corner
+        self._corner = Gtk.Box()
+        self._corner.add_css_class("aero7-scroll-corner")
+        self._corner.set_size_request(SCROLLBAR_STEPPER_SIZE, SCROLLBAR_STEPPER_SIZE)
+
+        self._grid.attach(self._scrolled, 0, 0, 1, 1)
+        self._grid.attach(self._v_rail, 1, 0, 1, 1)
+        self._grid.attach(self._h_rail, 0, 1, 1, 1)
+        self._grid.attach(self._corner, 1, 1, 1, 1)
+        self.append(self._grid)
+
+        self._apply_inner_policy()
+        self._bind_adjustment("v", vadj)
+        self._bind_adjustment("h", hadj)
+
+        for sig, cb in (
+            ("notify::vadjustment", self._on_vadj_replaced),
+            ("notify::hadjustment", self._on_hadj_replaced),
+        ):
+            try:
+                self._scrolled.connect(sig, cb)
+            except Exception:
+                pass
+        try:
+            self.connect("destroy", self._on_destroy)
+        except Exception:
+            pass
+
+        self.sync_steppers()
+
+    def _ensure_adjustment(self, axis: str) -> Any:
+        getter = "get_vadjustment" if axis == "v" else "get_hadjustment"
+        setter = "set_vadjustment" if axis == "v" else "set_hadjustment"
+        adj = None
+        try:
+            adj = getattr(self._scrolled, getter)()
+        except Exception:
+            adj = None
+        if adj is not None:
+            return adj
+        fallback_attr = "_fallback_vadj" if axis == "v" else "_fallback_hadj"
+        existing = getattr(self, fallback_attr, None)
+        if existing is not None:
+            return existing
+        try:
+            adj = Gtk.Adjustment(
+                value=0.0,
+                lower=0.0,
+                upper=0.0,
+                step_increment=STEPPER_DEFAULT_INCREMENT,
+                page_increment=100.0,
+                page_size=0.0,
+            )
+        except Exception:
+            try:
+                adj = Gtk.Adjustment(0.0, 0.0, 0.0)
+            except Exception:
+                adj = None
+        setattr(self, fallback_attr, adj)
+        if adj is not None and hasattr(self._scrolled, setter):
+            try:
+                getattr(self._scrolled, setter)(adj)
+            except Exception:
+                pass
+        return adj
+
+    def _unbind_adjustment(self, axis: str) -> None:
+        attr = "_vadj_sigs" if axis == "v" else "_hadj_sigs"
+        old_adj, sig_ids = getattr(self, attr)
+        if old_adj is not None:
+            for sid in sig_ids:
+                try:
+                    old_adj.disconnect(sid)
+                except Exception:
+                    pass
+        setattr(self, attr, (None, []))
+
+    def _bind_adjustment(self, axis: str, adj: Any) -> None:
+        self._unbind_adjustment(axis)
+        if adj is None:
+            return
+        sig_ids: list[int] = []
+        for sig in ("changed", "value-changed"):
+            try:
+                sid = adj.connect(sig, lambda *_a: self.sync_steppers())
+                if sid:
+                    sig_ids.append(int(sid))
+            except Exception:
+                pass
+        attr = "_vadj_sigs" if axis == "v" else "_hadj_sigs"
+        setattr(self, attr, (adj, sig_ids))
+        sb = self._v_scrollbar if axis == "v" else self._h_scrollbar
+        if hasattr(sb, "set_adjustment"):
+            try:
+                sb.set_adjustment(adj)
+            except Exception:
+                pass
+
+    def _on_vadj_replaced(self, *_args: Any) -> None:
+        self._bind_adjustment("v", self.get_vadjustment())
+        self.sync_steppers()
+
+    def _on_hadj_replaced(self, *_args: Any) -> None:
+        self._bind_adjustment("h", self.get_hadjustment())
+        self.sync_steppers()
+
+    def _set_v_rail_hover(self, hovered: bool) -> None:
+        self.btn_up.set_rail_hovered(hovered)
+        self.btn_down.set_rail_hovered(hovered)
+
+    def _set_h_rail_hover(self, hovered: bool) -> None:
+        self.btn_left.set_rail_hovered(hovered)
+        self.btn_right.set_rail_hovered(hovered)
+
+    def _apply_inner_policy(self) -> None:
+        pol_never = Gtk.PolicyType.NEVER
+        pol_ext = getattr(Gtk.PolicyType, "EXTERNAL", Gtk.PolicyType.AUTOMATIC)
+        inner_h = pol_never if self._hpolicy == pol_never else pol_ext
+        inner_v = pol_never if self._vpolicy == pol_never else pol_ext
+        try:
+            self._scrolled.set_policy(inner_h, inner_v)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _read_adj_bounds(adj: Any) -> tuple[float, float, float, float, float]:
+        if adj is None:
+            return (0.0, 0.0, 0.0, 0.0, STEPPER_DEFAULT_INCREMENT)
+
+        def _f(name: str, default: float) -> float:
+            fn = getattr(adj, name, None)
+            if callable(fn):
+                try:
+                    val = fn()
+                    if val is not None:
+                        return float(val)
+                except Exception:
+                    pass
+            return default
+
+        return (
+            _f("get_value", 0.0),
+            _f("get_lower", 0.0),
+            _f("get_upper", 0.0),
+            _f("get_page_size", 0.0),
+            _f("get_step_increment", STEPPER_DEFAULT_INCREMENT),
+        )
+
+    def sync_steppers(self) -> tuple[bool, bool]:
+        """Recompute and apply vertical/horizontal stepper rail visibility. Returns `(v_vis, h_vis)`."""
+        _vv, v_lo, v_hi, v_pg, _v_step = self._read_adj_bounds(self.get_vadjustment())
+        _hv, h_lo, h_hi, h_pg, _h_step = self._read_adj_bounds(self.get_hadjustment())
+
+        v_vis = should_show_scrollbar_rail(self._vpolicy, v_lo, v_hi, v_pg)
+        h_vis = should_show_scrollbar_rail(self._hpolicy, h_lo, h_hi, h_pg)
+        v_scrollable = (v_hi - v_lo) > (v_pg + 0.5)
+        h_scrollable = (h_hi - h_lo) > (h_pg + 0.5)
+
+        self._v_rail.set_visible(v_vis)
+        self._h_rail.set_visible(h_vis)
+        self._corner.set_visible(v_vis and h_vis)
+        self.btn_up.set_enabled(v_vis and v_scrollable)
+        self.btn_down.set_enabled(v_vis and v_scrollable)
+        self.btn_left.set_enabled(h_vis and h_scrollable)
+        self.btn_right.set_enabled(h_vis and h_scrollable)
+        return (v_vis, h_vis)
+
+    def step_scroll(self, direction: str) -> float:
+        """Execute a single Win32 `WM_VSCROLL`/`WM_HSCROLL` step along `direction`."""
+        d = str(direction).strip().lower()
+        adj = self.get_vadjustment() if d in ("up", "down") else self.get_hadjustment()
+        if adj is None:
+            return 0.0
+        val, lo, hi, pg, step_inc = self._read_adj_bounds(adj)
+        nxt = compute_stepper_scroll_value(val, lo, hi, pg, step_inc, d)
+        try:
+            adj.set_value(nxt)
+        except Exception:
+            pass
+        return nxt
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._unbind_adjustment("v")
+        self._unbind_adjustment("h")
+        for btn in (self.btn_up, self.btn_down, self.btn_left, self.btn_right):
+            btn._on_teardown()
+
+    # -- Full drop-in Gtk.ScrolledWindow proxy API --
+
+    @property
+    def scrolled_window(self) -> Gtk.ScrolledWindow:
+        return self._scrolled
+
+    def set_child(self, child: Gtk.Widget | None) -> None:
+        self._scrolled.set_child(child)
+        self.sync_steppers()
+
+    def get_child(self) -> Gtk.Widget | None:
+        return self._scrolled.get_child()
+
+    def get_vadjustment(self) -> Any:
+        adj = None
+        try:
+            adj = self._scrolled.get_vadjustment()
+        except Exception:
+            adj = None
+        return adj if adj is not None else self._fallback_vadj
+
+    def get_hadjustment(self) -> Any:
+        adj = None
+        try:
+            adj = self._scrolled.get_hadjustment()
+        except Exception:
+            adj = None
+        return adj if adj is not None else self._fallback_hadj
+
+    def set_policy(self, hscrollbar_policy: Any, vscrollbar_policy: Any) -> None:
+        self._hpolicy = hscrollbar_policy
+        self._vpolicy = vscrollbar_policy
+        self._apply_inner_policy()
+        self.sync_steppers()
+
+    def get_policy(self) -> tuple[Any, Any]:
+        return (self._hpolicy, self._vpolicy)
+
+    def set_min_content_height(self, height: int) -> None:
+        self._scrolled.set_min_content_height(int(height))
+
+    def set_min_content_width(self, width: int) -> None:
+        self._scrolled.set_min_content_width(int(width))
+
+    def set_max_content_height(self, height: int) -> None:
+        self._scrolled.set_max_content_height(int(height))
+
+    def set_max_content_width(self, width: int) -> None:
+        self._scrolled.set_max_content_width(int(width))
+
+    def set_propagate_natural_height(self, propagate: bool) -> None:
+        self._scrolled.set_propagate_natural_height(bool(propagate))
+
+    def set_propagate_natural_width(self, propagate: bool) -> None:
+        self._scrolled.set_propagate_natural_width(bool(propagate))
+
+    def set_vexpand(self, expand: bool) -> None:
+        val = bool(expand)
+        base_fn = getattr(super(), "set_vexpand", None)
+        if callable(base_fn):
+            base_fn(val)
+        self._grid.set_vexpand(val)
+        self._scrolled.set_vexpand(val)
+
+    def set_hexpand(self, expand: bool) -> None:
+        val = bool(expand)
+        base_fn = getattr(super(), "set_hexpand", None)
+        if callable(base_fn):
+            base_fn(val)
+        self._grid.set_hexpand(val)
+        self._scrolled.set_hexpand(val)
+
+    def set_overlay_scrolling(self, overlay_scrolling: bool) -> None:
+        self._scrolled.set_overlay_scrolling(bool(overlay_scrolling))
+
+
 # Complete reverse re-export if aero7_controls was imported before aero7_window finished
-if not hasattr(_a7w, "parse_mnemonic_label"):
-    _a7w.parse_mnemonic_label = parse_mnemonic_label
-if not hasattr(_a7w, "UiStateMnemonicController"):
-    _a7w.UiStateMnemonicController = UiStateMnemonicController
-if not hasattr(_a7w, "Win32SplitButton"):
-    _a7w.Win32SplitButton = Win32SplitButton
-if not hasattr(_a7w, "Win32ComboBox"):
-    _a7w.Win32ComboBox = Win32ComboBox
-if not hasattr(_a7w, "Win32MenuBarController"):
-    _a7w.Win32MenuBarController = Win32MenuBarController
+for _export_name, _export_val in (
+    ("parse_mnemonic_label", parse_mnemonic_label),
+    ("UiStateMnemonicController", UiStateMnemonicController),
+    ("Win32SplitButton", Win32SplitButton),
+    ("Win32ComboBox", Win32ComboBox),
+    ("Win32MenuBarController", Win32MenuBarController),
+    ("PUSHBUTTON_STATES", PUSHBUTTON_STATES),
+    ("SCROLLBAR_DIRECTIONS", SCROLLBAR_DIRECTIONS),
+    ("SCROLLBAR_STEPPER_SIZE", SCROLLBAR_STEPPER_SIZE),
+    ("STEPPER_REPEAT_INITIAL_MS", STEPPER_REPEAT_INITIAL_MS),
+    ("STEPPER_REPEAT_INTERVAL_MS", STEPPER_REPEAT_INTERVAL_MS),
+    ("STEPPER_DEFAULT_INCREMENT", STEPPER_DEFAULT_INCREMENT),
+    ("UXTHEME_PUSHBUTTON_TRANSITIONS_MS", UXTHEME_PUSHBUTTON_TRANSITIONS_MS),
+    ("NineSlicePatch", NineSlicePatch),
+    ("TransitionFrame", TransitionFrame),
+    ("default_msstyles_search_dirs", default_msstyles_search_dirs),
+    ("Aero7ThemeSpriteCache", Aero7ThemeSpriteCache),
+    ("get_theme_sprite_cache", get_theme_sprite_cache),
+    ("compute_nine_slice_rects", compute_nine_slice_rects),
+    ("draw_nine_slice_surface", draw_nine_slice_surface),
+    ("draw_win7_pushbutton_fallback", draw_win7_pushbutton_fallback),
+    ("draw_win7_scrollbar_stepper_fallback", draw_win7_scrollbar_stepper_fallback),
+    ("lookup_pushbutton_transition_ms", lookup_pushbutton_transition_ms),
+    ("UxThemeBufferedTransition", UxThemeBufferedTransition),
+    ("Aero7NineSliceController", Aero7NineSliceController),
+    ("attach_aero7_nine_slice_button", attach_aero7_nine_slice_button),
+    ("Aero7NineSliceButton", Aero7NineSliceButton),
+    ("should_show_scrollbar_rail", should_show_scrollbar_rail),
+    ("compute_stepper_scroll_value", compute_stepper_scroll_value),
+    ("Aero7ScrolledWindow", Aero7ScrolledWindow),
+):
+    if not hasattr(_a7w, _export_name):
+        setattr(_a7w, _export_name, _export_val)
