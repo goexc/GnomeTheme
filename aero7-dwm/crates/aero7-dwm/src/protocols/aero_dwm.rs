@@ -9,9 +9,13 @@ use aero7_dwm_protocol::{
         aero_dwm_surface_v1::{self, AeroDwmSurfaceV1},
     },
 };
-use smithay::reexports::wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-    protocol::wl_surface::WlSurface,
+use smithay::{
+    reexports::wayland_server::{
+        Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+        protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Rectangle},
+    wayland::compositor::{RectangleKind, get_region_attributes},
 };
 use tracing::{debug, info};
 
@@ -135,11 +139,32 @@ impl Dispatch<AeroDwmSurfaceV1, WlSurface> for Aero7DwmState {
                     "aero_dwm_v1::extend_frame_into_client_area applied"
                 );
             }
-            aero_dwm_surface_v1::Request::SetBlurBehind { enable, region: _ } => {
-                state.set_surface_blur_behind(surface, enable != 0);
+            aero_dwm_surface_v1::Request::SetBlurBehind { enable, region } => {
+                let rects: Vec<Rectangle<i32, Logical>> = if enable != 0 {
+                    region
+                        .as_ref()
+                        .map(|reg| {
+                            get_region_attributes(reg)
+                                .rects
+                                .into_iter()
+                                .filter_map(|(kind, rect)| {
+                                    (matches!(kind, RectangleKind::Add)
+                                        && rect.size.w > 0
+                                        && rect.size.h > 0)
+                                        .then_some(rect)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let rect_count = rects.len();
+                state.set_surface_blur_behind(surface, enable != 0, rects);
                 info!(
                     surface_id = ?surface.id(),
                     enable = enable != 0,
+                    region_rects = rect_count,
                     "aero_dwm_v1::set_blur_behind applied"
                 );
             }
@@ -184,7 +209,7 @@ impl Dispatch<AeroDwmSurfaceV1, WlSurface> for Aero7DwmState {
             }
             aero_dwm_surface_v1::Request::Destroy => {
                 state.set_surface_extended_frame(surface, ExtendedFrameMargins::default());
-                state.set_surface_blur_behind(surface, false);
+                state.set_surface_blur_behind(surface, false, Vec::new());
             }
             _ => {}
         }

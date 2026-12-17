@@ -14,10 +14,11 @@ use smithay::{
 };
 
 use crate::shell::{
-    atlas::load_atlas_sprite,
+    atlas::{load_atlas_sprite, load_atlas_sprite_native},
     cairo_util::{
-        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_pango_aligned,
-        draw_pango_text, path_rounded_rect, render_to_memory_buffer,
+        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_nine_slice,
+        draw_nine_slice_subrect, draw_pango_aligned, draw_pango_text, path_rounded_rect,
+        render_to_memory_buffer,
     },
     desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DESKTOP_CTX_ITEMS, DesktopContextMenu},
     i18n::{Lang, t},
@@ -185,8 +186,41 @@ impl ShellUiCache {
         } else {
             (-1, -1)
         };
+        let show_desktop_hovered = if vertical {
+            pointer.x >= bar_x as f64
+                && pointer.x <= (bar_x + w) as f64
+                && pointer.y >= (bar_y + h - 15) as f64
+                && pointer.y <= (bar_y + h) as f64
+        } else {
+            pointer.x >= (bar_x + w - 15) as f64
+                && pointer.x <= (bar_x + w) as f64
+                && pointer.y >= bar_y as f64
+                && pointer.y <= (bar_y + h) as f64
+        };
+        let chev_hovered = !vertical
+            && pointer.y >= bar_y as f64
+            && pointer.y <= (bar_y + h) as f64
+            && {
+                let clock_x0 = (w - 108).max(160) as f64;
+                let chev_cx = clock_x0 - 103.0;
+                let lx = pointer.x - bar_x as f64;
+                (lx - chev_cx).abs() <= 13.0
+            };
+        let has_indeterminate = groups
+            .iter()
+            .any(|g| g.progress.kind == TaskbarProgressKind::Indeterminate);
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        // 30fps phase bucket (~33ms) ONLY active when an Indeterminate progress bar is visible.
+        let indet_phase = if has_indeterminate {
+            (now_ms / 33) % 45
+        } else {
+            0
+        };
         let mut sig = format!(
-            "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|",
+            "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|",
             w,
             h,
             vertical as u8,
@@ -200,12 +234,15 @@ impl ShellUiCache {
             tray.battery_pct,
             tray.sni_count,
             tray.unread_notifications,
+            show_desktop_hovered as u8,
+            chev_hovered as u8,
+            indet_phase,
             hov_ptr_q,
         );
         for g in groups {
             let ha = tile_hover_alpha.get(&g.group_id).copied().unwrap_or(0.0);
             sig.push_str(&format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{:.2}:{}|",
+                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{}:{}:{:.2}:{}|",
                 g.rect.loc.x,
                 g.rect.loc.y,
                 g.rect.size.w,
@@ -214,7 +251,10 @@ impl ShellUiCache {
                 g.hovered as u8,
                 g.minimized_all as u8,
                 g.demands_attention as u8,
+                g.progress.kind as u8,
                 g.progress.fraction,
+                g.overlay_badge_count,
+                g.overlay_icon_name.as_deref().unwrap_or(""),
                 ha,
                 g.label
             ));
@@ -224,6 +264,17 @@ impl ShellUiCache {
         }
 
         let small = settings.small_icons;
+        let tile_strip = load_atlas_sprite_native("taskbar_tile_strip");
+        let show_desktop_sp = load_atlas_sprite_native(if show_desktop_hovered {
+            "show-desktop-hover"
+        } else {
+            "show-desktop-normal"
+        });
+        let chev_sp = load_atlas_sprite_native(if chev_hovered {
+            "tray-chevron-hover"
+        } else {
+            "tray-chevron-normal"
+        });
 
         self.bar_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             for g in groups {
@@ -274,23 +325,63 @@ impl ShellUiCache {
                         bw
                     };
 
-                    // Tile fill color: orange attention flash / active sapphire glow / smooth hover blend
-                    let (fr, fg, fb, fa) = if g.demands_attention {
-                        (0.98, 0.52, 0.12, 0.78)
-                    } else if g.active {
-                        (0.76, 0.90, 1.0, 0.44 + ha * 0.10)
-                    } else if g.minimized_all {
-                        (0.32, 0.44, 0.58, 0.18 + ha * 0.16)
-                    } else {
-                        (0.55, 0.72, 0.88, 0.24 + ha * 0.14)
-                    };
+                    // Phase 2 B.3: 9-slice real Win7 `taskbar_tile_strip.png` (`aero.msstyles:IMAGE/1014`, 10 vertical frames of 60x40)
+                    // with automatic procedural fallback when BYOA atlas is absent.
+                    let mut drew_atlas_tile = false;
+                    if let Some(ref strip) = tile_strip {
+                        let frame_h = strip.h / 10;
+                        if frame_h >= 16 && strip.w >= 16 {
+                            let frame_idx = if g.demands_attention {
+                                6
+                            } else if g.active {
+                                if ha > 0.35 { 4 } else { 3 }
+                            } else if g.minimized_all {
+                                if ha > 0.35 { 1 } else { 9 }
+                            } else if ha > 0.35 {
+                                1
+                            } else {
+                                0
+                            };
+                            draw_nine_slice_subrect(
+                                f,
+                                cr,
+                                strip.w,
+                                strip.h,
+                                &strip.argb,
+                                0,
+                                frame_idx * frame_h,
+                                strip.w,
+                                frame_h,
+                                bx,
+                                by,
+                                tile_w,
+                                bh,
+                                [6, 6, 6, 6],
+                                0.96,
+                            );
+                            drew_atlas_tile = true;
+                        }
+                    }
 
-                    path_rounded_rect(f, cr, bx, by, tile_w, bh, 3.0);
-                    (f.set_rgba)(cr, fr, fg, fb, fa);
-                    (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.92, 0.97, 1.0, if g.active { 0.84 } else { 0.54 + ha * 0.28 });
-                    (f.set_lw)(cr, 1.1);
-                    (f.stroke)(cr);
+                    if !drew_atlas_tile {
+                        // Tile fill color: orange attention flash / active sapphire glow / smooth hover blend
+                        let (fr, fg, fb, fa) = if g.demands_attention {
+                            (0.98, 0.52, 0.12, 0.78)
+                        } else if g.active {
+                            (0.76, 0.90, 1.0, 0.44 + ha * 0.10)
+                        } else if g.minimized_all {
+                            (0.32, 0.44, 0.58, 0.18 + ha * 0.16)
+                        } else {
+                            (0.55, 0.72, 0.88, 0.24 + ha * 0.14)
+                        };
+
+                        path_rounded_rect(f, cr, bx, by, tile_w, bh, 3.0);
+                        (f.set_rgba)(cr, fr, fg, fb, fa);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.92, 0.97, 1.0, if g.active { 0.84 } else { 0.54 + ha * 0.28 });
+                        (f.set_lw)(cr, 1.1);
+                        (f.stroke)(cr);
+                    }
 
                     // TB2-05 + TB2-07: Cursor-following multi-ring radial Hot-Track spotlight colored by live dominant RGB!
                     if ha > 0.01 && !g.demands_attention {
@@ -317,27 +408,46 @@ impl ShellUiCache {
                         (f.restore)(cr);
                     }
 
-                    // Top glossy half-specular highlight
-                    path_rounded_rect(f, cr, bx + 1.5, by + 1.5, tile_w - 3.0, bh * 0.44, 2.0);
-                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, if g.active { 0.28 } else { 0.14 + ha * 0.10 });
-                    (f.fill)(cr);
+                    if !drew_atlas_tile {
+                        // Top glossy half-specular highlight (procedural fallback only; strip already carries specular)
+                        path_rounded_rect(f, cr, bx + 1.5, by + 1.5, tile_w - 3.0, bh * 0.44, 2.0);
+                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, if g.active { 0.28 } else { 0.14 + ha * 0.10 });
+                        (f.fill)(cr);
+                    }
 
-                    // Taskbar Progress Bar overlay (TB2-19: Win7 green / amber paused / red error / indeterminate pulse)
+                    // Taskbar Progress Bar overlay (TB2-19: Win7 green / amber paused / red error / animated indeterminate shimmer)
                     if g.progress.kind != TaskbarProgressKind::None {
-                        let frac = if g.progress.kind == TaskbarProgressKind::Indeterminate {
-                            0.55
-                        } else {
-                            g.progress.fraction.clamp(0.05, 1.0) as f64
-                        };
                         let (pr, pg, pb) = match g.progress.kind {
                             TaskbarProgressKind::Normal | TaskbarProgressKind::Indeterminate => (0.16, 0.82, 0.28),
                             TaskbarProgressKind::Paused => (0.94, 0.76, 0.14),
                             TaskbarProgressKind::Error => (0.92, 0.22, 0.18),
                             TaskbarProgressKind::None => (0.0, 0.0, 0.0),
                         };
-                        path_rounded_rect(f, cr, bx + 2.0, by + 2.0, (tile_w - 4.0) * frac, bh - 4.0, 2.0);
-                        (f.set_rgba)(cr, pr, pg, pb, 0.48);
-                        (f.fill)(cr);
+                        if g.progress.kind == TaskbarProgressKind::Indeterminate {
+                            // Animated Win7 green sweeping shimmer band across tile interior
+                            let t = ((now_ms % 1500) as f64) / 1500.0;
+                            let inner_w = (tile_w - 4.0).max(8.0);
+                            let band_w = (inner_w * 0.42).max(12.0);
+                            let sx = bx + 2.0 - band_w + t * (inner_w + band_w);
+                            (f.save)(cr);
+                            path_rounded_rect(f, cr, bx + 2.0, by + 2.0, inner_w, bh - 4.0, 2.0);
+                            (f.clip)(cr);
+                            (f.set_rgba)(cr, pr, pg, pb, 0.22);
+                            (f.rect)(cr, bx + 2.0, by + 2.0, inner_w, bh - 4.0);
+                            (f.fill)(cr);
+                            path_rounded_rect(f, cr, sx, by + 2.0, band_w, bh - 4.0, 2.0);
+                            (f.set_rgba)(cr, pr, pg, pb, 0.54);
+                            (f.fill)(cr);
+                            path_rounded_rect(f, cr, sx + band_w * 0.25, by + 2.0, band_w * 0.5, bh - 4.0, 2.0);
+                            (f.set_rgba)(cr, 0.64, 1.0, 0.70, 0.42);
+                            (f.fill)(cr);
+                            (f.restore)(cr);
+                        } else {
+                            let frac = g.progress.fraction.clamp(0.05, 1.0) as f64;
+                            path_rounded_rect(f, cr, bx + 2.0, by + 2.0, (tile_w - 4.0) * frac, bh - 4.0, 2.0);
+                            (f.set_rgba)(cr, pr, pg, pb, 0.48);
+                            (f.fill)(cr);
+                        }
                     }
                 } else {
                     // M17.3 + TB2-05/06/07: Pinned Unrunning Tile — cursor-following dominant-color Hot-Track + subtle vertical etched side lines (zero 4-sided box!)
@@ -495,8 +605,22 @@ impl ShellUiCache {
             let pwr_cx = net_cx - 30.0;
             let chev_cx = pwr_cx - 28.0;
 
-            // 1. Overflow chevron `^` + subtle SNI count dot
-            if let Some(sp) = load_atlas_sprite("tray_chevron", 20, 20) {
+            // 1. Overflow chevron `^` + subtle SNI count dot (real Win7 `tray-chevron-*.png` when present)
+            if let Some(ref sp) = chev_sp {
+                draw_nine_slice(
+                    f,
+                    cr,
+                    sp.w,
+                    sp.h,
+                    &sp.argb,
+                    chev_cx - 12.0,
+                    cy - 12.0,
+                    24.0,
+                    24.0,
+                    [4, 4, 4, 4],
+                    0.96,
+                );
+            } else if let Some(sp) = load_atlas_sprite("tray_chevron", 20, 20) {
                 draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, chev_cx - 10.0, cy - 10.0, 20.0, 20.0, 0.96);
             } else {
                 (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.90);
@@ -606,6 +730,31 @@ impl ShellUiCache {
                 draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9", clock_x0, 5.0, 88, 1);
                 draw_glass_text(f, cr, &d_line, "Segoe UI, Sans 8.5", clock_x0, 24.0, 88, 1);
             }
+
+            // 6. Phase 2 B.3: Real Win7 9-slice Show Desktop button (`show-desktop-{normal,hover}.png`, 17x40)
+            let sd_x = (w - 15).max(0) as f64;
+            if let Some(ref sd) = show_desktop_sp {
+                draw_nine_slice(
+                    f,
+                    cr,
+                    sd.w,
+                    sd.h,
+                    &sd.argb,
+                    sd_x,
+                    0.0,
+                    15.0,
+                    h as f64,
+                    [4, 4, 6, 6],
+                    0.96,
+                );
+            } else if show_desktop_hovered {
+                (f.rect)(cr, sd_x + 0.5, 1.0, 14.0, (h - 2) as f64);
+                (f.set_rgba)(cr, 0.84, 0.94, 1.0, 0.28);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.78);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
+            }
         });
 
         self.last_bar_sig = sig;
@@ -636,6 +785,10 @@ impl ShellUiCache {
         let w = layout.bar_rect.size.w;
         let h = layout.bar_rect.size.h;
 
+        let peek_hover_sp = load_atlas_sprite_native("peek-card-hover");
+        let peek_close_norm = load_atlas_sprite_native("peek-close-normal");
+        let peek_close_hov = load_atlas_sprite_native("peek-close-hover");
+
         self.peek_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             for c in &layout.cards {
                 let lx = (c.card_rect.loc.x - bx) as f64;
@@ -644,12 +797,16 @@ impl ShellUiCache {
                 let ch = c.card_rect.size.h as f64;
 
                 if c.hovered {
-                    path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
-                    (f.set_rgba)(cr, 0.72, 0.90, 1.0, 0.24);
-                    (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.92, 0.98, 1.0, 0.82);
-                    (f.set_lw)(cr, 1.2);
-                    (f.stroke)(cr);
+                    if let Some(ref sp) = peek_hover_sp {
+                        draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, lx, ly, cw, ch, [8, 8, 8, 8], 0.96);
+                    } else {
+                        path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
+                        (f.set_rgba)(cr, 0.72, 0.90, 1.0, 0.24);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.92, 0.98, 1.0, 0.82);
+                        (f.set_lw)(cr, 1.2);
+                        (f.stroke)(cr);
+                    }
                 }
 
                 // Title
@@ -664,26 +821,44 @@ impl ShellUiCache {
                     0,
                 );
 
-                // Crimson Win7 close button `x`
+                // Crimson Win7 close button `x` (real `peek-close-{normal,hover}.png` when present)
                 let clx = (c.close_rect.loc.x - bx) as f64;
                 let cly = (c.close_rect.loc.y - by) as f64;
-                path_rounded_rect(f, cr, clx, cly, 18.0, 18.0, 3.0);
-                if c.close_hovered {
-                    (f.set_rgba)(cr, 0.96, 0.24, 0.16, 0.96);
+                let close_sp = if c.close_hovered {
+                    peek_close_hov.as_ref().or(peek_close_norm.as_ref())
                 } else {
-                    (f.set_rgba)(cr, 0.78, 0.20, 0.16, 0.76);
+                    peek_close_norm.as_ref()
+                };
+                if let Some(sp) = close_sp {
+                    let dw = 18.0;
+                    let dh = 18.0;
+                    if c.close_hovered {
+                        path_rounded_rect(f, cr, clx, cly, dw, dh, 3.0);
+                        (f.set_rgba)(cr, 0.94, 0.24, 0.16, 0.92);
+                        (f.fill)(cr);
+                    }
+                    let gx = clx + (dw - sp.w as f64) * 0.5;
+                    let gy = cly + (dh - sp.h as f64) * 0.5;
+                    draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, gx, gy, sp.w as f64, sp.h as f64, 0.98);
+                } else {
+                    path_rounded_rect(f, cr, clx, cly, 18.0, 18.0, 3.0);
+                    if c.close_hovered {
+                        (f.set_rgba)(cr, 0.96, 0.24, 0.16, 0.96);
+                    } else {
+                        (f.set_rgba)(cr, 0.78, 0.20, 0.16, 0.76);
+                    }
+                    (f.fill_preserve)(cr);
+                    (f.set_rgba)(cr, 1.0, 0.95, 0.95, 0.78);
+                    (f.set_lw)(cr, 1.0);
+                    (f.stroke)(cr);
+                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
+                    (f.set_lw)(cr, 1.8);
+                    (f.move_to)(cr, clx + 5.0, cly + 5.0);
+                    (f.line_to)(cr, clx + 13.0, cly + 13.0);
+                    (f.move_to)(cr, clx + 13.0, cly + 5.0);
+                    (f.line_to)(cr, clx + 5.0, cly + 13.0);
+                    (f.stroke)(cr);
                 }
-                (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 1.0, 0.95, 0.95, 0.78);
-                (f.set_lw)(cr, 1.0);
-                (f.stroke)(cr);
-                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
-                (f.set_lw)(cr, 1.8);
-                (f.move_to)(cr, clx + 5.0, cly + 5.0);
-                (f.line_to)(cr, clx + 13.0, cly + 13.0);
-                (f.move_to)(cr, clx + 13.0, cly + 5.0);
-                (f.line_to)(cr, clx + 5.0, cly + 13.0);
-                (f.stroke)(cr);
             }
 
             // Optional MPRIS Media Transport Controls

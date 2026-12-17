@@ -25,7 +25,7 @@ use crate::shell::{
     superbar::local_calendar_parts,
 };
 
-/// Non-blocking Win7 sound effect player (zero compositor stall; tries `~/.local/share/sounds/Aero7-Sounds`).
+/// Non-blocking Win7 sound effect player (zero compositor stall, zero zombie children).
 pub fn play_aero7_sound(event_name: &str) {
     let fname = format!("{event_name}.wav");
     let candidates = [
@@ -37,14 +37,18 @@ pub fn play_aero7_sound(event_name: &str) {
     };
     let wav_str = wav.to_string_lossy().into_owned();
     for player in ["pw-play", "paplay"] {
-        if Command::new(player)
+        if let Ok(mut child) = Command::new(player)
             .arg(&wav_str)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .is_ok()
         {
+            let _ = std::thread::Builder::new()
+                .name("aero7-sound-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
             return;
         }
     }

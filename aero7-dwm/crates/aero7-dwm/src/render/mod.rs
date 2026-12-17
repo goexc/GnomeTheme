@@ -49,8 +49,7 @@ use crate::{
     render::{
         anim::WindowAnim,
         blur::{
-            AERO_SHADOW_PAD_ACTIVE_PX, AERO_SHADOW_PAD_BACKDROP_PX, AeroBlurPipeline, THUMB_H,
-            THUMB_W,
+            AERO_SHADOW_PAD_ACTIVE_PX, AERO_SHADOW_PAD_BACKDROP_PX, AeroBlurPipeline,
         },
         cursor::{CursorRenderCache, push_cursor_elements},
         shell_pass::{ShellRenderCaches, push_beta_shell_elements},
@@ -81,6 +80,7 @@ pub struct AeroShaders {
     pub blur_gauss_sep: GlesTexProgram,
     pub aero_glass_frame: GlesTexProgram,
     pub aero_reflection_overlay: GlesTexProgram,
+    pub aero_atlas_9slice: GlesTexProgram,
     pub aero_taskbar: GlesTexProgram,
     pub aero_glass_panel: GlesTexProgram,
     pub window_anim_3d: GlesTexProgram,
@@ -113,16 +113,28 @@ impl AeroShaders {
                 UniformName::new("u_origin", UniformType::_2f),
                 UniformName::new("u_shadow_pad", UniformType::_1f),
                 UniformName::new("u_focused", UniformType::_1f),
-                UniformName::new("u_hover_btn", UniformType::_1f),
+                UniformName::new("u_maximized", UniformType::_1f),
+                UniformName::new("u_hover_glow", UniformType::_3f),
+                UniformName::new("u_btn_state", UniformType::_4f),
                 UniformName::new("u_radius", UniformType::_1f),
                 UniformName::new("u_title_h", UniformType::_1f),
                 UniformName::new("u_bezel", UniformType::_1f),
                 UniformName::new("u_ext_margins", UniformType::_4f),
                 UniformName::new("u_has_ssd", UniformType::_1f),
+                UniformName::new("u_tint_rgb", UniformType::_3f),
+                UniformName::new("u_glass_balances", UniformType::_4f),
+                UniformName::new("u_draw_proc_caption", UniformType::_1f),
             ],
         )?;
-        let aero_taskbar_fallback =
-            renderer.compile_custom_pixel_shader(shaders::AERO_TASKBAR_FALLBACK_PIXEL_SHADER, &[])?;
+        let aero_taskbar_fallback = renderer.compile_custom_pixel_shader(
+            shaders::AERO_TASKBAR_FALLBACK_PIXEL_SHADER,
+            &[
+                UniformName::new("u_tint_rgb", UniformType::_3f),
+                UniformName::new("u_glass_balances", UniformType::_4f),
+                UniformName::new("u_maximized", UniformType::_1f),
+                UniformName::new("u_draw_proc_orb", UniformType::_1f),
+            ],
+        )?;
 
         let blur_gauss_sep = renderer.compile_custom_texture_shader(
             shaders::BLUR_GAUSS_SEP_TEX_SHADER,
@@ -151,6 +163,17 @@ impl AeroShaders {
                 UniformName::new("u_tint_rgb", UniformType::_3f),
                 UniformName::new("u_glass_balances", UniformType::_4f),
                 UniformName::new("u_ext_refl", UniformType::_1f),
+                UniformName::new("u_draw_proc_caption", UniformType::_1f),
+            ],
+        )?;
+        let aero_atlas_9slice = renderer.compile_custom_texture_shader(
+            shaders::AERO_ATLAS_9SLICE_SHADER,
+            &[
+                UniformName::new("u_atlas_size", UniformType::_2f),
+                UniformName::new("u_src_rect", UniformType::_4f),
+                UniformName::new("u_dst_size", UniformType::_2f),
+                UniformName::new("u_margins", UniformType::_4f),
+                UniformName::new("u_opacity", UniformType::_1f),
             ],
         )?;
         let aero_reflection_overlay = renderer.compile_custom_texture_shader(
@@ -217,6 +240,7 @@ impl AeroShaders {
             blur_gauss_sep,
             aero_glass_frame,
             aero_reflection_overlay,
+            aero_atlas_9slice,
             aero_taskbar,
             aero_glass_panel,
             window_anim_3d,
@@ -301,6 +325,7 @@ fn push_window_anim_3d_quad(
     renderer: &mut GlesRenderer,
     shaders: &AeroShaders,
     snap_tex: &GlesTexture,
+    src_rect: Rectangle<f64, smithay::utils::Logical>,
     dst_rect: Rectangle<i32, smithay::utils::Logical>,
     tilt_x: f32,
     quad_scale: f32,
@@ -312,7 +337,7 @@ fn push_window_anim_3d_quad(
         dst_rect.loc.to_f64().to_physical(scale),
         &tbuf,
         Some(alpha.clamp(0.0, 1.0)),
-        Some(Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64)))),
+        Some(src_rect),
         Some(dst_rect.size),
         Kind::Unspecified,
     );
@@ -324,6 +349,265 @@ fn push_window_anim_3d_quad(
             Uniform::new("u_scale", quad_scale),
         ],
     )));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_dwm_atlas_sprite(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    atlas_tex: &GlesTexture,
+    atlas_sz: Size<i32, smithay::utils::Buffer>,
+    src_rect: [f32; 4],
+    margins: [f32; 4],
+    dst_rect: Rectangle<i32, smithay::utils::Logical>,
+    opacity: f32,
+    scale: f64,
+) {
+    if dst_rect.size.w <= 0 || dst_rect.size.h <= 0 || opacity <= 0.004 {
+        return;
+    }
+    let abuf = TextureBuffer::from_texture(renderer, atlas_tex.clone(), 1, Transform::Normal, None);
+    let tex_el = TextureRenderElement::from_texture_buffer(
+        dst_rect.loc.to_f64().to_physical(scale),
+        &abuf,
+        Some(1.0),
+        Some(Rectangle::from_size(Size::from((atlas_sz.w as f64, atlas_sz.h as f64)))),
+        Some(dst_rect.size),
+        Kind::Unspecified,
+    );
+    elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
+        tex_el,
+        shaders.aero_atlas_9slice.clone(),
+        vec![
+            Uniform::new("u_atlas_size", [atlas_sz.w as f32, atlas_sz.h as f32]),
+            Uniform::new("u_src_rect", src_rect),
+            Uniform::new("u_dst_size", [dst_rect.size.w as f32, dst_rect.size.h as f32]),
+            Uniform::new("u_margins", margins),
+            Uniform::new("u_opacity", opacity.clamp(0.0, 1.0)),
+        ],
+    )));
+}
+
+/// Render authentic Win7 `STREAM/971` caption buttons (Normal/Hover/Pressed/Disabled + single-Close
+/// dialog capsule), 125% DPI crisp glyphs (`p=13, 22, 26, 30`), and outer radial hover bloom glows
+/// (`p=11, 16`) directly from the shared `dwm_atlas.png` GPU texture (front-to-back order).
+#[allow(clippy::too_many_arguments)]
+fn push_dwm_atlas_caption_cluster(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    skin_cache: &AeroSkinCache,
+    frame_rect: Rectangle<i32, smithay::utils::Logical>,
+    is_focused: bool,
+    is_max: bool,
+    hover_glow: [f32; 3],
+    btn_state: [f32; 4],
+    win_alpha: f32,
+    scale: f64,
+) {
+    let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex else {
+        return;
+    };
+    let manifest = &skin_cache.dwm_atlas_manifest;
+
+    let right_inset = if is_max { 6 } else { CAPTION_RIGHT_INSET };
+    let close_x1 = frame_rect.loc.x + frame_rect.size.w - right_inset;
+    let close_x0 = close_x1 - CAPTION_CLOSE_W;
+    let max_x0 = close_x0 - CAPTION_MAX_W;
+    let min_x0 = max_x0 - CAPTION_MIN_W;
+    let btn_y = frame_rect.loc.y + if is_max { 0 } else { 1 };
+    let btn_h = if is_max { 20 } else { 24 };
+
+    let en_min = btn_state[1] > 0.5;
+    let en_max = btn_state[2] > 0.5;
+    let en_cls = btn_state[3] > 0.5;
+    let lone_close = !en_min && !en_max;
+    let pressed = btn_state[0].round() as i32; // 1=min, 2=max, 3=close
+
+    let btn_specs: Vec<(usize, u32, u32, Rectangle<i32, smithay::utils::Logical>, bool)> = if lone_close {
+        let part_bg = if is_focused { 9 } else { 10 }; // caption_btn_close_lone_active / inactive
+        vec![(
+            2,
+            part_bg,
+            13, // glyph_close_120 (125% DPI)
+            Rectangle::new(Point::from((close_x0, btn_y)), Size::from((CAPTION_CLOSE_W, btn_h))),
+            en_cls,
+        )]
+    } else {
+        let p_min = if is_focused { 3 } else { 4 };
+        let p_mid = if is_focused { 5 } else { 6 };
+        let p_cls = if is_focused { 7 } else { 8 };
+        let g_max = if is_max { 30 } else { 22 }; // glyph_restore_120 vs glyph_max_120
+        vec![
+            (
+                2,
+                p_cls,
+                13,
+                Rectangle::new(Point::from((close_x0, btn_y)), Size::from((CAPTION_CLOSE_W, btn_h))),
+                en_cls,
+            ),
+            (
+                1,
+                p_mid,
+                g_max,
+                Rectangle::new(Point::from((max_x0, btn_y)), Size::from((CAPTION_MAX_W, btn_h))),
+                en_max,
+            ),
+            (
+                0,
+                p_min,
+                26, // glyph_min_120
+                Rectangle::new(Point::from((min_x0, btn_y)), Size::from((CAPTION_MIN_W, btn_h))),
+                en_min,
+            ),
+        ]
+    };
+
+    // Front-to-back Layer 1: Crisp 125% DPI 17x17 Glyphs on top of buttons
+    for &(idx, _bg_part, glyph_part, rect, enabled) in &btn_specs {
+        let is_pressed = enabled && pressed == (idx as i32 + 1);
+        let hov = if enabled { hover_glow[idx].clamp(0.0, 1.0) } else { 0.0 };
+        let glyph_state = if !enabled {
+            3
+        } else if is_pressed {
+            2
+        } else if hov > 0.35 {
+            1
+        } else {
+            0
+        };
+        if let Some((src, _)) = manifest.part_state_rect(glyph_part, glyph_state) {
+            let gw = src[2].round() as i32;
+            let gh = src[3].round() as i32;
+            let shift = if is_pressed { 1 } else { 0 };
+            let gx = rect.loc.x + (rect.size.w - gw) / 2 + shift;
+            let gy = rect.loc.y + (rect.size.h - gh) / 2 + shift;
+            let g_op = if enabled {
+                win_alpha * if is_focused || hov > 0.2 { 1.0 } else { 0.78 }
+            } else {
+                win_alpha * 0.45
+            };
+            push_dwm_atlas_sprite(
+                elements,
+                renderer,
+                shaders,
+                atlas_tex,
+                atlas_sz,
+                src,
+                [0.0; 4],
+                Rectangle::new(Point::from((gx, gy)), Size::from((gw, gh))),
+                g_op,
+                scale,
+            );
+        }
+    }
+
+    // Front-to-back Layer 2: 9-Slice Caption Button Capsules (smooth hover cross-fade!)
+    for &(idx, bg_part, _glyph_part, rect, enabled) in &btn_specs {
+        let is_pressed = enabled && pressed == (idx as i32 + 1);
+        let hov = if enabled { hover_glow[idx].clamp(0.0, 1.0) } else { 0.0 };
+        if !enabled {
+            if let Some((src, sm)) = manifest.part_state_rect(bg_part, 3) {
+                push_dwm_atlas_sprite(elements, renderer, shaders, atlas_tex, atlas_sz, src, sm, rect, win_alpha, scale);
+            }
+        } else if is_pressed {
+            if let Some((src, sm)) = manifest.part_state_rect(bg_part, 2) {
+                push_dwm_atlas_sprite(elements, renderer, shaders, atlas_tex, atlas_sz, src, sm, rect, win_alpha, scale);
+            }
+        } else {
+            if hov > 0.01 {
+                if let Some((src_h, sm_h)) = manifest.part_state_rect(bg_part, 1) {
+                    push_dwm_atlas_sprite(
+                        elements,
+                        renderer,
+                        shaders,
+                        atlas_tex,
+                        atlas_sz,
+                        src_h,
+                        sm_h,
+                        rect,
+                        win_alpha * hov,
+                        scale,
+                    );
+                }
+            }
+            if hov < 0.99 {
+                if let Some((src_n, sm_n)) = manifest.part_state_rect(bg_part, 0) {
+                    push_dwm_atlas_sprite(
+                        elements,
+                        renderer,
+                        shaders,
+                        atlas_tex,
+                        atlas_sz,
+                        src_n,
+                        sm_n,
+                        rect,
+                        win_alpha,
+                        scale,
+                    );
+                }
+            }
+        }
+    }
+
+    // Front-to-back Layer 3: Un-clipped Outer Radial Hover Bloom Glows (`p=11` Close, `p=16` Min/Max)
+    for &(idx, _, _, rect, enabled) in &btn_specs {
+        if !enabled {
+            continue;
+        }
+        let hov = hover_glow[idx].clamp(0.0, 1.0);
+        if hov <= 0.01 {
+            continue;
+        }
+        let glow_part = if idx == 2 { 11 } else { 16 };
+        if let Some((src, sm)) = manifest.part_state_rect(glow_part, 0) {
+            let glow_rect = Rectangle::new(
+                Point::from((rect.loc.x - 10, rect.loc.y - 6)),
+                Size::from((rect.size.w + 20, rect.size.h + 16)),
+            );
+            push_dwm_atlas_sprite(
+                elements,
+                renderer,
+                shaders,
+                atlas_tex,
+                atlas_sz,
+                src,
+                sm,
+                glow_rect,
+                win_alpha * hov * 0.92,
+                scale,
+            );
+        }
+    }
+
+    // Front-to-back Layer 4: Authentic Top Frame Specular Bevel (`p=57` restored, `p=2` maximized)
+    if frame_rect.size.w > 96 {
+        let bevel_state = if is_focused { 0 } else { 1 };
+        let (part_id, bh, op) = if is_max {
+            (2, 22, if is_focused { 0.45 } else { 0.25 })
+        } else {
+            (57, 16, if is_focused { 0.42 } else { 0.22 })
+        };
+        if let Some((src, sm)) = manifest.part_state_rect(part_id, bevel_state) {
+            let bevel_rect = Rectangle::new(
+                Point::from((frame_rect.loc.x + 1, frame_rect.loc.y + if is_max { 0 } else { 1 })),
+                Size::from((frame_rect.size.w - 2, bh)),
+            );
+            push_dwm_atlas_sprite(
+                elements,
+                renderer,
+                shaders,
+                atlas_tex,
+                atlas_sz,
+                src,
+                sm,
+                bevel_rect,
+                win_alpha * op,
+                scale,
+            );
+        }
+    }
 }
 
 fn push_wallpaper_element(
@@ -383,9 +667,11 @@ pub fn build_frame_elements(
         .unwrap_or_else(|| Rectangle::from_size(Size::from((1600, 960))));
     let scale = output.current_scale().fractional_scale();
     let now = Instant::now();
+    let elapsed_ms = state.start_time.elapsed().as_millis() as u64;
     let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
 
     skin_cache.ensure_loaded(renderer);
+    let has_dwm_atlas = skin_cache.dwm_atlas_tex.is_some();
 
     let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(96);
 
@@ -403,6 +689,7 @@ pub fn build_frame_elements(
                 scale,
                 &state.shell.settings.cursor_theme,
                 state.shell.settings.cursor_size,
+                elapsed_ms,
             );
         }
         if let Some(lock_surf) = state
@@ -451,6 +738,7 @@ pub fn build_frame_elements(
                 scale,
                 &state.shell.settings.cursor_theme,
                 state.shell.settings.cursor_size,
+                elapsed_ms,
             );
         }
         let bbox = fs_win.geometry();
@@ -481,9 +769,33 @@ pub fn build_frame_elements(
         )
         .cloned();
 
-    let effective_blur = enable_fbo_blur && state.shell.settings.enable_blur;
+    // Keep desktop icon work-area bounds synchronized with active taskbar edge (Top/Bottom/Left/Right)
+    let work_area = state
+        .shell
+        .superbar
+        .work_area_rect(out_geo.size, &state.shell.settings);
+    state.shell.desktop.sync_work_area(work_area);
+
+    // Render desktop icons overlay ONCE so it can be composited BOTH into `scene_tex` (for frosted glass blur!)
+    // AND onto the final desktop layer above the wallpaper.
+    let desktop_icons_buf = desktop_icons_cache
+        .render_overlay(&state.shell.desktop, out_geo.size)
+        .cloned();
+
+    let effective_blur = enable_fbo_blur
+        && state.shell.settings.enable_blur
+        && state.shell.settings.glass_transparency;
+    let blur_dirty = state.damage.is_blur_dirty(state.has_active_animations());
     let prepared_blurs = if effective_blur {
-        match blur_pipeline.prepare_frame(state, renderer, output, shaders, wallpaper_tex.as_ref()) {
+        match blur_pipeline.prepare_frame(
+            state,
+            renderer,
+            output,
+            shaders,
+            wallpaper_tex.as_ref(),
+            desktop_icons_buf.as_ref(),
+            blur_dirty,
+        ) {
             Ok(b) => Some(b),
             Err(err) => {
                 if state.frame_count < 3 {
@@ -493,11 +805,11 @@ pub fn build_frame_elements(
             }
         }
     } else {
-        blur_pipeline.transfer_closing_snapshots(state);
+        blur_pipeline.capture_needed_thumbnails(state, renderer, shaders);
         None
     };
 
-    // 1. Topmost: Real XCursor / Client Surface / SSD Resize Cursor + live Wayland DnD drag icon
+    // 1. Topmost: Real XCursor (including animated multi-frame wait rings) / Client Surface / SSD Resize Cursor
     if draw_software_cursor {
         push_cursor_elements(
             &mut elements,
@@ -510,6 +822,7 @@ pub fn build_frame_elements(
             scale,
             &state.shell.settings.cursor_theme,
             state.shell.settings.cursor_size,
+            elapsed_ms,
         );
     }
     if let Some(ref dnd_surf) = state.dnd_icon {
@@ -593,7 +906,7 @@ pub fn build_frame_elements(
 
     // 4. TRUE HARDWARE 3D PERSPECTIVE FLIP 3D (`Super+Tab` / `Super+Ctrl+Tab` — DWM2-25 continuous arc + Desktop card)
     if state.flip3d.is_visible() {
-        let all_wins: Vec<_> = state.space.elements().cloned().collect();
+        let all_wins = state.switchable_windows_mru();
         let n = all_wins.len();
         if n > 0 {
             let deck_len = n + 1; // N live windows + 1 live Desktop 3D card at back of stack
@@ -658,22 +971,24 @@ pub fn build_frame_elements(
                         elements.push(AeroRenderElements::Title(t_el));
                     }
                 }
-                let card_tex_and_sz = if is_desktop_card {
+                let card_tex_and_src = if is_desktop_card {
                     wallpaper_tex.as_ref().map(|wt| {
-                        (wt.clone(), Size::from((out_geo.size.w as f64, out_geo.size.h as f64)))
+                        (
+                            wt.clone(),
+                            Rectangle::from_size(Size::from((out_geo.size.w as f64, out_geo.size.h as f64))),
+                        )
                     })
                 } else {
                     Aero7DwmState::window_key(&all_wins[slot_idx])
-                        .and_then(|k| blur_pipeline.thumbnails.get(&k).cloned())
-                        .map(|t| (t, Size::from((THUMB_W as f64, THUMB_H as f64))))
+                        .and_then(|k| blur_pipeline.thumbnail_for(&k).map(|(t, sr)| (t.clone(), sr)))
                 };
-                if let Some((thumb_tex, src_sz)) = card_tex_and_sz {
+                if let Some((thumb_tex, src_rect)) = card_tex_and_src {
                     let tbuf = TextureBuffer::from_texture(renderer, thumb_tex, 1, Transform::Normal, None);
                     let tex_el = TextureRenderElement::from_texture_buffer(
                         card_loc.to_f64().to_physical(scale),
                         &tbuf,
                         Some(card_alpha),
-                        Some(Rectangle::from_size(src_sz)),
+                        Some(src_rect),
                         Some(Size::from((cw, ch))),
                         Kind::Unspecified,
                     );
@@ -749,13 +1064,14 @@ pub fn build_frame_elements(
         if tr.finished {
             continue;
         }
-        if let Some(snap_tex) = blur_pipeline.closing_snapshots.get(&ghost.id) {
+        if let Some((snap_tex, snap_src)) = blur_pipeline.closing_snapshot_for(ghost.id) {
             let dst = Rectangle::new(ghost.outer_rect.loc + tr.offset, ghost.outer_rect.size);
             push_window_anim_3d_quad(
                 &mut elements,
                 renderer,
                 shaders,
                 snap_tex,
+                snap_src,
                 dst,
                 tr.tilt_x,
                 tr.scale,
@@ -784,6 +1100,39 @@ pub fn build_frame_elements(
             .map(|a| matches!(a, WindowAnim::MinimizeGlide { .. }))
             .unwrap_or(false);
         if state.is_window_minimized(&win) && anim_tr.is_none() {
+            // Phase 1 Aero Peek: hovering a minimized window's Peek card renders its cached snapshot in-place!
+            if peek_target.as_ref() == Some(&win_key) {
+                if let Some((snap_tex, snap_src)) = blur_pipeline.thumbnail_for(&win_key) {
+                    let meta = state.window_meta.get(&win_key);
+                    let preview_rect = meta
+                        .and_then(|m| m.saved_rect.or(m.normal_rect))
+                        .or_else(|| {
+                            let loc = state.space.element_location(&win)?;
+                            let sz = win.geometry().size;
+                            (sz.w > 0 && sz.h > 0).then(|| Rectangle::new(loc, sz))
+                        })
+                        .unwrap_or_else(|| Rectangle::new(Point::from((180, 120)), Size::from((920, 600))));
+                    let uses_ssd = state.window_uses_ssd(&win);
+                    let is_max = state.is_window_maximized(&win);
+                    let outer_dst = if uses_ssd {
+                        SsdFrameGeometry::from_client_rect_ex(preview_rect.loc, preview_rect.size, is_max).outer
+                    } else {
+                        preview_rect
+                    };
+                    push_window_anim_3d_quad(
+                        &mut elements,
+                        renderer,
+                        shaders,
+                        snap_tex,
+                        snap_src,
+                        outer_dst,
+                        0.0,
+                        1.0,
+                        0.98,
+                        scale,
+                    );
+                }
+            }
             continue;
         }
         let Some(base_loc) = state.space.element_location(&win) else {
@@ -841,7 +1190,7 @@ pub fn build_frame_elements(
                 && bbox.size.w > 0
                 && bbox.size.h > 0
             {
-                if let Some(snap_tex) = blur_pipeline.thumbnails.get(&win_key) {
+                if let Some((snap_tex, snap_src)) = blur_pipeline.thumbnail_for(&win_key) {
                     let outer_dst = if is_minimize_anim {
                         Rectangle::new(loc, client_size)
                     } else if uses_ssd {
@@ -854,6 +1203,7 @@ pub fn build_frame_elements(
                         renderer,
                         shaders,
                         snap_tex,
+                        snap_src,
                         outer_dst,
                         tr.tilt_x,
                         tr.scale,
@@ -885,10 +1235,19 @@ pub fn build_frame_elements(
             let app_id = state.window_app_id(&win);
             let caption_cluster_w = CAPTION_CLOSE_W + CAPTION_MAX_W + CAPTION_MIN_W + CAPTION_RIGHT_INSET + 14;
             let avail_w = frame_geo.outer.size.w - 16 - caption_cluster_w;
+            let dark_glass = crate::render::title_text::is_dark_title_glass(
+                is_max,
+                glass_chroma,
+                glass_balances[2],
+            );
             if avail_w >= 64 {
-                if let Some(title_buf) =
-                    title_cache.get_or_render_with_icon(&title_text, Some(&app_id), avail_w, is_focused)
-                {
+                if let Some(title_buf) = title_cache.get_or_render_with_icon_ex(
+                    &title_text,
+                    Some(&app_id),
+                    avail_w,
+                    is_focused,
+                    dark_glass,
+                ) {
                     let left_inset = if is_max { 4 } else { AERO_BEZEL_PX };
                     let title_loc = Point::from((frame_geo.outer.loc.x + left_inset, frame_geo.outer.loc.y + 1));
                     if let Ok(title_el) = MemoryRenderBufferRenderElement::from_buffer(
@@ -907,8 +1266,30 @@ pub fn build_frame_elements(
         }
 
         if state.window_needs_glass(&win) {
+            let blur_region_override = if !uses_ssd {
+                state
+                    .window_meta
+                    .get(&win_key)
+                    .and_then(|m| {
+                        if m.blur_behind && !m.extended_margins.is_active() {
+                            m.blur_behind_rect
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
             let frame_rect = if uses_ssd {
                 frame_geo.outer
+            } else if let Some(br) = blur_region_override {
+                Rectangle::new(
+                    Point::from((loc.x + br.loc.x, loc.y + br.loc.y)),
+                    Size::from((
+                        br.size.w.min(client_size.w - br.loc.x).max(1),
+                        br.size.h.min(client_size.h - br.loc.y).max(1),
+                    )),
+                )
             } else {
                 Rectangle::new(loc, client_size)
             };
@@ -927,7 +1308,16 @@ pub fn build_frame_elements(
             );
             let hover_glow = state.window_hover_glow(&win);
             let btn_state = state.window_btn_state_uniform(&win);
-            let ext_margins = state.window_extended_margins(&win, client_size);
+            let ext_margins = if blur_region_override.is_some() {
+                [
+                    frame_rect.size.w as f32,
+                    frame_rect.size.w as f32,
+                    frame_rect.size.h as f32,
+                    frame_rect.size.h as f32,
+                ]
+            } else {
+                state.window_extended_margins(&win, client_size)
+            };
             let corner_r = if is_max {
                 0.0
             } else {
@@ -937,12 +1327,30 @@ pub fn build_frame_elements(
             };
             let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
             let title_h = if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 };
+            let draw_proc_caption = if uses_ssd && has_dwm_atlas { 0.0f32 } else { 1.0f32 };
+
+            // Front-to-back: Real Win7 `STREAM/971` caption buttons, 125% DPI glyphs & outer hover bloom glows!
+            if uses_ssd && has_dwm_atlas {
+                push_dwm_atlas_caption_cluster(
+                    &mut elements,
+                    renderer,
+                    shaders,
+                    skin_cache,
+                    frame_rect,
+                    is_focused,
+                    is_max,
+                    hover_glow,
+                    btn_state,
+                    win_alpha,
+                    scale,
+                );
+            }
 
             if let Some(ref blurs) = prepared_blurs {
                 if let Some((_, blur_tex)) = blurs.window_blurs.iter().find(|(k, _)| k == &win_key) {
                     let has_ext_refl = skin_cache.reflection_tex.is_some() && glass_balances[3] > 0.01;
 
-                    // Front-to-back: Reflection Texture Overlay sits right ABOVE the glass frame (below Title & Surface)
+                    // Front-to-back: Reflection Texture Overlay sits right ABOVE the glass frame (below Title & Caption Buttons)
                     if has_ext_refl {
                         if let Some((ref refl_tex, refl_sz)) = skin_cache.reflection_tex {
                             let rbuf = TextureBuffer::from_texture(
@@ -960,7 +1368,6 @@ pub fn build_frame_elements(
                                 Some(frame_rect.size),
                                 Kind::Unspecified,
                             );
-                            // Win7 SP1 native STREAM_971 peak alpha is 22/255 = 0.086 at 50% reflection intensity!
                             let refl_strength = (glass_balances[3] / 0.50).clamp(0.0, 2.0)
                                 * if is_focused {
                                     if is_max { 0.075 } else { 0.092 }
@@ -1029,19 +1436,12 @@ pub fn build_frame_elements(
                             Uniform::new("u_tint_rgb", glass_chroma),
                             Uniform::new("u_glass_balances", glass_balances),
                             Uniform::new("u_ext_refl", if has_ext_refl { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_draw_proc_caption", draw_proc_caption),
                         ],
                     )));
                 }
             } else {
-                let hover_btn = if hover_glow[2] > 0.3 {
-                    3.0f32
-                } else if hover_glow[1] > 0.3 {
-                    2.0f32
-                } else if hover_glow[0] > 0.3 {
-                    1.0f32
-                } else {
-                    0.0f32
-                };
+                // User-tinted Win7 OpaqueBlend (when !enable_blur || !glass_transparency) or non-FBO fallback!
                 elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
                     shaders.aero_frame_fallback.clone(),
                     elem_rect,
@@ -1051,12 +1451,17 @@ pub fn build_frame_elements(
                         Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
                         Uniform::new("u_shadow_pad", shadow_pad as f32),
                         Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
-                        Uniform::new("u_hover_btn", hover_btn),
+                        Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
+                        Uniform::new("u_hover_glow", hover_glow),
+                        Uniform::new("u_btn_state", btn_state),
                         Uniform::new("u_radius", corner_r),
                         Uniform::new("u_title_h", title_h),
                         Uniform::new("u_bezel", bezel),
                         Uniform::new("u_ext_margins", ext_margins),
                         Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
+                        Uniform::new("u_tint_rgb", glass_chroma),
+                        Uniform::new("u_glass_balances", glass_balances),
+                        Uniform::new("u_draw_proc_caption", draw_proc_caption),
                     ],
                     Kind::Unspecified,
                 )));
@@ -1065,7 +1470,7 @@ pub fn build_frame_elements(
     }
 
     // 5d. Scheme I Win7 Desktop Icons Overlay (above wallpaper, below all windows)
-    if let Some(desk_buf) = desktop_icons_cache.render_overlay(&state.shell.desktop, out_geo.size) {
+    if let Some(ref desk_buf) = desktop_icons_buf {
         if let Ok(desk_el) = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             Point::from((0.0, 0.0)).to_physical(scale),

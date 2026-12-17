@@ -9,11 +9,12 @@ use std::{
     ffi::{CStr, CString, c_char, c_double, c_int, c_uchar, c_ulong, c_void},
     fs::File,
     io::{ErrorKind, Seek, SeekFrom, Write},
-    os::fd::{AsFd, AsRawFd},
+    os::fd::{AsFd, AsRawFd, FromRawFd},
     path::{Path, PathBuf},
     sync::{
         OnceLock,
         atomic::{Ordering, compiler_fence},
+        mpsc::{self, Receiver, TryRecvError},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +41,7 @@ const CAIRO_LINE_JOIN_ROUND: c_int = 1;
 const PANGO_ELLIPSIZE_END: c_int = 3;
 const PANGO_SCALE: c_int = 1024;
 const POLLIN: i16 = 0x0001;
+const MFD_CLOEXEC: u32 = 0x0001;
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
@@ -151,6 +153,13 @@ fn tr(lang: LockLang, key: &str) -> &'static str {
             "AlmaLinux 10 — Aero7 Glass",
             "AlmaLinux 10 — Aero7 Glass",
             "AlmaLinux 10 — Aero7 Glass",
+        ],
+        "caps_lock_on" => [
+            "Caps Lock is on",
+            "Caps Lock 已打开",
+            "Caps Lock 已開啟",
+            "Caps Lock がオンになっています",
+            "Caps Lock이 켜져 있습니다",
         ],
         _ => ["", "", "", "", ""],
     };
@@ -422,6 +431,7 @@ extern "C" {
     fn calloc(nmemb: usize, size: usize) -> *mut c_void;
     fn strdup(s: *const c_char) -> *mut c_char;
     fn free(ptr: *mut c_void);
+    fn memfd_create(name: *const c_char, flags: u32) -> c_int;
 }
 
 #[derive(Debug, Clone)]
@@ -739,6 +749,9 @@ struct LockGfxLibs {
     cr_destroy: unsafe extern "C" fn(*mut c_void),
     save: unsafe extern "C" fn(*mut c_void),
     restore: unsafe extern "C" fn(*mut c_void),
+    translate: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    rect: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
     set_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
     set_source_surface: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double),
     set_source: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -803,6 +816,9 @@ fn lock_gfx_libs() -> Option<&'static LockGfxLibs> {
                 cr_destroy: *cairo.get(b"cairo_destroy\0").ok()?,
                 save: *cairo.get(b"cairo_save\0").ok()?,
                 restore: *cairo.get(b"cairo_restore\0").ok()?,
+                translate: *cairo.get(b"cairo_translate\0").ok()?,
+                scale: *cairo.get(b"cairo_scale\0").ok()?,
+                rect: *cairo.get(b"cairo_rectangle\0").ok()?,
                 set_rgba: *cairo.get(b"cairo_set_source_rgba\0").ok()?,
                 set_source_surface: *cairo.get(b"cairo_set_source_surface\0").ok()?,
                 set_source: *cairo.get(b"cairo_set_source\0").ok()?,
@@ -1019,10 +1035,95 @@ fn load_image_native(path: &Path) -> Option<DecodedImage> {
     }
 }
 
+/// Optional runtime Win7 `authui.dll` logon sprite pack loaded from `~/.local/share/aero7-glass/logon/`
+/// or `/usr/share/aero7-glass/logon/` (never tracked in Git; falls back cleanly to procedural Cairo).
+#[derive(Default)]
+struct LogonSprites {
+    avatar_frame_125: Option<DecodedImage>,
+    edit_normal: Option<DecodedImage>,
+    edit_hover: Option<DecodedImage>,
+    edit_focus: Option<DecodedImage>,
+    edit_disabled: Option<DecodedImage>,
+    orb_arrow_normal: Option<DecodedImage>,
+    orb_arrow_hover: Option<DecodedImage>,
+    orb_arrow_pressed: Option<DecodedImage>,
+    orb_arrow_disabled: Option<DecodedImage>,
+    btn_glass_normal: Option<DecodedImage>,
+    btn_glass_hover: Option<DecodedImage>,
+    btn_glass_pressed: Option<DecodedImage>,
+    power_main_normal: Option<DecodedImage>,
+    power_main_hover: Option<DecodedImage>,
+    #[allow(dead_code)]
+    power_main_pressed: Option<DecodedImage>,
+    power_arrow_normal: Option<DecodedImage>,
+    power_arrow_hover: Option<DecodedImage>,
+    #[allow(dead_code)]
+    power_arrow_pressed: Option<DecodedImage>,
+    glyph_a11y: Option<DecodedImage>,
+    glyph_power: Option<DecodedImage>,
+    glyph_warning: Option<DecodedImage>,
+}
+
+fn discover_logon_sprite_dirs(home_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(custom) = std::env::var("AERO7_LOGON_DIR") {
+        let p = PathBuf::from(custom.trim());
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    for cand in [
+        home_dir.join(".local/share/aero7-glass/logon"),
+        PathBuf::from("/usr/share/aero7-glass/logon"),
+        PathBuf::from("/usr/local/share/aero7-glass/logon"),
+    ] {
+        if cand.is_dir() && !dirs.contains(&cand) {
+            dirs.push(cand);
+        }
+    }
+    dirs
+}
+
+impl LogonSprites {
+    fn load(home_dir: &Path) -> Self {
+        let dirs = discover_logon_sprite_dirs(home_dir);
+        let find = |fname: &str| -> Option<DecodedImage> {
+            dirs.iter()
+                .map(|d| d.join(fname))
+                .find(|p| p.is_file())
+                .and_then(|p| load_image_native(&p))
+        };
+        Self {
+            avatar_frame_125: find("avatar-frame-125.png"),
+            edit_normal: find("edit-normal.png"),
+            edit_hover: find("edit-hover.png"),
+            edit_focus: find("edit-focus.png"),
+            edit_disabled: find("edit-disabled.png"),
+            orb_arrow_normal: find("orb-arrow-normal.png"),
+            orb_arrow_hover: find("orb-arrow-hover.png"),
+            orb_arrow_pressed: find("orb-arrow-pressed.png"),
+            orb_arrow_disabled: find("orb-arrow-disabled.png"),
+            btn_glass_normal: find("btn-glass-normal.png"),
+            btn_glass_hover: find("btn-glass-hover.png"),
+            btn_glass_pressed: find("btn-glass-pressed.png"),
+            power_main_normal: find("power-main-normal.png"),
+            power_main_hover: find("power-main-hover.png"),
+            power_main_pressed: find("power-main-pressed.png"),
+            power_arrow_normal: find("power-arrow-normal.png"),
+            power_arrow_hover: find("power-arrow-hover.png"),
+            power_arrow_pressed: find("power-arrow-pressed.png"),
+            glyph_a11y: find("glyph-a11y.png"),
+            glyph_power: find("glyph-power.png"),
+            glyph_warning: find("glyph-warning.png"),
+        }
+    }
+}
+
 struct LockAssets {
     backgrounds: HashMap<(i32, i32), Option<DecodedImage>>,
     avatar: Option<DecodedImage>,
     brand: Option<DecodedImage>,
+    sprites: LogonSprites,
     home_dir: PathBuf,
 }
 
@@ -1049,11 +1150,13 @@ impl LockAssets {
             ]
         };
         let brand = brand_candidates.iter().find_map(|p| load_image_native(p));
+        let sprites = LogonSprites::load(&home_dir);
 
         Self {
             backgrounds: HashMap::new(),
             avatar,
             brand,
+            sprites,
             home_dir,
         }
     }
@@ -1104,6 +1207,9 @@ struct LockLayout {
     input_box: RectF,
     submit_btn: RectF,
     error_y: f64,
+    ease_btn: RectF,
+    power_main_btn: RectF,
+    power_arrow_btn: RectF,
     clock_badge: RectF,
 }
 
@@ -1154,11 +1260,31 @@ impl LockLayout {
         };
         let error_y = input_y + input_h + 14.0;
 
-        let badge_w = 176.0;
+        // Authentic Win7 Ultimate bottom corners: Ease-of-Access bottom-left, crimson split Power bottom-right
+        let ease_btn = RectF {
+            x: 28.0,
+            y: (hf - 62.0).max(12.0),
+            w: 44.0,
+            h: 34.0,
+        };
+        let power_arrow_btn = RectF {
+            x: (wf - 28.0 - 22.0).max(12.0),
+            y: (hf - 62.0).max(12.0),
+            w: 22.0,
+            h: 34.0,
+        };
+        let power_main_btn = RectF {
+            x: (power_arrow_btn.x - 44.0).max(12.0),
+            y: power_arrow_btn.y,
+            w: 44.0,
+            h: 34.0,
+        };
+
+        let badge_w = 132.0;
         let badge_h = 46.0;
         let clock_badge = RectF {
-            x: (wf - badge_w - 28.0).max(12.0),
-            y: (hf - badge_h - 24.0).max(12.0),
+            x: (power_main_btn.x - badge_w - 14.0).max(80.0),
+            y: (hf - badge_h - 22.0).max(12.0),
             w: badge_w,
             h: badge_h,
         };
@@ -1172,12 +1298,23 @@ impl LockLayout {
             input_box,
             submit_btn,
             error_y,
+            ease_btn,
+            power_main_btn,
+            power_arrow_btn,
             clock_badge,
         }
     }
 
     fn submit_btn_contains(&self, x: f64, y: f64) -> bool {
         self.submit_btn.contains(x, y)
+    }
+
+    fn ease_btn_contains(&self, x: f64, y: f64) -> bool {
+        self.ease_btn.contains(x, y)
+    }
+
+    fn power_btn_contains(&self, x: f64, y: f64) -> bool {
+        self.power_main_btn.contains(x, y) || self.power_arrow_btn.contains(x, y)
     }
 }
 
@@ -1189,7 +1326,11 @@ struct RenderParams<'a> {
     password_dots_count: usize,
     btn_hovered: bool,
     btn_pressed: bool,
+    ease_hovered: bool,
+    power_hovered: bool,
+    caps_lock_on: bool,
     verifying: bool,
+    auth_anim_frame: u32,
     error_msg: Option<&'a str>,
     clock_time: &'a str,
     clock_date: &'a str,
@@ -1213,6 +1354,28 @@ unsafe fn draw_rounded_rect(
     (f.close_path)(cr);
 }
 
+unsafe fn make_cairo_surface_for_decoded(f: &LockGfxLibs, img: &DecodedImage) -> *mut c_void {
+    let surf = (f.surf_create)(CAIRO_FORMAT_ARGB32, img.width, img.height);
+    if surf.is_null() {
+        return std::ptr::null_mut();
+    }
+    let dst_ptr = (f.get_data)(surf);
+    let dst_stride = (f.get_stride)(surf) as usize;
+    let row_bytes = (img.width as usize) * 4;
+    if !dst_ptr.is_null() && dst_stride >= row_bytes && img.bgra.len() >= row_bytes * (img.height as usize) {
+        for y in 0..(img.height as usize) {
+            let src = &img.bgra[y * row_bytes..(y + 1) * row_bytes];
+            let dst = std::slice::from_raw_parts_mut(dst_ptr.add(y * dst_stride), row_bytes);
+            dst.copy_from_slice(src);
+        }
+        (f.surf_mark_dirty)(surf);
+        surf
+    } else {
+        (f.surf_destroy)(surf);
+        std::ptr::null_mut()
+    }
+}
+
 unsafe fn blit_decoded_image(
     f: &LockGfxLibs,
     cr: *mut c_void,
@@ -1220,22 +1383,95 @@ unsafe fn blit_decoded_image(
     dx: f64,
     dy: f64,
 ) {
-    let surf = (f.surf_create)(CAIRO_FORMAT_ARGB32, img.width, img.height);
+    let surf = make_cairo_surface_for_decoded(f, img);
     if surf.is_null() {
         return;
     }
-    let dst_ptr = (f.get_data)(surf);
-    let dst_stride = (f.get_stride)(surf) as usize;
-    let row_bytes = (img.width as usize) * 4;
-    if !dst_ptr.is_null() && dst_stride >= row_bytes {
-        for y in 0..(img.height as usize) {
-            let src = &img.bgra[y * row_bytes..(y + 1) * row_bytes];
-            let dst = std::slice::from_raw_parts_mut(dst_ptr.add(y * dst_stride), row_bytes);
-            dst.copy_from_slice(src);
+    (f.set_source_surface)(cr, surf, dx, dy);
+    (f.paint)(cr);
+    (f.surf_destroy)(surf);
+}
+
+unsafe fn blit_decoded_scaled(
+    f: &LockGfxLibs,
+    cr: *mut c_void,
+    img: &DecodedImage,
+    dst: RectF,
+) {
+    if img.width <= 0 || img.height <= 0 || dst.w <= 0.5 || dst.h <= 0.5 {
+        return;
+    }
+    let surf = make_cairo_surface_for_decoded(f, img);
+    if surf.is_null() {
+        return;
+    }
+    (f.save)(cr);
+    (f.translate)(cr, dst.x, dst.y);
+    (f.scale)(cr, dst.w / (img.width as f64), dst.h / (img.height as f64));
+    (f.set_source_surface)(cr, surf, 0.0, 0.0);
+    (f.paint)(cr);
+    (f.restore)(cr);
+    (f.surf_destroy)(surf);
+}
+
+fn compute_nine_slice_segments(
+    src_len: i32,
+    dst_len: f64,
+    m_start: i32,
+    m_end: i32,
+) -> ([(f64, f64); 3], [(f64, f64); 3]) {
+    let s_tot = (src_len.max(1)) as f64;
+    let d_tot = dst_len.max(0.0);
+    let ms = (m_start.max(0) as f64).min(s_tot * 0.5);
+    let me = (m_end.max(0) as f64).min((s_tot - ms).max(0.0));
+    let sm = (s_tot - ms - me).max(0.0);
+    let (ds, de) = if ms + me > d_tot && (ms + me) > 0.0 {
+        let ratio = d_tot / (ms + me);
+        (ms * ratio, me * ratio)
+    } else {
+        (ms, me)
+    };
+    let dm = (d_tot - ds - de).max(0.0);
+    ([(0.0, ms), (ms, sm), (ms + sm, me)], [(0.0, ds), (ds, dm), (ds + dm, de)])
+}
+
+unsafe fn blit_decoded_nine_slice(
+    f: &LockGfxLibs,
+    cr: *mut c_void,
+    img: &DecodedImage,
+    dst: RectF,
+    margins: [i32; 4],
+) {
+    if img.width <= 0 || img.height <= 0 || dst.w <= 0.5 || dst.h <= 0.5 {
+        return;
+    }
+    let surf = make_cairo_surface_for_decoded(f, img);
+    if surf.is_null() {
+        return;
+    }
+    let (sx_segs, dx_segs) = compute_nine_slice_segments(img.width, dst.w, margins[0], margins[1]);
+    let (sy_segs, dy_segs) = compute_nine_slice_segments(img.height, dst.h, margins[2], margins[3]);
+    for row in 0..3 {
+        let (sy, sh) = sy_segs[row];
+        let (ry, rh) = dy_segs[row];
+        if sh <= 0.0 || rh <= 0.0 {
+            continue;
         }
-        (f.surf_mark_dirty)(surf);
-        (f.set_source_surface)(cr, surf, dx, dy);
-        (f.paint)(cr);
+        for col in 0..3 {
+            let (sx, sw) = sx_segs[col];
+            let (rx, rw) = dx_segs[col];
+            if sw <= 0.0 || rw <= 0.0 {
+                continue;
+            }
+            (f.save)(cr);
+            (f.rect)(cr, dst.x + rx, dst.y + ry, rw, rh);
+            (f.clip)(cr);
+            (f.translate)(cr, dst.x + rx, dst.y + ry);
+            (f.scale)(cr, rw / sw, rh / sh);
+            (f.set_source_surface)(cr, surf, -sx, -sy);
+            (f.paint)(cr);
+            (f.restore)(cr);
+        }
     }
     (f.surf_destroy)(surf);
 }
@@ -1385,62 +1621,61 @@ unsafe fn draw_avatar_frame(
     cr: *mut c_void,
     layout: &LockLayout,
     avatar: Option<&DecodedImage>,
+    sprites: &LogonSprites,
 ) {
     let af = layout.avatar_frame;
     let ai = layout.avatar_inner;
 
-    // Soft multi-pass outer shadow
-    for (pad, dy, alpha) in [(6.0, 5.0, 0.10), (3.5, 3.0, 0.16), (1.5, 2.0, 0.24)] {
-        let sr = RectF {
-            x: af.x - pad,
-            y: af.y - pad + dy,
-            w: af.w + pad * 2.0,
-            h: af.h + pad * 2.0,
+    if sprites.avatar_frame_125.is_none() {
+        // Procedural fallback: Soft multi-pass outer shadow + double-crystal glass bezel
+        for (pad, dy, alpha) in [(6.0, 5.0, 0.10), (3.5, 3.0, 0.16), (1.5, 2.0, 0.24)] {
+            let sr = RectF {
+                x: af.x - pad,
+                y: af.y - pad + dy,
+                w: af.w + pad * 2.0,
+                h: af.h + pad * 2.0,
+            };
+            draw_rounded_rect(f, cr, sr, 14.0);
+            (f.set_rgba)(cr, 0.0, 0.04, 0.12, alpha);
+            (f.fill)(cr);
+        }
+
+        draw_rounded_rect(f, cr, af, 12.0);
+        let glass = (f.pat_linear)(af.x, af.y, af.x, af.y + af.h);
+        (f.pat_add_stop)(glass, 0.0, 1.0, 1.0, 1.0, 0.40);
+        (f.pat_add_stop)(glass, 0.48, 0.82, 0.93, 1.0, 0.18);
+        (f.pat_add_stop)(glass, 0.52, 0.70, 0.86, 0.98, 0.14);
+        (f.pat_add_stop)(glass, 1.0, 0.86, 0.95, 1.0, 0.30);
+        (f.set_source)(cr, glass);
+        (f.fill_preserve)(cr);
+        (f.pat_destroy)(glass);
+
+        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.56);
+        (f.set_lw)(cr, 1.3);
+        (f.stroke)(cr);
+
+        let outer_rim = RectF {
+            x: af.x - 0.8,
+            y: af.y - 0.8,
+            w: af.w + 1.6,
+            h: af.h + 1.6,
         };
-        draw_rounded_rect(f, cr, sr, 14.0);
-        (f.set_rgba)(cr, 0.0, 0.04, 0.12, alpha);
-        (f.fill)(cr);
+        draw_rounded_rect(f, cr, outer_rim, 12.6);
+        (f.set_rgba)(cr, 0.03, 0.10, 0.20, 0.42);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+
+        let inner_groove = RectF {
+            x: af.x + 8.0,
+            y: af.y + 8.0,
+            w: af.w - 16.0,
+            h: af.h - 16.0,
+        };
+        draw_rounded_rect(f, cr, inner_groove, 8.0);
+        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.28);
+        (f.set_lw)(cr, 1.2);
+        (f.stroke)(cr);
     }
-
-    // Outer translucent Win7 double-crystal glass bezel (132x132)
-    draw_rounded_rect(f, cr, af, 12.0);
-    let glass = (f.pat_linear)(af.x, af.y, af.x, af.y + af.h);
-    (f.pat_add_stop)(glass, 0.0, 1.0, 1.0, 1.0, 0.40);
-    (f.pat_add_stop)(glass, 0.48, 0.82, 0.93, 1.0, 0.18);
-    (f.pat_add_stop)(glass, 0.52, 0.70, 0.86, 0.98, 0.14);
-    (f.pat_add_stop)(glass, 1.0, 0.86, 0.95, 1.0, 0.30);
-    (f.set_source)(cr, glass);
-    (f.fill_preserve)(cr);
-    (f.pat_destroy)(glass);
-
-    // Outer crystal rim stroke
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.56);
-    (f.set_lw)(cr, 1.3);
-    (f.stroke)(cr);
-
-    // Crisp dark outer hairline for high contrast on bright aurora areas
-    let outer_rim = RectF {
-        x: af.x - 0.8,
-        y: af.y - 0.8,
-        w: af.w + 1.6,
-        h: af.h + 1.6,
-    };
-    draw_rounded_rect(f, cr, outer_rim, 12.6);
-    (f.set_rgba)(cr, 0.03, 0.10, 0.20, 0.42);
-    (f.set_lw)(cr, 1.0);
-    (f.stroke)(cr);
-
-    // Inner glass bevel groove
-    let inner_groove = RectF {
-        x: af.x + 8.0,
-        y: af.y + 8.0,
-        w: af.w - 16.0,
-        h: af.h - 16.0,
-    };
-    draw_rounded_rect(f, cr, inner_groove, 8.0);
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.28);
-    (f.set_lw)(cr, 1.2);
-    (f.stroke)(cr);
 
     // Clipped 108x108 portrait tile (real ~/.face or Win7 crystal user silhouette)
     (f.save)(cr);
@@ -1450,7 +1685,6 @@ unsafe fn draw_avatar_frame(
     if let Some(img) = avatar {
         blit_decoded_image(f, cr, img, ai.x, ai.y);
     } else {
-        // Authentic Win7 sky-blue glass portrait tile + crisp white user silhouette
         let bg = (f.pat_linear)(ai.x, ai.y, ai.x, ai.y + ai.h);
         (f.pat_add_stop)(bg, 0.0, 0.34, 0.70, 0.96, 1.0);
         (f.pat_add_stop)(bg, 0.55, 0.14, 0.48, 0.82, 1.0);
@@ -1462,7 +1696,6 @@ unsafe fn draw_avatar_frame(
         let pcx = ai.x + ai.w * 0.5;
         let pi = std::f64::consts::PI;
 
-        // Soft glow behind silhouette
         let glow = (f.pat_radial)(pcx, ai.y + 44.0, 4.0, pcx, ai.y + 44.0, 56.0);
         (f.pat_add_stop)(glow, 0.0, 0.70, 0.92, 1.0, 0.45);
         (f.pat_add_stop)(glow, 1.0, 0.20, 0.56, 0.90, 0.0);
@@ -1470,13 +1703,11 @@ unsafe fn draw_avatar_frame(
         (f.paint)(cr);
         (f.pat_destroy)(glow);
 
-        // User head circle (with cairo_new_sub_path!)
         (f.new_sub_path)(cr);
         (f.arc)(cr, pcx, ai.y + 39.0, 19.5, 0.0, 2.0 * pi);
         (f.set_rgba)(cr, 0.95, 0.98, 1.0, 0.96);
         (f.fill)(cr);
 
-        // User shoulders dome (with cairo_new_sub_path!)
         (f.new_sub_path)(cr);
         (f.arc)(cr, pcx, ai.y + 104.0, 39.0, pi, 2.0 * pi);
         (f.close_path)(cr);
@@ -1484,70 +1715,124 @@ unsafe fn draw_avatar_frame(
         (f.fill)(cr);
     }
 
-    // Subtle Win7 upper crystal gloss reflection over portrait
-    let sheen = (f.pat_linear)(ai.x, ai.y, ai.x, ai.y + ai.h * 0.46);
-    (f.pat_add_stop)(sheen, 0.0, 1.0, 1.0, 1.0, 0.26);
-    (f.pat_add_stop)(sheen, 1.0, 1.0, 1.0, 1.0, 0.0);
-    (f.set_source)(cr, sheen);
-    (f.paint)(cr);
-    (f.pat_destroy)(sheen);
+    if sprites.avatar_frame_125.is_none() {
+        let sheen = (f.pat_linear)(ai.x, ai.y, ai.x, ai.y + ai.h * 0.46);
+        (f.pat_add_stop)(sheen, 0.0, 1.0, 1.0, 1.0, 0.26);
+        (f.pat_add_stop)(sheen, 1.0, 1.0, 1.0, 1.0, 0.0);
+        (f.set_source)(cr, sheen);
+        (f.paint)(cr);
+        (f.pat_destroy)(sheen);
+    }
 
     (f.restore)(cr);
 
-    // Portrait crisp dark inset border
-    draw_rounded_rect(f, cr, ai, 6.0);
-    (f.set_rgba)(cr, 0.04, 0.14, 0.28, 0.62);
-    (f.set_lw)(cr, 1.1);
-    (f.stroke)(cr);
+    // Authentic Win7 `authui.dll` crystal avatar frame overlay (`avatar-frame-125.png`, 238x238 includes outer drop-shadow halo)
+    if let Some(ref frame_img) = sprites.avatar_frame_125 {
+        let pad = 22.0;
+        blit_decoded_scaled(
+            f,
+            cr,
+            frame_img,
+            RectF {
+                x: af.x - pad,
+                y: af.y - pad,
+                w: af.w + pad * 2.0,
+                h: af.h + pad * 2.0,
+            },
+        );
+    } else {
+        draw_rounded_rect(f, cr, ai, 6.0);
+        (f.set_rgba)(cr, 0.04, 0.14, 0.28, 0.62);
+        (f.set_lw)(cr, 1.1);
+        (f.stroke)(cr);
+    }
 }
 
-unsafe fn draw_password_row(f: &LockGfxLibs, cr: *mut c_void, layout: &LockLayout, p: &RenderParams<'_>) {
+unsafe fn draw_authenticating_spinner(
+    f: &LockGfxLibs,
+    cr: *mut c_void,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    frame: u32,
+) {
+    const DOTS: usize = 12;
+    let lead = (frame as usize) % DOTS;
+    for i in 0..DOTS {
+        let dist = (DOTS + lead - i) % DOTS;
+        let alpha = (1.0 - (dist as f64) / (DOTS as f64)).powf(1.6).max(0.14);
+        let angle = (i as f64) * (2.0 * std::f64::consts::PI / DOTS as f64) - std::f64::consts::FRAC_PI_2;
+        let px = cx + angle.cos() * radius;
+        let py = cy + angle.sin() * radius;
+        let dot_r = if dist == 0 { 2.5 } else if dist <= 2 { 2.1 } else { 1.6 };
+        (f.new_sub_path)(cr);
+        (f.arc)(cr, px, py, dot_r, 0.0, 2.0 * std::f64::consts::PI);
+        (f.set_rgba)(cr, 0.72, 0.94, 1.0, alpha);
+        (f.fill)(cr);
+    }
+}
+
+unsafe fn draw_password_row(
+    f: &LockGfxLibs,
+    cr: *mut c_void,
+    layout: &LockLayout,
+    p: &RenderParams<'_>,
+    sprites: &LogonSprites,
+) {
     let ib = layout.input_box;
     let sb = layout.submit_btn;
 
-    // 1. Authentic Win7 9-slice translucent white password input box (268x32)
-    let box_shadow = RectF {
-        x: ib.x - 1.5,
-        y: ib.y - 1.0,
-        w: ib.w + 3.0,
-        h: ib.h + 3.5,
+    // 1. Authentic Win7 9-slice password input box (`edit-{focus,disabled,normal}.png` 9x9, margins [3,3,3,3])
+    let edit_sp = if p.verifying {
+        sprites.edit_disabled.as_ref().or(sprites.edit_normal.as_ref())
+    } else {
+        sprites.edit_focus.as_ref().or(sprites.edit_hover.as_ref()).or(sprites.edit_normal.as_ref())
     };
-    draw_rounded_rect(f, cr, box_shadow, 4.5);
-    (f.set_rgba)(cr, 0.0, 0.06, 0.16, 0.34);
-    (f.fill)(cr);
+    if let Some(sp) = edit_sp {
+        blit_decoded_nine_slice(f, cr, sp, ib, [3, 3, 3, 3]);
+    } else {
+        let box_shadow = RectF {
+            x: ib.x - 1.5,
+            y: ib.y - 1.0,
+            w: ib.w + 3.0,
+            h: ib.h + 3.5,
+        };
+        draw_rounded_rect(f, cr, box_shadow, 4.5);
+        (f.set_rgba)(cr, 0.0, 0.06, 0.16, 0.34);
+        (f.fill)(cr);
 
-    draw_rounded_rect(f, cr, ib, 3.0);
-    let ib_fill = (f.pat_linear)(ib.x, ib.y, ib.x, ib.y + ib.h);
-    (f.pat_add_stop)(ib_fill, 0.0, 0.96, 0.985, 1.0, 0.93);
-    (f.pat_add_stop)(ib_fill, 0.22, 1.0, 1.0, 1.0, 0.97);
-    (f.pat_add_stop)(ib_fill, 1.0, 0.94, 0.975, 1.0, 0.96);
-    (f.set_source)(cr, ib_fill);
-    (f.fill_preserve)(cr);
-    (f.pat_destroy)(ib_fill);
+        draw_rounded_rect(f, cr, ib, 3.0);
+        let ib_fill = (f.pat_linear)(ib.x, ib.y, ib.x, ib.y + ib.h);
+        (f.pat_add_stop)(ib_fill, 0.0, 0.96, 0.985, 1.0, 0.93);
+        (f.pat_add_stop)(ib_fill, 0.22, 1.0, 1.0, 1.0, 0.97);
+        (f.pat_add_stop)(ib_fill, 1.0, 0.94, 0.975, 1.0, 0.96);
+        (f.set_source)(cr, ib_fill);
+        (f.fill_preserve)(cr);
+        (f.pat_destroy)(ib_fill);
 
-    // Win7 sky-blue inner focus border
-    (f.set_rgba)(cr, 0.22, 0.56, 0.88, 0.90);
-    (f.set_lw)(cr, 1.3);
-    (f.stroke)(cr);
+        (f.set_rgba)(cr, 0.22, 0.56, 0.88, 0.90);
+        (f.set_lw)(cr, 1.3);
+        (f.stroke)(cr);
 
-    // Subtle inner top bevel shadow line
-    (f.move_to)(cr, ib.x + 2.0, ib.y + 1.5);
-    (f.line_to)(cr, ib.x + ib.w - 2.0, ib.y + 1.5);
-    (f.set_rgba)(cr, 0.16, 0.34, 0.54, 0.22);
-    (f.set_lw)(cr, 1.0);
-    (f.stroke)(cr);
+        (f.move_to)(cr, ib.x + 2.0, ib.y + 1.5);
+        (f.line_to)(cr, ib.x + ib.w - 2.0, ib.y + 1.5);
+        (f.set_rgba)(cr, 0.16, 0.34, 0.54, 0.22);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+    }
 
-    // Masked password dots or localized placeholder text
+    // Masked password dots, authenticating spinner, or localized placeholder text
     if p.verifying {
+        draw_authenticating_spinner(f, cr, ib.x + 20.0, ib.y + ib.h * 0.5, 8.5, p.auth_anim_frame);
         draw_pango_text(
             f,
             cr,
             tr(p.lang, "verifying"),
             "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9.8",
-            ib.x + 11.0,
+            ib.x + 36.0,
             ib.y + 7.0,
-            Some((ib.w - 22.0) as i32),
-            (0.16, 0.36, 0.58, 0.92),
+            Some((ib.w - 44.0) as i32),
+            (0.14, 0.36, 0.60, 0.95),
         );
     } else if p.password_dots_count == 0 {
         draw_pango_text(
@@ -1561,7 +1846,6 @@ unsafe fn draw_password_row(f: &LockGfxLibs, cr: *mut c_void, layout: &LockLayou
             (0.42, 0.48, 0.56, 0.88),
         );
     } else {
-        // Draw crisp vector bullets ● (never overflows box, zero missing-glyph boxes)
         let dot_spacing = 10.5;
         let max_visible = ((ib.w - 24.0) / dot_spacing).floor().max(1.0) as usize;
         let shown = p.password_dots_count.min(max_visible);
@@ -1574,7 +1858,6 @@ unsafe fn draw_password_row(f: &LockGfxLibs, cr: *mut c_void, layout: &LockLayou
             (f.arc)(cr, cx, cy, 3.4, 0.0, 2.0 * pi);
             (f.fill)(cr);
         }
-        // Subtle vertical Win7 input caret after last dot
         let caret_x = (ib.x + 14.0 + (shown as f64) * dot_spacing).min(ib.x + ib.w - 8.0);
         (f.move_to)(cr, caret_x, ib.y + 7.0);
         (f.line_to)(cr, caret_x, ib.y + ib.h - 7.0);
@@ -1583,84 +1866,158 @@ unsafe fn draw_password_row(f: &LockGfxLibs, cr: *mut c_void, layout: &LockLayou
         (f.stroke)(cr);
     }
 
-    // 2. Adjacent glossy blue Win7 → unlock button (34x32)
-    if p.btn_hovered && !p.btn_pressed {
-        let glow = RectF {
-            x: sb.x - 2.5,
-            y: sb.y - 2.5,
-            w: sb.w + 5.0,
-            h: sb.h + 5.0,
-        };
-        draw_rounded_rect(f, cr, glow, 6.0);
-        (f.set_rgba)(cr, 0.56, 0.86, 1.0, 0.42);
-        (f.fill)(cr);
-    }
-
-    draw_rounded_rect(f, cr, sb, 4.0);
-    let btn_grad = (f.pat_linear)(sb.x, sb.y, sb.x, sb.y + sb.h);
-    if p.btn_pressed {
-        (f.pat_add_stop)(btn_grad, 0.0, 0.12, 0.42, 0.72, 0.96);
-        (f.pat_add_stop)(btn_grad, 0.50, 0.08, 0.34, 0.64, 0.98);
-        (f.pat_add_stop)(btn_grad, 1.0, 0.14, 0.48, 0.78, 0.96);
+    // 2. Adjacent glossy blue Win7 → unlock button (`orb-arrow-{normal,hover,pressed,disabled}.png` 38x38)
+    let orb_sp = if p.verifying {
+        sprites.orb_arrow_disabled.as_ref().or(sprites.orb_arrow_normal.as_ref())
+    } else if p.btn_pressed {
+        sprites.orb_arrow_pressed.as_ref().or(sprites.orb_arrow_normal.as_ref())
     } else if p.btn_hovered {
-        (f.pat_add_stop)(btn_grad, 0.0, 0.48, 0.82, 1.0, 0.96);
-        (f.pat_add_stop)(btn_grad, 0.47, 0.24, 0.64, 0.96, 0.96);
-        (f.pat_add_stop)(btn_grad, 0.50, 0.12, 0.50, 0.88, 0.98);
-        (f.pat_add_stop)(btn_grad, 1.0, 0.26, 0.70, 0.98, 0.96);
+        sprites.orb_arrow_hover.as_ref().or(sprites.orb_arrow_normal.as_ref())
     } else {
-        (f.pat_add_stop)(btn_grad, 0.0, 0.34, 0.72, 0.98, 0.92);
-        (f.pat_add_stop)(btn_grad, 0.47, 0.17, 0.54, 0.88, 0.92);
-        (f.pat_add_stop)(btn_grad, 0.50, 0.09, 0.42, 0.78, 0.96);
-        (f.pat_add_stop)(btn_grad, 1.0, 0.16, 0.58, 0.92, 0.94);
-    }
-    (f.set_source)(cr, btn_grad);
-    (f.fill_preserve)(cr);
-    (f.pat_destroy)(btn_grad);
-
-    // Outer blue-navy border
-    (f.set_rgba)(cr, 0.06, 0.22, 0.46, 0.90);
-    (f.set_lw)(cr, 1.1);
-    (f.stroke)(cr);
-
-    // Inner specular glass rim
-    let inner_sb = RectF {
-        x: sb.x + 1.2,
-        y: sb.y + 1.2,
-        w: sb.w - 2.4,
-        h: sb.h - 2.4,
+        sprites.orb_arrow_normal.as_ref()
     };
-    draw_rounded_rect(f, cr, inner_sb, 3.0);
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.52);
-    (f.set_lw)(cr, 0.9);
-    (f.stroke)(cr);
+    if let Some(sp) = orb_sp {
+        let draw_sz = 36.0;
+        blit_decoded_scaled(
+            f,
+            cr,
+            sp,
+            RectF {
+                x: sb.x + (sb.w - draw_sz) * 0.5,
+                y: sb.y + (sb.h - draw_sz) * 0.5,
+                w: draw_sz,
+                h: draw_sz,
+            },
+        );
+    } else {
+        if p.btn_hovered && !p.btn_pressed {
+            let glow = RectF {
+                x: sb.x - 2.5,
+                y: sb.y - 2.5,
+                w: sb.w + 5.0,
+                h: sb.h + 5.0,
+            };
+            draw_rounded_rect(f, cr, glow, 6.0);
+            (f.set_rgba)(cr, 0.56, 0.86, 1.0, 0.42);
+            (f.fill)(cr);
+        }
 
-    // Bold crisp white → arrow inside unlock button
-    let acx = sb.x + sb.w * 0.5;
-    let acy = sb.y + sb.h * 0.5;
-    (f.save)(cr);
-    (f.set_line_cap)(cr, CAIRO_LINE_CAP_ROUND);
-    (f.set_line_join)(cr, CAIRO_LINE_JOIN_ROUND);
+        draw_rounded_rect(f, cr, sb, 4.0);
+        let btn_grad = (f.pat_linear)(sb.x, sb.y, sb.x, sb.y + sb.h);
+        if p.btn_pressed {
+            (f.pat_add_stop)(btn_grad, 0.0, 0.12, 0.42, 0.72, 0.96);
+            (f.pat_add_stop)(btn_grad, 0.50, 0.08, 0.34, 0.64, 0.98);
+            (f.pat_add_stop)(btn_grad, 1.0, 0.14, 0.48, 0.78, 0.96);
+        } else if p.btn_hovered {
+            (f.pat_add_stop)(btn_grad, 0.0, 0.48, 0.82, 1.0, 0.96);
+            (f.pat_add_stop)(btn_grad, 0.47, 0.24, 0.64, 0.96, 0.96);
+            (f.pat_add_stop)(btn_grad, 0.50, 0.12, 0.50, 0.88, 0.98);
+            (f.pat_add_stop)(btn_grad, 1.0, 0.26, 0.70, 0.98, 0.96);
+        } else {
+            (f.pat_add_stop)(btn_grad, 0.0, 0.34, 0.72, 0.98, 0.92);
+            (f.pat_add_stop)(btn_grad, 0.47, 0.17, 0.54, 0.88, 0.92);
+            (f.pat_add_stop)(btn_grad, 0.50, 0.09, 0.42, 0.78, 0.96);
+            (f.pat_add_stop)(btn_grad, 1.0, 0.16, 0.58, 0.92, 0.94);
+        }
+        (f.set_source)(cr, btn_grad);
+        (f.fill_preserve)(cr);
+        (f.pat_destroy)(btn_grad);
 
-    // Subtle dark shadow behind arrow
-    (f.set_rgba)(cr, 0.02, 0.12, 0.28, 0.58);
-    (f.set_lw)(cr, 2.6);
-    (f.move_to)(cr, acx - 7.0, acy + 1.0);
-    (f.line_to)(cr, acx + 6.5, acy + 1.0);
-    (f.move_to)(cr, acx + 1.5, acy - 4.5);
-    (f.line_to)(cr, acx + 7.0, acy + 1.0);
-    (f.line_to)(cr, acx + 1.5, acy + 6.5);
-    (f.stroke)(cr);
+        (f.set_rgba)(cr, 0.06, 0.22, 0.46, 0.90);
+        (f.set_lw)(cr, 1.1);
+        (f.stroke)(cr);
 
-    // Pure white arrow stroke
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.98);
-    (f.set_lw)(cr, 2.4);
-    (f.move_to)(cr, acx - 7.0, acy);
-    (f.line_to)(cr, acx + 6.5, acy);
-    (f.move_to)(cr, acx + 1.5, acy - 5.5);
-    (f.line_to)(cr, acx + 7.0, acy);
-    (f.line_to)(cr, acx + 1.5, acy + 5.5);
-    (f.stroke)(cr);
-    (f.restore)(cr);
+        let inner_sb = RectF {
+            x: sb.x + 1.2,
+            y: sb.y + 1.2,
+            w: sb.w - 2.4,
+            h: sb.h - 2.4,
+        };
+        draw_rounded_rect(f, cr, inner_sb, 3.0);
+        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.52);
+        (f.set_lw)(cr, 0.9);
+        (f.stroke)(cr);
+
+        let acx = sb.x + sb.w * 0.5;
+        let acy = sb.y + sb.h * 0.5;
+        (f.save)(cr);
+        (f.set_line_cap)(cr, CAIRO_LINE_CAP_ROUND);
+        (f.set_line_join)(cr, CAIRO_LINE_JOIN_ROUND);
+
+        (f.set_rgba)(cr, 0.02, 0.12, 0.28, 0.58);
+        (f.set_lw)(cr, 2.6);
+        (f.move_to)(cr, acx - 7.0, acy + 1.0);
+        (f.line_to)(cr, acx + 6.5, acy + 1.0);
+        (f.move_to)(cr, acx + 1.5, acy - 4.5);
+        (f.line_to)(cr, acx + 7.0, acy + 1.0);
+        (f.line_to)(cr, acx + 1.5, acy + 6.5);
+        (f.stroke)(cr);
+
+        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.98);
+        (f.set_lw)(cr, 2.4);
+        (f.move_to)(cr, acx - 7.0, acy);
+        (f.line_to)(cr, acx + 6.5, acy);
+        (f.move_to)(cr, acx + 1.5, acy - 5.5);
+        (f.line_to)(cr, acx + 7.0, acy);
+        (f.line_to)(cr, acx + 1.5, acy + 5.5);
+        (f.stroke)(cr);
+        (f.restore)(cr);
+    }
+
+    // 3. Caps Lock warning tooltip below password box (`glyph-warning.png` 32x32)
+    if p.caps_lock_on && !p.verifying {
+        let caps_y = if p.error_msg.is_some() {
+            layout.error_y + 40.0
+        } else {
+            layout.error_y
+        };
+        let msg = tr(p.lang, "caps_lock_on");
+        let font = "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.2";
+        let (tw, th) = measure_pango_text(f, cr, msg, font);
+        let tip_w = ((tw as f64) + 46.0).clamp(160.0, 360.0);
+        let tip_h = ((th as f64) + 14.0).max(30.0);
+        let tr_rect = RectF {
+            x: layout.cx - tip_w * 0.5,
+            y: caps_y,
+            w: tip_w,
+            h: tip_h,
+        };
+        draw_rounded_rect(f, cr, tr_rect, 5.0);
+        (f.set_rgba)(cr, 0.98, 0.97, 0.90, 0.94);
+        (f.fill_preserve)(cr);
+        (f.set_rgba)(cr, 0.62, 0.54, 0.24, 0.88);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+        if let Some(ref warn_sp) = sprites.glyph_warning {
+            blit_decoded_scaled(
+                f,
+                cr,
+                warn_sp,
+                RectF {
+                    x: tr_rect.x + 8.0,
+                    y: tr_rect.y + (tr_rect.h - 20.0) * 0.5,
+                    w: 20.0,
+                    h: 20.0,
+                },
+            );
+        } else {
+            (f.new_sub_path)(cr);
+            (f.arc)(cr, tr_rect.x + 18.0, tr_rect.y + tr_rect.h * 0.5, 7.5, 0.0, 2.0 * std::f64::consts::PI);
+            (f.set_rgba)(cr, 0.92, 0.68, 0.10, 0.96);
+            (f.fill)(cr);
+            draw_pango_text(f, cr, "!", "Segoe UI, Sans Bold 9", tr_rect.x + 15.8, tr_rect.y + (tr_rect.h - 14.0) * 0.5, None, (0.12, 0.10, 0.04, 0.98));
+        }
+        draw_pango_text(
+            f,
+            cr,
+            msg,
+            font,
+            tr_rect.x + 34.0,
+            tr_rect.y + (tr_rect.h - (th as f64)) * 0.5,
+            Some((tip_w - 42.0) as i32),
+            (0.14, 0.14, 0.16, 0.98),
+        );
+    }
 }
 
 unsafe fn draw_error_pill(f: &LockGfxLibs, cr: *mut c_void, layout: &LockLayout, msg: &str) {
@@ -1756,13 +2113,77 @@ unsafe fn draw_bottom_branding(
     draw_centered_shadowed_text(f, cr, watermark, font, wf * 0.5 + 10.0, y, (0.94, 0.98, 1.0, 0.92));
 }
 
+unsafe fn draw_bottom_left_ease_button(
+    f: &LockGfxLibs,
+    cr: *mut c_void,
+    layout: &LockLayout,
+    p: &RenderParams<'_>,
+    sprites: &LogonSprites,
+) {
+    let eb = layout.ease_btn;
+    let btn_sp = if p.ease_open {
+        sprites.btn_glass_pressed.as_ref().or(sprites.btn_glass_normal.as_ref())
+    } else if p.ease_hovered {
+        sprites.btn_glass_hover.as_ref().or(sprites.btn_glass_normal.as_ref())
+    } else {
+        sprites.btn_glass_normal.as_ref()
+    };
+    if let Some(sp) = btn_sp {
+        blit_decoded_nine_slice(f, cr, sp, eb, [6, 6, 6, 6]);
+    } else {
+        draw_rounded_rect(f, cr, eb, 5.0);
+        (f.set_rgba)(cr, 0.16, 0.36, 0.58, if p.ease_hovered || p.ease_open { 0.68 } else { 0.44 });
+        (f.fill_preserve)(cr);
+        (f.set_rgba)(cr, 0.90, 0.97, 1.0, 0.66);
+        (f.set_lw)(cr, 1.1);
+        (f.stroke)(cr);
+    }
+
+    if let Some(ref g) = sprites.glyph_a11y {
+        let sz = 22.0;
+        blit_decoded_scaled(
+            f,
+            cr,
+            g,
+            RectF {
+                x: eb.x + (eb.w - sz) * 0.5,
+                y: eb.y + (eb.h - sz) * 0.5,
+                w: sz,
+                h: sz,
+            },
+        );
+    } else {
+        let ax = eb.x + eb.w * 0.5;
+        let ay = eb.y + eb.h * 0.5;
+        let pi = std::f64::consts::PI;
+        (f.new_sub_path)(cr);
+        (f.arc)(cr, ax, ay, 8.5, 0.0, 2.0 * pi);
+        (f.set_rgba)(cr, 0.88, 0.96, 1.0, 0.22);
+        (f.fill_preserve)(cr);
+        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.78);
+        (f.set_lw)(cr, 1.1);
+        (f.stroke)(cr);
+        (f.new_sub_path)(cr);
+        (f.arc)(cr, ax, ay - 3.2, 1.8, 0.0, 2.0 * pi);
+        (f.set_rgba)(cr, 0.98, 0.99, 1.0, 0.95);
+        (f.fill)(cr);
+        (f.move_to)(cr, ax - 3.5, ay + 0.5);
+        (f.line_to)(cr, ax + 3.5, ay + 0.5);
+        (f.move_to)(cr, ax, ay + 0.5);
+        (f.line_to)(cr, ax, ay + 5.0);
+        (f.set_lw)(cr, 1.3);
+        (f.stroke)(cr);
+    }
+}
+
 unsafe fn draw_bottom_right_badge(
     f: &LockGfxLibs,
     cr: *mut c_void,
     layout: &LockLayout,
-    clock_time: &str,
-    clock_date: &str,
+    p: &RenderParams<'_>,
+    sprites: &LogonSprites,
 ) {
+    // 1. Compact live clock glass pill left of the crimson split Power button
     let cb = layout.clock_badge;
     draw_rounded_rect(f, cr, cb, 7.0);
     let bg = (f.pat_linear)(cb.x, cb.y, cb.x, cb.y + cb.h);
@@ -1777,96 +2198,118 @@ unsafe fn draw_bottom_right_badge(
     (f.set_lw)(cr, 1.0);
     (f.stroke)(cr);
 
-    // Subtle Win7 accessibility ring icon (left)
-    let ax = cb.x + 20.0;
-    let ay = cb.y + cb.h * 0.5;
-    let pi = std::f64::consts::PI;
-    (f.new_sub_path)(cr);
-    (f.arc)(cr, ax, ay, 8.5, 0.0, 2.0 * pi);
-    (f.set_rgba)(cr, 0.88, 0.96, 1.0, 0.22);
-    (f.fill_preserve)(cr);
-    (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.72);
-    (f.set_lw)(cr, 1.1);
-    (f.stroke)(cr);
-    (f.new_sub_path)(cr);
-    (f.arc)(cr, ax, ay - 3.2, 1.8, 0.0, 2.0 * pi);
-    (f.set_rgba)(cr, 0.98, 0.99, 1.0, 0.92);
-    (f.fill)(cr);
-    (f.move_to)(cr, ax - 3.5, ay + 0.5);
-    (f.line_to)(cr, ax + 3.5, ay + 0.5);
-    (f.move_to)(cr, ax, ay + 0.5);
-    (f.line_to)(cr, ax, ay + 5.0);
-    (f.set_lw)(cr, 1.3);
-    (f.stroke)(cr);
-
-    // Subtle Win7 crimson power glyph indicator
-    let px = cb.x + 44.0;
-    let py = cb.y + cb.h * 0.5;
-    (f.new_sub_path)(cr);
-    (f.arc)(cr, px, py, 8.5, 0.0, 2.0 * pi);
-    (f.set_rgba)(cr, 0.78, 0.16, 0.14, 0.74);
-    (f.fill_preserve)(cr);
-    (f.set_rgba)(cr, 1.0, 0.88, 0.86, 0.68);
-    (f.set_lw)(cr, 1.0);
-    (f.stroke)(cr);
-    (f.new_sub_path)(cr);
-    (f.arc)(cr, px, py + 0.5, 4.2, -0.2 * pi, 1.2 * pi);
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.95);
-    (f.set_lw)(cr, 1.4);
-    (f.stroke)(cr);
-    (f.move_to)(cr, px, py - 5.0);
-    (f.line_to)(cr, px, py - 0.5);
-    (f.stroke)(cr);
-
-    // Vertical glass divider
-    (f.move_to)(cr, cb.x + 62.0, cb.y + 9.0);
-    (f.line_to)(cr, cb.x + 62.0, cb.y + cb.h - 9.0);
-    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.28);
-    (f.set_lw)(cr, 1.0);
-    (f.stroke)(cr);
-
-    // Live HH:MM and YYYY/MM/DD readout
-    let tx = cb.x + 74.0;
+    let tx = cb.x + 14.0;
     draw_pango_text(
         f,
         cr,
-        clock_time,
+        p.clock_time,
         "Segoe UI, Sans Bold 11.5",
         tx + 1.0,
         cb.y + 6.5,
-        Some(94),
+        Some(104),
         (0.0, 0.03, 0.09, 0.72),
     );
     draw_pango_text(
         f,
         cr,
-        clock_time,
+        p.clock_time,
         "Segoe UI, Sans Bold 11.5",
         tx,
         cb.y + 5.5,
-        Some(94),
+        Some(104),
         (0.98, 0.99, 1.0, 0.98),
     );
     draw_pango_text(
         f,
         cr,
-        clock_date,
+        p.clock_date,
         "Segoe UI, Sans 8.5",
         tx + 1.0,
         cb.y + 26.5,
-        Some(96),
+        Some(104),
         (0.0, 0.03, 0.09, 0.70),
     );
     draw_pango_text(
         f,
         cr,
-        clock_date,
+        p.clock_date,
         "Segoe UI, Sans 8.5",
         tx,
         cb.y + 25.5,
-        Some(96),
+        Some(104),
         (0.90, 0.96, 1.0, 0.94),
     );
+
+    // 2. Authentic Win7 bottom-right crimson split Power button (`power-main-*.png` + `power-arrow-*.png` + `glyph-power.png`)
+    let pm = layout.power_main_btn;
+    let pa = layout.power_arrow_btn;
+    let main_sp = if p.power_hovered {
+        sprites.power_main_hover.as_ref().or(sprites.power_main_normal.as_ref())
+    } else {
+        sprites.power_main_normal.as_ref()
+    };
+    let arrow_sp = if p.power_hovered {
+        sprites.power_arrow_hover.as_ref().or(sprites.power_arrow_normal.as_ref())
+    } else {
+        sprites.power_arrow_normal.as_ref()
+    };
+
+    if let Some(sp) = main_sp {
+        blit_decoded_nine_slice(f, cr, sp, pm, [5, 5, 6, 6]);
+    } else {
+        draw_rounded_rect(f, cr, pm, 4.0);
+        (f.set_rgba)(cr, 0.80, 0.18, 0.14, if p.power_hovered { 0.94 } else { 0.82 });
+        (f.fill_preserve)(cr);
+        (f.set_rgba)(cr, 1.0, 0.86, 0.84, 0.72);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+    }
+    if let Some(sp) = arrow_sp {
+        blit_decoded_nine_slice(f, cr, sp, pa, [4, 4, 6, 6]);
+    } else {
+        draw_rounded_rect(f, cr, pa, 4.0);
+        (f.set_rgba)(cr, 0.72, 0.15, 0.12, if p.power_hovered { 0.94 } else { 0.82 });
+        (f.fill_preserve)(cr);
+        (f.set_rgba)(cr, 1.0, 0.86, 0.84, 0.72);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+    }
+
+    if let Some(ref g) = sprites.glyph_power {
+        let sz = 20.0;
+        blit_decoded_scaled(
+            f,
+            cr,
+            g,
+            RectF {
+                x: pm.x + (pm.w - sz) * 0.5,
+                y: pm.y + (pm.h - sz) * 0.5,
+                w: sz,
+                h: sz,
+            },
+        );
+    } else {
+        let px = pm.x + pm.w * 0.5;
+        let py = pm.y + pm.h * 0.5;
+        let pi = std::f64::consts::PI;
+        (f.new_sub_path)(cr);
+        (f.arc)(cr, px, py + 0.5, 5.2, -0.2 * pi, 1.2 * pi);
+        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
+        (f.set_lw)(cr, 1.6);
+        (f.stroke)(cr);
+        (f.move_to)(cr, px, py - 6.0);
+        (f.line_to)(cr, px, py - 0.5);
+        (f.stroke)(cr);
+    }
+    // Upward chevron inside power split arrow
+    let ax = pa.x + pa.w * 0.5;
+    let ay = pa.y + pa.h * 0.5;
+    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.94);
+    (f.set_lw)(cr, 1.5);
+    (f.move_to)(cr, ax - 3.5, ay + 1.5);
+    (f.line_to)(cr, ax, ay - 2.0);
+    (f.line_to)(cr, ax + 3.5, ay + 1.5);
+    (f.stroke)(cr);
 }
 
 fn render_lock_surface_pixels(assets: &mut LockAssets, p: &RenderParams<'_>) -> Vec<u8> {
@@ -1914,8 +2357,8 @@ fn render_lock_surface_pixels(assets: &mut LockAssets, p: &RenderParams<'_>) -> 
                         draw_fallback_logon_gradient(f, cr, wf, hf);
                     }
 
-                    // 2. Win7 132x132 Double-Crystal Glass Avatar Frame
-                    draw_avatar_frame(f, cr, &layout, assets.avatar.as_ref());
+                    // 2. Win7 132x132 Double-Crystal Glass Avatar Frame (`avatar-frame-125.png`)
+                    draw_avatar_frame(f, cr, &layout, assets.avatar.as_ref(), &assets.sprites);
 
                     // 3. Bold White Display Name + Localized "Locked" Subtitle
                     draw_centered_shadowed_text(
@@ -1937,19 +2380,22 @@ fn render_lock_surface_pixels(assets: &mut LockAssets, p: &RenderParams<'_>) -> 
                         (0.90, 0.96, 1.0, 0.94),
                     );
 
-                    // 4. Win7 Password Box (268x32) + Glossy Blue → Submit Button (34x32)
-                    draw_password_row(f, cr, &layout, p);
+                    // 4. Win7 Password Box (268x32) + Glossy Blue → Submit Button (34x32) + Caps Lock Tooltip
+                    draw_password_row(f, cr, &layout, p, &assets.sprites);
 
                     // 5. Optional Error Message Pill on Auth Failure
                     if let Some(err) = p.error_msg {
                         draw_error_pill(f, cr, &layout, err);
                     }
 
-                    // 6. Bottom-Center Win7 Brand Logo or Watermark
+                    // 6. Bottom-Left Win7 Ease of Access Glass Button (`btn-glass-*.png` + `glyph-a11y.png`)
+                    draw_bottom_left_ease_button(f, cr, &layout, p, &assets.sprites);
+
+                    // 7. Bottom-Center Win7 Brand Logo or Watermark
                     draw_bottom_branding(f, cr, wf, hf, p.lang, assets.brand.as_ref());
 
-                    // 7. Bottom-Right Win7 Power/Accessibility/Clock Badge
-                    draw_bottom_right_badge(f, cr, &layout, p.clock_time, p.clock_date);
+                    // 8. Bottom-Right Live Clock + Crimson Split Power Button (`power-main/arrow-*.png` + `glyph-power.png`)
+                    draw_bottom_right_badge(f, cr, &layout, p, &assets.sprites);
 
                     // 8. LOG2-11: Interactive Win7 Ease of Access Modal Dialog
                     if p.ease_open {
@@ -2063,14 +2509,138 @@ fn render_lock_surface_pixels(assets: &mut LockAssets, p: &RenderParams<'_>) -> 
 // Wayland `ext-session-lock-v1` Client Application State
 // ============================================================================
 
+/// Allocate a persistent anonymous SHM backing file via `memfd_create(MFD_CLOEXEC)`
+/// (falling back to an immediately-unlinked `/tmp` file if `memfd_create` is unavailable).
+fn create_shm_backing_file(total_bytes: usize, seq: u64) -> Option<File> {
+    if total_bytes == 0 {
+        return None;
+    }
+    let cname = CString::new("aero7-dwm-lock-shm").ok()?;
+    let fd = unsafe { memfd_create(cname.as_ptr(), MFD_CLOEXEC) };
+    let file = if fd >= 0 {
+        unsafe { File::from_raw_fd(fd) }
+    } else {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = format!(
+            "/tmp/aero7_dwm_lock_shm_{}_{}_{}",
+            std::process::id(),
+            ts,
+            seq
+        );
+        let f = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .ok()?;
+        let _ = std::fs::remove_file(&path);
+        f
+    };
+    if file.set_len(total_bytes as u64).is_err() {
+        return None;
+    }
+    Some(file)
+}
+
+/// Choose an idle double-buffer slot index (`0` or `1`) without blocking on the compositor.
+fn pick_free_shm_slot(busy: [bool; 2], next_idx: usize) -> usize {
+    let preferred = next_idx % 2;
+    if !busy[preferred] {
+        preferred
+    } else if !busy[1 - preferred] {
+        1 - preferred
+    } else {
+        preferred
+    }
+}
+
+/// Pure outcome mapper for async PAM verification results (unit-tested independently of libpam).
+fn apply_auth_outcome(lang: LockLang, outcome: PamAuthOutcome) -> (bool, Option<String>) {
+    match outcome {
+        PamAuthOutcome::Authenticated => (true, None),
+        PamAuthOutcome::Denied => (false, Some(tr(lang, "auth_failed").to_string())),
+        PamAuthOutcome::Unavailable => (false, Some(tr(lang, "pam_unavailable").to_string())),
+    }
+}
+
+/// Persistent double-buffered Wayland SHM pool allocated ONCE per output resolution
+/// (eliminates per-keystroke 14.7 MiB `/tmp` file churn!).
+struct ShmDoubleBuffer {
+    width: i32,
+    height: i32,
+    frame_bytes: usize,
+    file: File,
+    pool: wl_shm_pool::WlShmPool,
+    buffers: [wl_buffer::WlBuffer; 2],
+    busy: [bool; 2],
+    next_idx: usize,
+}
+
+impl ShmDoubleBuffer {
+    fn create(
+        shm: &wl_shm::WlShm,
+        qh: &QueueHandle<LockApp>,
+        surface_idx: usize,
+        width: i32,
+        height: i32,
+        seq: u64,
+    ) -> Option<Self> {
+        let frame_bytes = (width.max(1) as usize)
+            .checked_mul(height.max(1) as usize)?
+            .checked_mul(4)?;
+        let total_bytes = frame_bytes.checked_mul(2)?;
+        let total_i32 = i32::try_from(total_bytes).ok()?;
+        let frame_i32 = i32::try_from(frame_bytes).ok()?;
+        let file = create_shm_backing_file(total_bytes, seq)?;
+        let pool = shm.create_pool(file.as_fd(), total_i32, qh, ());
+        let b0 = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            qh,
+            (surface_idx, 0),
+        );
+        let b1 = pool.create_buffer(
+            frame_i32,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            qh,
+            (surface_idx, 1),
+        );
+        Some(Self {
+            width,
+            height,
+            frame_bytes,
+            file,
+            pool,
+            buffers: [b0, b1],
+            busy: [false, false],
+            next_idx: 0,
+        })
+    }
+
+    fn destroy(self) {
+        self.buffers[0].destroy();
+        self.buffers[1].destroy();
+        self.pool.destroy();
+    }
+}
+
 struct LockSurfaceSlot {
     wl_surface: wl_surface::WlSurface,
     lock_surface: ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
     width: i32,
     height: i32,
     configured: bool,
-    #[allow(dead_code)]
-    shm_file: Option<File>,
+    shm_ring: Option<ShmDoubleBuffer>,
 }
 
 struct LockApp {
@@ -2096,7 +2666,7 @@ struct LockApp {
     first_frame_at: Option<Instant>,
     last_clock_minute: u64,
 
-    // Input & auth state
+    // Input & async PAM auth state
     password: PasswordBuffer,
     left_shift: bool,
     right_shift: bool,
@@ -2107,9 +2677,14 @@ struct LockApp {
     pointer_y: f64,
     btn_hovered: bool,
     btn_pressed: bool,
+    ease_hovered: bool,
+    power_hovered: bool,
     ease_open: bool,
     ease_flags: [bool; 4],
     verifying: bool,
+    auth_rx: Option<Receiver<PamAuthOutcome>>,
+    auth_anim_frame: u32,
+    last_auth_tick: Option<Instant>,
     error_msg: Option<String>,
     shm_seq: u64,
 }
@@ -2148,9 +2723,14 @@ impl LockApp {
             pointer_y: 0.0,
             btn_hovered: false,
             btn_pressed: false,
+            ease_hovered: false,
+            power_hovered: false,
             ease_open: false,
             ease_flags: [false; 4],
             verifying: false,
+            auth_rx: None,
+            auth_anim_frame: 0,
+            last_auth_tick: None,
             error_msg: None,
             shm_seq: 0,
         }
@@ -2175,7 +2755,7 @@ impl LockApp {
             width: 0,
             height: 0,
             configured: false,
-            shm_file: None,
+            shm_ring: None,
         });
     }
 
@@ -2206,8 +2786,10 @@ impl LockApp {
         let (clock_time, clock_date, minute_key) = format_clock_lines();
         self.last_clock_minute = minute_key;
 
-        let hovered = self.btn_hovered && self.pointer_surface_idx == Some(idx);
+        let on_this_surface = self.pointer_surface_idx == Some(idx);
+        let hovered = self.btn_hovered && on_this_surface;
         let pressed = self.btn_pressed && hovered;
+        let caps_on = (self.mods_locked & 0x2) != 0;
         let params = RenderParams {
             width: w,
             height: h,
@@ -2216,7 +2798,11 @@ impl LockApp {
             password_dots_count: self.password.len_chars(),
             btn_hovered: hovered,
             btn_pressed: pressed,
+            ease_hovered: self.ease_hovered && on_this_surface,
+            power_hovered: self.power_hovered && on_this_surface,
+            caps_lock_on: caps_on,
             verifying: self.verifying,
+            auth_anim_frame: self.auth_anim_frame,
             error_msg: self.error_msg.as_deref(),
             clock_time: &clock_time,
             clock_date: &clock_date,
@@ -2225,42 +2811,36 @@ impl LockApp {
         };
         let pixels = render_lock_surface_pixels(&mut self.assets, &params);
 
-        self.shm_seq = self.shm_seq.wrapping_add(1);
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path = format!(
-            "/tmp/aero7_dwm_lock_shm_{}_{}_{}",
-            std::process::id(),
-            ts,
-            self.shm_seq
-        );
-        let Ok(mut file) = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-        else {
-            return;
-        };
-        let _ = std::fs::remove_file(&path);
-        if file.write_all(&pixels).is_err() || file.seek(SeekFrom::Start(0)).is_err() {
-            return;
+        let needs_alloc = self
+            .surfaces
+            .get(idx)
+            .and_then(|s| s.shm_ring.as_ref())
+            .map(|ring| ring.width != w || ring.height != h)
+            .unwrap_or(true);
+        if needs_alloc {
+            self.shm_seq = self.shm_seq.wrapping_add(1);
+            let seq = self.shm_seq;
+            if let Some(slot) = self.surfaces.get_mut(idx) {
+                if let Some(old) = slot.shm_ring.take() {
+                    old.destroy();
+                }
+                slot.shm_ring = ShmDoubleBuffer::create(&shm, qh, idx, w, h, seq);
+            }
         }
 
-        let size_bytes = (w as i64 * h as i64 * 4) as i32;
-        let pool = shm.create_pool(file.as_fd(), size_bytes, qh, ());
-        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
-        pool.destroy();
-
-        wl_surface.attach(Some(&buffer), 0, 0);
-        wl_surface.damage_buffer(0, 0, w, h);
-        wl_surface.commit();
-
-        if let Some(slot) = self.surfaces.get_mut(idx) {
-            slot.shm_file = Some(file);
+        if let Some(ring) = self.surfaces.get_mut(idx).and_then(|s| s.shm_ring.as_mut()) {
+            let buf_idx = pick_free_shm_slot(ring.busy, ring.next_idx);
+            let offset = (buf_idx * ring.frame_bytes) as u64;
+            if ring.file.seek(SeekFrom::Start(offset)).is_err()
+                || ring.file.write_all(&pixels).is_err()
+            {
+                return;
+            }
+            ring.busy[buf_idx] = true;
+            ring.next_idx = 1 - buf_idx;
+            wl_surface.attach(Some(&ring.buffers[buf_idx]), 0, 0);
+            wl_surface.damage_buffer(0, 0, w, h);
+            wl_surface.commit();
         }
         if self.first_frame_at.is_none() {
             self.first_frame_at = Some(Instant::now());
@@ -2276,45 +2856,101 @@ impl LockApp {
     }
 
     fn update_pointer_hover(&mut self) {
-        let next_hovered = self
+        let (next_btn, next_ease, next_power) = self
             .pointer_surface_idx
             .and_then(|idx| self.surfaces.get(idx))
             .map(|slot| {
-                slot.configured
-                    && LockLayout::for_size(slot.width, slot.height)
-                        .submit_btn_contains(self.pointer_x, self.pointer_y)
+                if !slot.configured {
+                    return (false, false, false);
+                }
+                let layout = LockLayout::for_size(slot.width, slot.height);
+                (
+                    layout.submit_btn_contains(self.pointer_x, self.pointer_y),
+                    layout.ease_btn_contains(self.pointer_x, self.pointer_y),
+                    layout.power_btn_contains(self.pointer_x, self.pointer_y),
+                )
             })
-            .unwrap_or(false);
-        if next_hovered != self.btn_hovered {
-            self.btn_hovered = next_hovered;
+            .unwrap_or((false, false, false));
+        if next_btn != self.btn_hovered
+            || next_ease != self.ease_hovered
+            || next_power != self.power_hovered
+        {
+            self.btn_hovered = next_btn;
+            self.ease_hovered = next_ease;
+            self.power_hovered = next_power;
             self.needs_redraw = true;
         }
     }
 
-    fn submit_password(&mut self, conn: &Connection, qh: &QueueHandle<Self>) {
+    /// Launch Linux-PAM verification on an async worker thread so the lock screen UI stays
+    /// responsive with a smooth spinning Win7 authenticating ring (zero main-thread stall!).
+    fn submit_password(&mut self, _conn: &Connection, qh: &QueueHandle<Self>) {
         if self.verifying || self.unlock_requested {
             return;
         }
+        let mut pw_copy = PasswordBuffer::new();
+        for ch in self.password.as_str().chars() {
+            pw_copy.push_char(ch);
+        }
+        self.password.zeroize();
+
+        let login = self.user.login_name.clone();
+        let (tx, rx) = mpsc::channel::<PamAuthOutcome>();
+        let spawned = std::thread::Builder::new()
+            .name("aero7-lock-pam".into())
+            .spawn(move || {
+                let outcome = pam_authenticate_user(&login, pw_copy.as_str());
+                pw_copy.zeroize();
+                let _ = tx.send(outcome);
+            });
+        if spawned.is_err() {
+            self.error_msg = Some(tr(self.lang, "pam_unavailable").to_string());
+            self.needs_redraw = true;
+            return;
+        }
         self.verifying = true;
+        self.auth_rx = Some(rx);
+        self.auth_anim_frame = 0;
+        self.last_auth_tick = Some(Instant::now());
         self.error_msg = None;
         self.redraw_all(qh);
-        let _ = conn.flush();
+    }
 
-        let outcome = pam_authenticate_user(&self.user.login_name, self.password.as_str());
-        self.password.zeroize();
-        self.verifying = false;
-
-        match outcome {
-            PamAuthOutcome::Authenticated => {
-                self.unlock_requested = true;
+    /// Poll the async PAM worker channel and advance the 20fps authenticating spinner ring.
+    fn poll_auth_result(&mut self) {
+        let Some(ref rx) = self.auth_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.auth_rx = None;
+                self.verifying = false;
+                self.last_auth_tick = None;
+                let (unlocked, err) = apply_auth_outcome(self.lang, outcome);
+                if unlocked {
+                    self.unlock_requested = true;
+                } else {
+                    self.error_msg = err;
+                    self.needs_redraw = true;
+                }
             }
-            PamAuthOutcome::Denied => {
-                self.error_msg = Some(tr(self.lang, "auth_failed").to_string());
-                self.needs_redraw = true;
-            }
-            PamAuthOutcome::Unavailable => {
+            Err(TryRecvError::Disconnected) => {
+                self.auth_rx = None;
+                self.verifying = false;
+                self.last_auth_tick = None;
                 self.error_msg = Some(tr(self.lang, "pam_unavailable").to_string());
                 self.needs_redraw = true;
+            }
+            Err(TryRecvError::Empty) => {
+                let due = self
+                    .last_auth_tick
+                    .map(|t| t.elapsed() >= Duration::from_millis(50))
+                    .unwrap_or(true);
+                if due {
+                    self.auth_anim_frame = self.auth_anim_frame.wrapping_add(1);
+                    self.last_auth_tick = Some(Instant::now());
+                    self.needs_redraw = true;
+                }
             }
         }
     }
@@ -2415,17 +3051,25 @@ impl Dispatch<wl_shm_pool::WlShmPool, ()> for LockApp {
     }
 }
 
-impl Dispatch<wl_buffer::WlBuffer, ()> for LockApp {
+impl Dispatch<wl_buffer::WlBuffer, (usize, usize)> for LockApp {
     fn event(
-        _: &mut Self,
-        buffer: &wl_buffer::WlBuffer,
+        state: &mut Self,
+        _buffer: &wl_buffer::WlBuffer,
         event: wl_buffer::Event,
-        _: &(),
+        &(surface_idx, buf_idx): &(usize, usize),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_buffer::Event::Release = event {
-            buffer.destroy();
+            if let Some(ring) = state
+                .surfaces
+                .get_mut(surface_idx)
+                .and_then(|s| s.shm_ring.as_mut())
+            {
+                if buf_idx < 2 {
+                    ring.busy[buf_idx] = false;
+                }
+            }
         }
     }
 }
@@ -2479,8 +3123,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for LockApp {
                 mods_locked,
                 ..
             } => {
+                let prev_caps = (state.mods_locked & 0x2) != 0;
                 state.mods_depressed = mods_depressed;
                 state.mods_locked = mods_locked;
+                if prev_caps != ((mods_locked & 0x2) != 0) {
+                    state.needs_redraw = true;
+                }
             }
             wl_keyboard::Event::Key {
                 key,
@@ -2494,6 +3142,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for LockApp {
                     }
                     if key == 54 {
                         state.right_shift = true;
+                        return;
+                    }
+                    if state.verifying {
                         return;
                     }
                     let shift =
@@ -2566,9 +3217,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for LockApp {
             }
             wl_pointer::Event::Leave { .. } => {
                 state.pointer_surface_idx = None;
-                if state.btn_hovered || state.btn_pressed {
+                if state.btn_hovered || state.btn_pressed || state.ease_hovered || state.power_hovered {
                     state.btn_hovered = false;
                     state.btn_pressed = false;
+                    state.ease_hovered = false;
+                    state.power_hovered = false;
                     state.needs_redraw = true;
                 }
             }
@@ -2595,10 +3248,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for LockApp {
                             let layout = LockLayout::for_size(slot.width, slot.height);
                             let px = state.pointer_x;
                             let py = state.pointer_y;
-                            // LOG2-11: Toggle Ease of Access modal when clicking accessibility ring
-                            let a11y_x = layout.clock_badge.x + 20.0;
-                            let a11y_y = layout.clock_badge.y + layout.clock_badge.h * 0.5;
-                            if (px - a11y_x).hypot(py - a11y_y) <= 13.0 {
+                            // LOG2-11: Toggle Ease of Access modal when clicking bottom-left Win7 Ease of Access button
+                            if layout.ease_btn_contains(px, py) {
                                 state.ease_open = !state.ease_open;
                                 state.needs_redraw = true;
                                 return;
@@ -2760,7 +3411,10 @@ fn main() -> Result<()> {
 
         if app.finished {
             app.password.zeroize();
-            for slot in app.surfaces.drain(..) {
+            for mut slot in app.surfaces.drain(..) {
+                if let Some(ring) = slot.shm_ring.take() {
+                    ring.destroy();
+                }
                 slot.lock_surface.destroy();
                 slot.wl_surface.destroy();
             }
@@ -2770,6 +3424,9 @@ fn main() -> Result<()> {
         }
 
         if app.locked {
+            // Poll async PAM worker channel & tick 20fps authenticating spinner ring
+            app.poll_auth_result();
+
             // Optional headless/KMS screenshot test auto-unlock timer
             if let Some(after_ms) = cli.test_unlock_after_ms {
                 let ready_to_unlock = if let Some(t_frame) = app.first_frame_at {
@@ -2796,7 +3453,10 @@ fn main() -> Result<()> {
             if app.unlock_requested {
                 app.password.zeroize();
                 session_lock.unlock_and_destroy();
-                for slot in app.surfaces.drain(..) {
+                for mut slot in app.surfaces.drain(..) {
+                    if let Some(ring) = slot.shm_ring.take() {
+                        ring.destroy();
+                    }
                     slot.lock_surface.destroy();
                     slot.wl_surface.destroy();
                 }
@@ -2819,7 +3479,8 @@ fn main() -> Result<()> {
                 events: POLLIN,
                 revents: 0,
             };
-            let ready = unsafe { poll(&mut pfd, 1, 100) };
+            let timeout_ms = if app.verifying { 50 } else { 100 };
+            let ready = unsafe { poll(&mut pfd, 1, timeout_ms) };
             if ready > 0 && (pfd.revents & POLLIN) != 0 {
                 match guard.read() {
                     Ok(_) => {}
@@ -2970,5 +3631,31 @@ mod tests {
             compute_cover_geometry(1600, 1200, 2560, 1440),
             (2560, 1920, 0, 240)
         );
+        // Bottom-left Ease-of-Access & bottom-right crimson split Power buttons stay inside viewport
+        assert!(layout.ease_btn.x < 100.0 && layout.ease_btn.y > 1300.0);
+        assert!(layout.power_main_btn.x > 2400.0 && layout.power_arrow_btn.x > layout.power_main_btn.x);
+        assert!(layout.ease_btn_contains(layout.ease_btn.x + 10.0, layout.ease_btn.y + 10.0));
+        assert!(layout.power_btn_contains(layout.power_main_btn.x + 10.0, layout.power_main_btn.y + 10.0));
+    }
+
+    #[test]
+    fn test_async_auth_outcome_shm_double_buffer_picker_and_nine_slice() {
+        assert_eq!(apply_auth_outcome(LockLang::En, PamAuthOutcome::Authenticated), (true, None));
+        let (ok_denied, msg_denied) = apply_auth_outcome(LockLang::ZhCn, PamAuthOutcome::Denied);
+        assert!(!ok_denied && msg_denied.as_deref() == Some(tr(LockLang::ZhCn, "auth_failed")));
+        let (ok_unavail, msg_unavail) = apply_auth_outcome(LockLang::En, PamAuthOutcome::Unavailable);
+        assert!(!ok_unavail && msg_unavail.as_deref() == Some(tr(LockLang::En, "pam_unavailable")));
+        assert!(!tr(LockLang::ZhCn, "caps_lock_on").is_empty());
+
+        // Double-buffer picker selects free slot cleanly
+        assert_eq!(pick_free_shm_slot([false, false], 0), 0);
+        assert_eq!(pick_free_shm_slot([true, false], 0), 1);
+        assert_eq!(pick_free_shm_slot([false, true], 1), 0);
+        assert_eq!(pick_free_shm_slot([true, true], 1), 1);
+
+        // 9-slice math preserves exact margins on edit box (`9x9` -> `268x32`)
+        let (sx, dx) = compute_nine_slice_segments(9, 268.0, 3, 3);
+        assert_eq!(sx, [(0.0, 3.0), (3.0, 3.0), (6.0, 3.0)]);
+        assert_eq!(dx, [(0.0, 3.0), (3.0, 262.0), (265.0, 3.0)]);
     }
 }

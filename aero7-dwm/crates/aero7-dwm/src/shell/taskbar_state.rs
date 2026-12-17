@@ -1039,25 +1039,53 @@ pub fn default_pinned_apps() -> Vec<PinnedApp> {
 }
 
 pub fn normalize_app_id(raw: &str) -> String {
-    let low = raw.trim().to_ascii_lowercase();
-    if low.contains("explorer") {
-        "aero7-explorer".into()
-    } else if low.contains("control") {
-        "aero7-control-panel".into()
-    } else if low.contains("ptyxis") || low.contains("terminal") {
-        "ptyxis".into()
-    } else if low.contains("notepad") {
-        "aero7-notepad".into()
-    } else if low.contains("potplayer") {
-        "potplayer-linux".into()
-    } else if low.contains("taskmgr") {
-        "aero7-taskmgr".into()
-    } else if low.contains("calc") {
-        "aero7-calc".into()
-    } else if low.is_empty() {
-        "aero7-window".into()
-    } else {
-        low
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return "aero7-window".into();
+    }
+    let clean = trimmed.strip_suffix(".desktop").unwrap_or(&trimmed);
+    let last_seg = clean.rsplit('.').next().unwrap_or(clean);
+    match clean {
+        "aero7-explorer" | "aero7_explorer" | "org.aero7.explorer" | "explorer" => {
+            "aero7-explorer".into()
+        }
+        "aero7-control-panel"
+        | "aero7_control_panel"
+        | "aero7-controlpanel"
+        | "org.aero7.controlpanel"
+        | "org.aero7.control-panel" => "aero7-control-panel".into(),
+        "ptyxis" | "org.gnome.ptyxis" | "aero7-terminal" => "ptyxis".into(),
+        "aero7-notepad" | "aero7_notepad" | "org.aero7.notepad" | "notepad" => {
+            "aero7-notepad".into()
+        }
+        "potplayer-linux" | "potplayer_linux" | "org.potplayer.linux" | "potplayer" => {
+            "potplayer-linux".into()
+        }
+        "aero7-taskmgr"
+        | "aero7_taskmgr"
+        | "aero7-task-manager"
+        | "org.aero7.taskmgr"
+        | "org.aero7.taskmanager"
+        | "taskmgr" => "aero7-taskmgr".into(),
+        "aero7-calc"
+        | "aero7_calc"
+        | "aero7-calculator"
+        | "org.aero7.calc"
+        | "org.aero7.calculator" => "aero7-calc".into(),
+        _ => {
+            // Handle reverse-DNS Aero7 namespace without broad substring collisions (e.g. `pavucontrol`, `libreoffice-calc`).
+            if clean.starts_with("org.aero7.") || clean.starts_with("com.aero7.") {
+                match last_seg {
+                    "explorer" => return "aero7-explorer".into(),
+                    "controlpanel" | "control-panel" => return "aero7-control-panel".into(),
+                    "notepad" => return "aero7-notepad".into(),
+                    "taskmgr" | "taskmanager" => return "aero7-taskmgr".into(),
+                    "calc" | "calculator" => return "aero7-calc".into(),
+                    _ => {}
+                }
+            }
+            clean.to_string()
+        }
     }
 }
 
@@ -1088,12 +1116,92 @@ pub fn accent_for_app_id(app_id: &str) -> (f64, f64, f64) {
 }
 
 /// Parse up to `limit` recent local file paths from `~/.local/share/recently-used.xbel`.
+#[allow(dead_code)]
 pub fn load_recent_files(limit: usize) -> Vec<String> {
     let path = user_home_dir().join(".local/share/recently-used.xbel");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
     parse_recent_xbel(&text, limit)
+}
+
+/// Parse up to `limit` recent local file paths associated with `app_id` via `<bookmark:application>`.
+pub fn load_recent_files_for_app(app_id: &str, limit: usize) -> Vec<String> {
+    let path = user_home_dir().join(".local/share/recently-used.xbel");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    parse_recent_xbel_for_app(&text, app_id, limit)
+}
+
+fn xbel_bookmark_matches_app(block: &str, app_id: &str) -> bool {
+    let norm_target = normalize_app_id(app_id);
+    if norm_target == "aero7-window" || app_id.trim().is_empty() {
+        return true;
+    }
+    let short_target = norm_target
+        .strip_prefix("aero7-")
+        .unwrap_or(&norm_target);
+
+    for seg in block.split("bookmark:application").skip(1) {
+        let tag_end = seg.find('>').unwrap_or(seg.len());
+        let attrs = &seg[..tag_end];
+        for attr_key in ["name=\"", "exec=\""] {
+            if let Some(after) = attrs.split(attr_key).nth(1) {
+                if let Some((val, _)) = after.split_once('"') {
+                    let first_tok = val
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or(val)
+                        .trim_matches('\'')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(val)
+                        .to_ascii_lowercase();
+                    let val_low = val.trim().to_ascii_lowercase();
+                    if normalize_app_id(&first_tok) == norm_target
+                        || normalize_app_id(&val_low) == norm_target
+                        || first_tok == norm_target
+                        || val_low == norm_target
+                        || (!short_target.is_empty()
+                            && (first_tok == short_target || val_low == short_target))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Parse `recently-used.xbel` filtering entries to bookmarks referencing `app_id` in `<bookmark:application>`.
+pub fn parse_recent_xbel_for_app(xml: &str, app_id: &str, limit: usize) -> Vec<String> {
+    if app_id.trim().is_empty() {
+        return parse_recent_xbel(xml, limit);
+    }
+    let mut out = Vec::new();
+    for raw_block in xml.split("<bookmark ").skip(1) {
+        let block = raw_block
+            .split_once("</bookmark>")
+            .map(|(head, _)| head)
+            .unwrap_or(raw_block);
+        if !xbel_bookmark_matches_app(block, app_id) {
+            continue;
+        }
+        if let Some(after_href) = block.split("href=\"file://").nth(1) {
+            if let Some((uri, _)) = after_href.split_once('"') {
+                let decoded = uri.replace("%20", " ");
+                if !decoded.is_empty() && !out.contains(&decoded) {
+                    out.push(decoded);
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn parse_recent_xbel(xml: &str, limit: usize) -> Vec<String> {
@@ -1252,6 +1360,25 @@ mod tests {
         let files = parse_recent_xbel(xml, 4);
         assert_eq!(files, vec!["/home/d/Documents/My Report.pdf", "/home/d/Pictures/aero7.png"]);
 
+        let xbel_apps = r#"
+<xbel>
+  <bookmark href="file:///home/d/Notes/readme.txt">
+    <info><metadata><bookmark:applications><bookmark:application name="aero7-notepad" exec="aero7-notepad %u"/></bookmark:applications></metadata></info>
+  </bookmark>
+  <bookmark href="file:///home/d/Videos/clip.mkv">
+    <info><metadata><bookmark:applications><bookmark:application name="PotPlayer-Linux" exec="potplayer-linux %f"/></bookmark:applications></metadata></info>
+  </bookmark>
+</xbel>"#;
+        assert_eq!(
+            parse_recent_xbel_for_app(xbel_apps, "aero7-notepad", 4),
+            vec!["/home/d/Notes/readme.txt"]
+        );
+        assert_eq!(
+            parse_recent_xbel_for_app(xbel_apps, "potplayer-linux", 4),
+            vec!["/home/d/Videos/clip.mkv"]
+        );
+        assert!(parse_recent_xbel_for_app(xbel_apps, "aero7-calc", 4).is_empty());
+
         let sb = SuperbarState::new();
         let out = Size::from((2560, 1440));
         let settings = AeroSettings::default();
@@ -1310,6 +1437,11 @@ mod tests {
         assert_eq!(normalize_app_id("org.gnome.Ptyxis"), "ptyxis");
         assert_eq!(normalize_app_id("PotPlayer-Linux"), "potplayer-linux");
         assert_eq!(normalize_app_id(""), "aero7-window");
+        // Non-collision checks: third-party apps containing "control" / "calc" / "terminal" must NOT collide!
+        assert_eq!(normalize_app_id("pavucontrol"), "pavucontrol");
+        assert_eq!(normalize_app_id("gnome-control-center"), "gnome-control-center");
+        assert_eq!(normalize_app_id("libreoffice-calc"), "libreoffice-calc");
+        assert_eq!(normalize_app_id("alacritty-terminal"), "alacritty-terminal");
 
         let sb = SuperbarState::new();
         let mut s = AeroSettings::default();

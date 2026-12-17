@@ -282,11 +282,23 @@ impl Aero7DwmState {
         let from_rect = Rectangle::new(cur_loc, cur_size);
 
         let meta = self.window_meta.entry(key).or_default();
-        if (maximized || snapped.is_some()) && !meta.maximized && meta.snapped.is_none() {
+        // Win32 `WINDOWPLACEMENT::rcNormalPosition` parity: preserve `normal_rect` strictly from
+        // the unmaximized/unsnapped/unstretched state so chained Snap -> Maximize -> Restore never loses it!
+        if (maximized || snapped.is_some())
+            && !meta.maximized
+            && meta.snapped.is_none()
+            && meta.pre_vertical_stretch.is_none()
+        {
+            meta.normal_rect = Some(from_rect);
             meta.saved_rect = Some(from_rect);
+        } else if !maximized && snapped.is_none() && meta.pre_vertical_stretch.is_none() {
+            meta.normal_rect = Some(target);
         }
         meta.maximized = maximized;
         meta.snapped = snapped;
+        if maximized || snapped.is_some() {
+            meta.pre_vertical_stretch = None;
+        }
         meta.anim = Some(WindowAnim::morph(from_rect, target));
 
         self.space.map_element(window.clone(), target.loc, true);

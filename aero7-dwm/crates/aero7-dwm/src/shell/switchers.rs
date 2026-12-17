@@ -8,8 +8,10 @@ use smithay::{
 
 use crate::{
     shell::{
+        atlas::load_atlas_sprite_native,
         cairo_util::{
-            draw_glass_text, draw_pango_aligned, path_rounded_rect, render_to_memory_buffer,
+            draw_glass_text, draw_nine_slice, draw_pango_aligned, path_rounded_rect,
+            render_to_memory_buffer,
         },
         i18n::{Lang, t},
     },
@@ -67,26 +69,36 @@ impl AltTabState {
         self.selected_idx = 0;
     }
 
-    /// Compute the centered Win7 `Alt+Tab` glass panel rect and per-card thumbnail rects.
+    /// Compute the centered Win7 `Alt+Tab` glass panel rect and multi-row card thumbnail rects
+    /// (up to 7 cards per row, wrapping cleanly into multiple rows for >7 open windows!).
     pub fn layout(&self, out_size: Size<i32, Logical>) -> (Rectangle<i32, Logical>, Vec<Rectangle<i32, Logical>>) {
-        let count = self.entries.len().clamp(1, 7) as i32;
-        let card_w = 192;
-        let card_h = 132;
+        let total = self.entries.len().clamp(1, 28) as i32;
+        let max_cols = 7;
+        let cols = total.min(max_cols);
+        let rows = (total + max_cols - 1) / max_cols;
         let gap = 12;
         let pad_x = 22;
         let header_h = 44;
         let pad_b = 18;
-        let total_w = (pad_x * 2 + count * card_w + (count - 1) * gap).min(out_size.w - 40);
-        let total_h = header_h + card_h + pad_b;
+        let card_w = 192;
+        let max_avail_h = (out_size.h - 100 - header_h - pad_b).max(110);
+        let card_h = ((max_avail_h - (rows - 1) * gap) / rows).clamp(96, 132);
+        let total_w = (pad_x * 2 + cols * card_w + (cols - 1) * gap).min(out_size.w - 40);
+        let total_h = header_h + rows * card_h + (rows - 1) * gap + pad_b;
         let x = ((out_size.w - total_w) / 2).max(16);
         let y = ((out_size.h - total_h) / 2).max(24);
         let panel = Rectangle::new(Point::from((x, y)), Size::from((total_w, total_h)));
 
-        let mut cards = Vec::with_capacity(count as usize);
-        let eff_card_w = ((total_w - pad_x * 2 - (count - 1) * gap) / count).max(120);
-        for i in 0..count {
-            let cx = x + pad_x + i * (eff_card_w + gap);
-            let cy = y + header_h;
+        let mut cards = Vec::with_capacity(total as usize);
+        let eff_card_w = ((total_w - pad_x * 2 - (cols - 1) * gap) / cols).max(112);
+        for i in 0..total {
+            let row = i / max_cols;
+            let col = i % max_cols;
+            let row_items = (total - row * max_cols).min(max_cols);
+            let row_w = row_items * eff_card_w + (row_items - 1) * gap;
+            let row_x0 = x + (total_w - row_w) / 2;
+            let cx = row_x0 + col * (eff_card_w + gap);
+            let cy = y + header_h + row * (card_h + gap);
             cards.push(Rectangle::new(Point::from((cx, cy)), Size::from((eff_card_w, card_h))));
         }
         (panel, cards)
@@ -250,6 +262,7 @@ impl SwitcherRenderer {
         if sig == self.last_alttab_sig && self.alttab_buf.is_some() {
             return self.alttab_buf.as_ref();
         }
+        let alttab_focus_sp = load_atlas_sprite_native("alttab-focus");
         self.alttab_buf = render_to_memory_buffer(panel.size.w, panel.size.h, |f, cr| unsafe {
             draw_glass_text(
                 f,
@@ -268,14 +281,19 @@ impl SwitcherRenderer {
                 let ch = card.size.h as f64;
                 let selected = i == alttab.selected_idx;
 
-                path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
                 if selected {
-                    (f.set_rgba)(cr, 0.45, 0.78, 1.0, 0.16);
-                    (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.90, 0.98, 1.0, 0.96);
-                    (f.set_lw)(cr, 2.2);
-                    (f.stroke)(cr);
+                    if let Some(ref sp) = alttab_focus_sp {
+                        draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, lx, ly, cw, ch, [3, 3, 12, 12], 0.96);
+                    } else {
+                        path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
+                        (f.set_rgba)(cr, 0.45, 0.78, 1.0, 0.16);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.90, 0.98, 1.0, 0.96);
+                        (f.set_lw)(cr, 2.2);
+                        (f.stroke)(cr);
+                    }
                 } else {
+                    path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
                     (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.08);
                     (f.fill_preserve)(cr);
                     (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.40);
@@ -485,5 +503,29 @@ mod tests {
         for m in ProjectionMode::ALL {
             assert!(!t(Lang::ZhCn, m.label_key()).is_empty());
         }
+    }
+
+    #[test]
+    fn test_alttab_multi_row_wrap_beyond_7_windows() {
+        let mut at = AltTabState::default();
+        let wins: Vec<(AeroWindowKey, String)> = (1..=10)
+            .map(|i| (AeroWindowKey::X11(i), format!("Window {i}")))
+            .collect();
+        at.open(wins, false);
+        assert_eq!(at.entries.len(), 11); // 10 windows + Desktop
+        let (panel, cards) = at.layout(Size::from((2560, 1440)));
+        assert_eq!(cards.len(), 11);
+        // Row 0 has cards 0..7, Row 1 has cards 7..11 strictly below Row 0
+        assert!(cards[7].loc.y > cards[0].loc.y + cards[0].size.h);
+        assert!(panel.size.h > cards[0].size.h * 2);
+        // Hit-test on a second-row card works accurately
+        let c9 = cards[9];
+        assert_eq!(
+            at.hit_test(
+                Point::from(((c9.loc.x + 20) as f64, (c9.loc.y + 20) as f64)),
+                Size::from((2560, 1440)),
+            ),
+            Some(9)
+        );
     }
 }

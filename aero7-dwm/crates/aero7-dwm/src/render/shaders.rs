@@ -267,6 +267,7 @@ uniform float u_has_ssd;        // 1.0 = draw SSD caption cluster & bevels, 0.0 
 uniform vec3 u_tint_rgb;        // Win7 glass chroma RGB (Sky default RGB(116, 184, 252))
 uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
 uniform float u_ext_refl;       // 1.0 = external reflection texture pass follows, 0.0 = procedural \ reflection
+uniform float u_draw_proc_caption; // 1.0 = draw procedural caption buttons, 0.0 = STREAM/971 atlas sprites drawn on top
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -428,6 +429,7 @@ void main() {
 
     // 4. Win7 125% top-right caption button cluster + UN-CLIPPED OUTER RADIAL GLOW BLOOM + 4-STATE CONCAVE CAPSULE!
     if (u_has_ssd > 0.5) {
+        if (u_draw_proc_caption > 0.5) {
         float rightInset = (u_maximized > 0.5) ? 6.0 : 9.0;
         float closeX1 = frameSize.x - rightInset;
         float closeX0 = closeX1 - 54.0;
@@ -438,6 +440,8 @@ void main() {
         bool enMin = u_btn_state.y > 0.5;
         bool enMax = u_btn_state.z > 0.5;
         bool enCls = u_btn_state.w > 0.5;
+        bool loneClose = (!enMin && !enMax);
+        float capLeft = loneClose ? closeX0 : minX0;
         float minGlow = enMin ? u_hover_glow.x : 0.0;
         float maxGlow = enMax ? u_hover_glow.y : 0.0;
         float clsGlow = enCls ? u_hover_glow.z : 0.0;
@@ -465,15 +469,15 @@ void main() {
             }
         }
 
-        // 4b. Sculpted translucent Win7 3D concave capsule buttons (Normal / Hover / Pressed / Disabled)
-        vec2 capHalf = vec2((closeX1 - minX0) * 0.5, (btnY1 - btnY0) * 0.5);
-        vec2 capCenter = vec2((minX0 + closeX1) * 0.5, (btnY0 + btnY1) * 0.5);
+        // 4b. Sculpted translucent Win7 3D concave capsule buttons (Normal / Hover / Pressed / Disabled / Single-Close)
+        vec2 capHalf = vec2((closeX1 - capLeft) * 0.5, (btnY1 - btnY0) * 0.5);
+        vec2 capCenter = vec2((capLeft + closeX1) * 0.5, (btnY0 + btnY1) * 0.5);
         float capR = (px.y > capCenter.y) ? 3.5 : 0.5;
         float capDist = sdRoundRect(px - capCenter, capHalf, capR);
 
         if (capDist <= 0.75) {
             float capMask = 1.0 - smoothstep(-0.45, 0.55, capDist);
-            bool isClose = px.x >= closeX0;
+            bool isClose = loneClose || (px.x >= closeX0);
             bool isMax = (!isClose && px.x >= maxX0);
             int kind = isClose ? 2 : (isMax ? 1 : 0);
             bool isEnabled = isClose ? enCls : (isMax ? enMax : enMin);
@@ -493,12 +497,10 @@ void main() {
                 vec3 ember = vec3(1.0, 0.46, 0.24) * smoothstep(0.62, 1.0, localY) * (0.28 + hov * 0.42);
                 vec3 rubyFill = mix(botActive, topActive, upperGloss) + ember;
                 if (isPressed) {
-                    // Win7 Pressed Ruby Close: deeper crimson upper trough + bright lower specular lip
                     rubyFill = mix(vec3(0.54, 0.07, 0.04), vec3(0.76, 0.22, 0.14), localY)
                              + vec3(0.95, 0.40, 0.22) * smoothstep(0.74, 1.0, localY) * 0.32;
                 }
 
-                // Backdrop Close: 100% neutral clear glass (ADR-0001 L1 / Win7 parity), revives ruby on hover/press
                 vec3 backNeutral = mix(rgb * 0.88 + vec3(0.10, 0.12, 0.14), rgb + vec3(0.24, 0.26, 0.28), upperGloss);
                 float rubyStrength = isEnabled ? max(u_focused * 0.84, max(hov * 0.94, isPressed ? 0.98 : 0.0)) : 0.0;
                 btnRgb = mix(backNeutral, rubyFill, rubyStrength);
@@ -515,30 +517,28 @@ void main() {
                 vec3 glassHov = mix(hovBot, hovTop, upperGloss);
                 btnRgb = mix(glassNorm, glassHov, hov * 0.92);
                 if (isPressed) {
-                    // Win7 Pressed Min/Max: concave deep sapphire glass sink + top inner dark shadow
                     btnRgb = mix(vec3(0.06, 0.24, 0.44), vec3(0.16, 0.48, 0.74), localY)
                            + vec3(0.36, 0.82, 1.0) * smoothstep(0.75, 1.0, localY) * 0.25;
                 }
             }
 
             if (isPressed) {
-                // Concave sunken inner shadow along top edge of pressed button
                 btnRgb *= mix(0.68, 1.0, smoothstep(0.0, 0.24, localY));
             }
 
-            // Internal vertical dividers + outer dark 1px border + luminous white inner highlight rim
-            float divLine = (abs(px.x - closeX0) < 0.65 || abs(px.x - maxX0) < 0.65) ? 1.0 : 0.0;
-            float divWhite = (abs(px.x - (closeX0 + 1.0)) < 0.55 || abs(px.x - (maxX0 + 1.0)) < 0.55 ||
-                              abs(px.x - (closeX0 - 1.0)) < 0.55 || abs(px.x - (maxX0 - 1.0)) < 0.55) ? 1.0 : 0.0;
-            btnRgb = mix(btnRgb, vec3(0.95, 0.99, 1.0), divWhite * 0.28);
-            btnRgb = mix(btnRgb, vec3(0.05, 0.10, 0.18), divLine * 0.62);
+            if (!loneClose) {
+                float divLine = (abs(px.x - closeX0) < 0.65 || abs(px.x - maxX0) < 0.65) ? 1.0 : 0.0;
+                float divWhite = (abs(px.x - (closeX0 + 1.0)) < 0.55 || abs(px.x - (maxX0 + 1.0)) < 0.55 ||
+                                  abs(px.x - (closeX0 - 1.0)) < 0.55 || abs(px.x - (maxX0 - 1.0)) < 0.55) ? 1.0 : 0.0;
+                btnRgb = mix(btnRgb, vec3(0.95, 0.99, 1.0), divWhite * 0.28);
+                btnRgb = mix(btnRgb, vec3(0.05, 0.10, 0.18), divLine * 0.62);
+            }
 
             float capInnerWhite = smoothstep(-2.1, -1.2, capDist) * (1.0 - smoothstep(-0.9, -0.2, capDist));
             float capOuterDark = smoothstep(-0.95, -0.15, capDist) * (1.0 - smoothstep(0.10, 0.75, capDist));
             btnRgb = mix(btnRgb, vec3(0.96, 0.99, 1.0), capInnerWhite * (isPressed ? 0.28 : 0.58));
             btnRgb = mix(btnRgb, vec3(0.04, 0.09, 0.16), capOuterDark * 0.78);
 
-            // Crisp white glyph with 1px dark drop-shadow outline (+1,+1 shift when pressed, muted when disabled)
             vec2 gCenter = vec2(
                 isClose ? (closeX0 + closeX1) * 0.5 : (isMax ? (maxX0 + closeX0) * 0.5 : (minX0 + maxX0) * 0.5),
                 (btnY0 + btnY1) * 0.5
@@ -558,6 +558,7 @@ void main() {
             btnRgb = mix(btnRgb, vec3(1.0, 1.0, 1.0), gFg * glyphVis);
 
             rgb = mix(rgb, btnRgb, capMask);
+        }
         }
 
         // Crisp 1px inner content frame border around the opaque cavity (automatically sits below extended glass)
@@ -774,7 +775,9 @@ void main() {
 }
 "#;
 
-/// Fallback translucent Aero7 Glass Frame pixel shader (for nested Winit without offscreen FBOs).
+/// User-tinted Win7 OpaqueBlend & non-FBO Aero7 Glass Frame pixel shader.
+/// Honors exact user `u_tint_rgb`, `u_glass_balances`, `u_maximized`, `u_hover_glow`, `u_btn_state`,
+/// and `u_draw_proc_caption` when `!enable_blur || !glass_transparency` or nested non-FBO fallback.
 pub const AERO_FRAME_FALLBACK_PIXEL_SHADER: &str = r#"
 precision highp float;
 varying vec2 v_coords;
@@ -783,12 +786,17 @@ uniform float alpha;
 uniform vec2 u_origin;
 uniform float u_shadow_pad;
 uniform float u_focused;
-uniform float u_hover_btn;
+uniform float u_maximized;
+uniform vec3 u_hover_glow;
+uniform vec4 u_btn_state;
 uniform float u_radius;
 uniform float u_title_h;
 uniform float u_bezel;
 uniform vec4 u_ext_margins;
 uniform float u_has_ssd;
+uniform vec3 u_tint_rgb;
+uniform vec4 u_glass_balances;
+uniform float u_draw_proc_caption;
 #ifdef DEBUG_FLAGS
 uniform float tint;
 #endif
@@ -804,11 +812,12 @@ void main() {
     vec2 px = elemPx - vec2(u_shadow_pad);
     vec2 halfFrame = frameSize * 0.5;
     vec2 centered = px - halfFrame;
+    float effRadius = (u_maximized > 0.5) ? 0.0 : u_radius;
 
-    float dist = sdRoundRect(centered, halfFrame - vec2(0.5), u_radius);
+    float dist = sdRoundRect(centered, halfFrame - vec2(0.5), effRadius);
     if (dist > 0.55) {
-        if (u_shadow_pad <= 0.5) discard;
-        float sDist = sdRoundRect(centered - vec2(0.0, 3.0), halfFrame - vec2(0.5), u_radius + 1.0);
+        if (u_shadow_pad <= 0.5 || u_maximized > 0.5) discard;
+        float sDist = sdRoundRect(centered - vec2(0.0, 3.0), halfFrame - vec2(0.5), effRadius + 1.0);
         float spread = max(u_shadow_pad - 1.0, 1.0);
         float shAlpha = exp(-max(sDist, 0.0) * (2.6 / spread)) * mix(0.24, 0.48, u_focused) * alpha;
         if (shAlpha < 0.003) discard;
@@ -826,73 +835,98 @@ void main() {
         discard;
     }
 
-    vec3 baseCol = mix(vec3(0.58, 0.65, 0.73), vec3(0.30, 0.56, 0.88), u_focused);
+    // Authentic Win7 OpaqueBlend: blends user chroma tint cleanly across active/backdrop/maximized!
+    vec3 activeCol = mix(vec3(0.18, 0.24, 0.32), u_tint_rgb, clamp(u_glass_balances.z + 0.22, 0.35, 0.96));
+    vec3 backdropCol = mix(vec3(0.68, 0.72, 0.77), u_tint_rgb * 0.55 + vec3(0.36), 0.42);
+    vec3 baseCol = mix(backdropCol, activeCol, u_focused);
+    if (u_maximized > 0.5) {
+        baseCol = mix(baseCol * 0.58 + vec3(0.03, 0.05, 0.08), u_tint_rgb * 0.35 + vec3(0.04, 0.06, 0.10), 0.55);
+    }
+
     float glassBandH = max(u_title_h + u_ext_margins.z, 36.0);
     float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / max(glassBandH * 0.95, 1.0), 0.0, 1.0)), 2.0)
-                     * mix(0.10, 0.18, u_focused);
+                     * mix(0.08, 0.16, u_focused);
     vec2 screenPx = u_origin + elemPx;
     float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
     float w1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
     float w2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
-    float streaks = (w1 * 0.20 + w2 * 0.11) * mix(0.38, 0.85, u_focused);
+    float streaks = (w1 * 0.16 + w2 * 0.09) * u_glass_balances.w * mix(0.35, 0.85, u_focused);
 
     vec3 rgb = baseCol + vec3(0.92, 0.97, 1.0) * (topSheen + streaks);
-    float outAlpha = mix(0.52, 0.72, u_focused) * shapeAlpha * alpha;
+    // Win7 OpaqueBlend is solid (alpha=0.98) when blur/transparency is disabled!
+    float outAlpha = shapeAlpha * alpha;
 
     if (u_has_ssd > 0.5) {
-        float closeX1 = frameSize.x - 9.0;
-        float closeX0 = closeX1 - 54.0;
-        float maxX0 = closeX0 - 34.0;
-        float minX0 = maxX0 - 34.0;
-        if (px.y >= 1.0 && px.y <= 25.0 && px.x >= minX0 && px.x <= closeX1) {
-            bool isClose = px.x >= closeX0;
-            bool isMax = (!isClose && px.x >= maxX0);
-            float localY = (px.y - 1.0) / 24.0;
-            float upperHalf = smoothstep(0.52, 0.46, localY);
-            vec3 btnCol = isClose
-                ? mix(vec3(0.54, 0.56, 0.60), vec3(0.78, 0.18, 0.12), u_focused) + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24)
-                : rgb + vec3(0.92, 0.97, 1.0) * (upperHalf * 0.24);
-            float glyph = 0.0;
-            if (isClose) {
-                vec2 g = px - vec2((closeX0 + closeX1) * 0.5, 13.0);
-                if (abs(g.x) <= 5.2 && abs(g.y) <= 4.5) {
-                    glyph = max(1.0 - smoothstep(0.9, 1.7, abs(g.x - g.y)), 1.0 - smoothstep(0.9, 1.7, abs(g.x + g.y)));
+        if (u_draw_proc_caption > 0.5) {
+            float rightInset = (u_maximized > 0.5) ? 6.0 : 9.0;
+            float closeX1 = frameSize.x - rightInset;
+            float closeX0 = closeX1 - 54.0;
+            float maxX0 = closeX0 - 34.0;
+            float minX0 = maxX0 - 34.0;
+            float btnY0 = (u_maximized > 0.5) ? 0.0 : 1.0;
+            float btnY1 = btnY0 + ((u_maximized > 0.5) ? 20.0 : 24.0);
+            bool enMin = u_btn_state.y > 0.5;
+            bool enMax = u_btn_state.z > 0.5;
+            bool enCls = u_btn_state.w > 0.5;
+            bool loneClose = (!enMin && !enMax);
+            float capLeft = loneClose ? closeX0 : minX0;
+            if (px.y >= btnY0 && px.y <= btnY1 && px.x >= capLeft && px.x <= closeX1) {
+                bool isClose = loneClose || (px.x >= closeX0);
+                bool isMax = (!isClose && px.x >= maxX0);
+                bool isEnabled = isClose ? enCls : (isMax ? enMax : enMin);
+                float localY = (px.y - btnY0) / max(btnY1 - btnY0, 1.0);
+                float upperHalf = smoothstep(0.52, 0.46, localY);
+                float hov = isClose ? u_hover_glow.z : (isMax ? u_hover_glow.y : u_hover_glow.x);
+                vec3 btnCol = isClose
+                    ? mix(vec3(0.54, 0.56, 0.60), mix(vec3(0.78, 0.18, 0.12), vec3(0.96, 0.24, 0.14), hov), max(u_focused, hov))
+                      + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24)
+                    : mix(rgb + vec3(0.92, 0.97, 1.0) * (upperHalf * 0.20), vec3(0.24, 0.66, 0.96), hov * 0.78);
+                float glyph = 0.0;
+                float cy = (btnY0 + btnY1) * 0.5;
+                if (isClose) {
+                    vec2 g = px - vec2((closeX0 + closeX1) * 0.5, cy);
+                    if (abs(g.x) <= 5.2 && abs(g.y) <= 4.5) {
+                        glyph = max(1.0 - smoothstep(0.9, 1.7, abs(g.x - g.y)), 1.0 - smoothstep(0.9, 1.7, abs(g.x + g.y)));
+                    }
+                } else if (isMax) {
+                    vec2 g = abs(px - vec2((maxX0 + closeX0) * 0.5, cy));
+                    if (g.x <= 5.5 && g.y <= 4.5 && (g.x >= 4.0 || g.y >= 3.0 || (px.y - cy < -2.0))) glyph = 1.0;
+                } else {
+                    vec2 g = px - vec2((minX0 + maxX0) * 0.5, cy + 3.0);
+                    if (abs(g.x) <= 5.0 && abs(g.y) <= 1.2) glyph = 1.0;
                 }
-            } else if (isMax) {
-                vec2 g = abs(px - vec2((maxX0 + closeX0) * 0.5, 13.0));
-                if (g.x <= 5.5 && g.y <= 4.5 && (g.x >= 4.0 || g.y >= 3.0 || (px.y - 13.0 < -2.0))) glyph = 1.0;
-            } else {
-                vec2 g = px - vec2((minX0 + maxX0) * 0.5, 16.0);
-                if (abs(g.x) <= 5.0 && abs(g.y) <= 1.2) glyph = 1.0;
+                rgb = mix(btnCol, vec3(1.0), glyph * (isEnabled ? 0.96 : 0.35));
             }
-            rgb = mix(btnCol, vec3(1.0), glyph * 0.96);
-            outAlpha = mix(0.80, 0.92, u_focused) * shapeAlpha * alpha;
         }
-        if (hasOpaqueCavity) {
+        if (hasOpaqueCavity && u_maximized < 0.5) {
             float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
             float cDistY = min(abs(px.y - cavY0), abs(px.y - cavY1));
             if (px.x >= cavX0 - 1.5 && px.x <= cavX1 + 1.5 && px.y >= cavY0 - 1.5 && px.y <= cavY1 + 1.5 && (cDistX < 1.0 || cDistY < 1.0)) {
                 rgb = mix(rgb, vec3(0.05, 0.14, 0.25), 0.65);
-                outAlpha = max(outAlpha, 0.85 * alpha);
             }
         }
     }
 
-    float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.1, 0.55, dist));
-    float innerWhite = smoothstep(-2.6, -1.65, dist) * (1.0 - smoothstep(-1.25, -0.55, dist));
-    rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.88);
-    rgb = mix(rgb, vec3(0.02, 0.07, 0.14), outerDark * 0.92);
-    outAlpha = max(outAlpha, max(innerWhite * 0.82, outerDark * 0.90) * alpha);
+    if (u_maximized < 0.5) {
+        float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.1, 0.55, dist));
+        float innerWhite = smoothstep(-2.6, -1.65, dist) * (1.0 - smoothstep(-1.25, -0.55, dist));
+        rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.88);
+        rgb = mix(rgb, vec3(0.02, 0.07, 0.14), outerDark * 0.92);
+    }
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;
 
-/// Fallback translucent Win7 Superbar pixel shader for Nested Winit.
+/// User-tinted Win7 OpaqueBlend & Nested Winit Superbar pixel shader.
 pub const AERO_TASKBAR_FALLBACK_PIXEL_SHADER: &str = r#"
 precision highp float;
 varying vec2 v_coords;
 uniform vec2 size;
 uniform float alpha;
+uniform vec3 u_tint_rgb;
+uniform vec4 u_glass_balances;
+uniform float u_maximized;
+uniform float u_draw_proc_orb;
 #ifdef DEBUG_FLAGS
 uniform float tint;
 #endif
@@ -900,8 +934,12 @@ uniform float tint;
 void main() {
     vec2 px = v_coords * size;
     vec2 uv = v_coords;
-    vec3 rgb = vec3(0.11, 0.28, 0.49) * (1.0 - smoothstep(0.45, 1.0, uv.y) * 0.14)
-             + vec3(0.90, 0.96, 1.0) * (pow(max(0.0001, 1.0 - uv.y), 1.8) * 0.22);
+    vec3 base = mix(vec3(0.10, 0.16, 0.26), u_tint_rgb * 0.58 + vec3(0.06, 0.08, 0.12), clamp(u_glass_balances.z + 0.25, 0.30, 0.92));
+    if (u_maximized > 0.5) {
+        base = base * 0.55 + vec3(0.02, 0.04, 0.07);
+    }
+    vec3 rgb = base * (1.0 - smoothstep(0.45, 1.0, uv.y) * 0.16)
+             + vec3(0.90, 0.96, 1.0) * (pow(max(0.0001, 1.0 - uv.y), 1.8) * 0.20);
     float outerDark = 1.0 - smoothstep(0.65, 1.25, px.y);
     float innerWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y));
     rgb = mix(rgb, vec3(0.94, 0.985, 1.0), innerWhite * 0.58);
@@ -911,8 +949,73 @@ void main() {
         float sep = 1.0 - smoothstep(0.0, 1.4, abs(px.x - (size.x - 15.0)));
         rgb = mix(rgb + vec3(0.08, 0.12, 0.16), vec3(0.90, 0.96, 1.0), sep * 0.56);
     }
-    float outAlpha = clamp(0.82 + innerWhite * 0.10 + outerDark * 0.12, 0.0, 0.95) * alpha;
+    float outAlpha = clamp(0.94 + innerWhite * 0.04 + outerDark * 0.04, 0.0, 1.0) * alpha;
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
+}
+"#;
+
+/// Phase 2: Hardware 9-Slice Atlas Sub-Rect Shader for Win7 `STREAM/971` (`dwm_atlas.png` 1357x780).
+/// Blits caption button capsules, 125% DPI glyphs, outer hover bloom glows, top bevels & shadows
+/// from a single shared GPU atlas with half-texel clamping (zero atlas bleeding).
+pub const AERO_ATLAS_9SLICE_SHADER: &str = r#"#version 100
+
+//_DEFINES_
+
+#if defined(EXTERNAL)
+#extension GL_OES_EGL_image_external : require
+#endif
+
+precision highp float;
+#if defined(EXTERNAL)
+uniform samplerExternalOES tex;
+#else
+uniform sampler2D tex;
+#endif
+
+uniform float alpha;
+varying vec2 v_coords;
+uniform vec2 u_atlas_size; // (1357.0, 780.0)
+uniform vec4 u_src_rect;   // (x, y, w, h) in atlas texels
+uniform vec2 u_dst_size;   // destination element size in logical px
+uniform vec4 u_margins;    // 9-slice sizing margins (left, right, top, bottom) in texels
+uniform float u_opacity;   // extra smooth animation opacity multiplier
+
+#if defined(DEBUG_FLAGS)
+uniform float tint;
+#endif
+
+float mapNineSlice(float p, float dstLen, float srcLen, float m0, float m1) {
+    float effM0 = min(m0, dstLen * 0.5);
+    float effM1 = min(m1, dstLen * 0.5);
+    if (m0 <= 0.01 && m1 <= 0.01) {
+        return (p / max(dstLen, 0.001)) * srcLen;
+    }
+    if (p < effM0) {
+        return p;
+    }
+    if (p > dstLen - effM1) {
+        return srcLen - (dstLen - p);
+    }
+    float innerDst = max(dstLen - effM0 - effM1, 0.001);
+    float innerSrc = max(srcLen - m0 - m1, 0.001);
+    return m0 + ((p - effM0) / innerDst) * innerSrc;
+}
+
+void main() {
+    vec2 dstPx = clamp(v_coords, vec2(0.0), vec2(1.0)) * u_dst_size;
+    float sx = mapNineSlice(dstPx.x, u_dst_size.x, u_src_rect.z, u_margins.x, u_margins.y);
+    float sy = mapNineSlice(dstPx.y, u_dst_size.y, u_src_rect.w, u_margins.z, u_margins.w);
+
+    vec2 lo = (u_src_rect.xy + vec2(0.5)) / max(u_atlas_size, vec2(1.0));
+    vec2 hi = (u_src_rect.xy + u_src_rect.zw - vec2(0.5)) / max(u_atlas_size, vec2(1.0));
+    vec2 uv = clamp((u_src_rect.xy + vec2(sx, sy)) / max(u_atlas_size, vec2(1.0)), lo, max(lo, hi));
+
+    vec4 texel = texture2D(tex, uv);
+    float mul = alpha * u_opacity;
+    if (texel.a * mul < 0.002) {
+        discard;
+    }
+    gl_FragColor = texel * mul;
 }
 "#;
 
@@ -1063,10 +1166,12 @@ void main() {
     vec4 col = texture2D(tex, clamp(vec2(srcX, srcY), vec2(0.001), vec2(0.999)));
     float aaX = smoothstep(0.0, 0.004, srcX) * (1.0 - smoothstep(0.996, 1.0, srcX));
     float aaY = smoothstep(0.0, 0.005, srcY) * (1.0 - smoothstep(0.995, 1.0, srcY));
-    float a = col.a * aaX * aaY * alpha;
-    // Slight Win7 translucent glass sheen flash during perspective entry/exit
-    vec3 rgb = col.rgb + vec3(0.08, 0.14, 0.22) * abs(tilt) * 1.4;
-    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * a, a);
+    // `col.rgb` is ALREADY premultiplied by `col.a` from the FBO — add scaled sheen and multiply ONLY by edge/anim alpha!
+    float edgeAlpha = aaX * aaY * alpha;
+    float outA = col.a * edgeAlpha;
+    vec3 sheen = vec3(0.08, 0.14, 0.22) * abs(tilt) * 1.4 * col.a;
+    vec3 premulRgb = clamp(col.rgb + sheen, 0.0, col.a) * edgeAlpha;
+    gl_FragColor = vec4(premulRgb, outA);
 }
 "#;
 

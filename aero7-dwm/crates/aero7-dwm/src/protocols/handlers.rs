@@ -86,10 +86,26 @@ use smithay::{
 use tracing::{debug, info};
 
 use crate::{
+    config::ResizeEdges,
     render::anim::WindowAnim,
     state::Aero7DwmState,
-    wm::{AeroClientState, AeroWindowKey},
+    wm::{ActiveWindowResize, AeroClientState, AeroWindowKey},
 };
+
+/// Convert Wayland `xdg_toplevel::ResizeEdge` into Aero7 DWM 8-direction `ResizeEdges`.
+pub fn xdg_resize_edge_to_edges(edge: xdg_toplevel::ResizeEdge) -> ResizeEdges {
+    match edge {
+        xdg_toplevel::ResizeEdge::Top => ResizeEdges { top: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::Bottom => ResizeEdges { bottom: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::Left => ResizeEdges { left: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::Right => ResizeEdges { right: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::TopLeft => ResizeEdges { top: true, left: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::TopRight => ResizeEdges { top: true, right: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::BottomLeft => ResizeEdges { bottom: true, left: true, ..Default::default() },
+        xdg_toplevel::ResizeEdge::BottomRight => ResizeEdges { bottom: true, right: true, ..Default::default() },
+        _ => ResizeEdges::default(),
+    }
+}
 
 impl CompositorHandler for Aero7DwmState {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -239,6 +255,7 @@ impl XdgShellHandler for Aero7DwmState {
             self.space.unmap_elem(&win);
         }
         self.window_meta.remove(&key);
+        self.remove_from_tracking(&key);
         if let Some(drag) = &self.active_drag {
             if Self::window_key(&drag.window).as_ref() == Some(&key) {
                 self.active_drag = None;
@@ -249,8 +266,11 @@ impl XdgShellHandler for Aero7DwmState {
                 self.active_resize = None;
             }
         }
-        if let Some(next_top) = self.space.elements().last().cloned() {
-            self.focus_window(&next_top, SERIAL_COUNTER.next_serial());
+        let serial = SERIAL_COUNTER.next_serial();
+        if let Some(next_top) = self.top_focusable_window() {
+            self.focus_window(&next_top, serial);
+        } else {
+            self.unfocus_all_windows(serial);
         }
         self.mark_dirty();
     }
@@ -293,6 +313,52 @@ impl XdgShellHandler for Aero7DwmState {
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
         if let Some(win) = self.find_window_by_key(&key) {
             self.begin_window_drag(win);
+        }
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: wl_seat::WlSeat,
+        _serial: Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        let resize_edges = xdg_resize_edge_to_edges(edges);
+        if !resize_edges.any() {
+            return;
+        }
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            let loc = self
+                .space
+                .element_location(&win)
+                .unwrap_or_else(|| Point::from((120, 96)));
+            let sz = win.geometry().size;
+            self.set_window_resizing(&win, true);
+            self.active_resize = Some(ActiveWindowResize {
+                window: win,
+                edges: resize_edges,
+                start_pointer: self.pointer_location,
+                start_rect: Rectangle::new(loc, sz),
+            });
+            self.mark_dirty();
+        }
+    }
+
+    fn show_window_menu(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: wl_seat::WlSeat,
+        _serial: Serial,
+        location: Point<i32, Logical>,
+    ) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            let win_loc = self
+                .space
+                .element_location(&win)
+                .unwrap_or_else(|| Point::from((120, 96)));
+            self.open_window_system_menu(&win, win_loc + location);
         }
     }
 
@@ -341,12 +407,32 @@ impl XdgShellHandler for Aero7DwmState {
 impl XdgDecorationHandler for Aero7DwmState {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         let key = AeroWindowKey::Wayland(toplevel.wl_surface().id());
-        self.window_meta.entry(key).or_default().uses_ssd = true;
+        let app_id = smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|d| d.lock().ok())
+                .and_then(|g| g.app_id.clone())
+        })
+        .unwrap_or_default();
+        let has_aero_dwm_ext = self
+            .window_meta
+            .get(&key)
+            .map(|m| m.extended_margins.is_active() || m.blur_behind)
+            .unwrap_or(false);
+        // Check CSD_ALLOWLIST immediately on new_decoration to prevent a 1-frame SSD flash
+        // on `potplayer-linux`, `wgestures-linux`, and cooperative `aero7-*` windows!
+        let use_ssd = !has_aero_dwm_ext && !is_csd_allowlisted(&app_id);
+        self.window_meta.entry(key).or_default().uses_ssd = use_ssd;
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(DecorationMode::ServerSide);
+            state.decoration_mode = Some(if use_ssd {
+                DecorationMode::ServerSide
+            } else {
+                DecorationMode::ClientSide
+            });
         });
         toplevel.send_configure();
-        info!("xdg-decoration negotiated ServerSide (native FBO frosted glass SSD enabled)");
+        info!(app_id = %app_id, use_ssd, "xdg-decoration initial mode negotiated");
     }
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
@@ -479,7 +565,7 @@ impl SessionLockHandler for Aero7DwmState {
 
     fn unlock(&mut self) {
         self.session_lock.unlock();
-        if let Some(top) = self.space.elements().last().cloned() {
+        if let Some(top) = self.top_focusable_window() {
             self.focus_window(&top, SERIAL_COUNTER.next_serial());
         }
         self.mark_dirty();
@@ -705,19 +791,12 @@ pub fn forward_wayland_selection_to_x11(
     }
 }
 
-/// M-99-5 CTL2-20: Global Forced SSD Policy Engine.
-/// Preserves CSD for cooperative Aero7 native apps (which draw custom glass/navbars via `aero_dwm_v1`),
-/// frameless PotPlayer (`0px` sharp corners), WGestures GTK4 settings, and Libadwaita headerbar-only apps,
-/// while enforcing authentic Win7 Aero Glass SSD frames on third-party browsers, Electron, Qt, and XDG apps.
-pub fn should_force_ssd_for_app_id(app_id: &str, has_aero_dwm_ext: bool) -> bool {
-    if has_aero_dwm_ext {
-        return false;
-    }
+/// Strict CSD opt-out allowlist (prevents double titlebars & 1-frame SSD flash on `new_decoration`).
+pub fn is_csd_allowlisted(app_id: &str) -> bool {
     let low = app_id.trim().to_ascii_lowercase();
     if low.is_empty() {
         return false;
     }
-    // Strict CSD opt-out allowlist (zero double titlebars!)
     const CSD_ALLOWLIST: &[&str] = &[
         "aero7-",
         "org.aero7.",
@@ -730,7 +809,19 @@ pub fn should_force_ssd_for_app_id(app_id: &str, has_aero_dwm_ext: bool) -> bool
         "org.gnome.settings",
         "org.gnome.tweaks",
     ];
-    if CSD_ALLOWLIST.iter().any(|p| low.contains(p)) {
+    CSD_ALLOWLIST.iter().any(|p| low.contains(p))
+}
+
+/// M-99-5 CTL2-20: Global Forced SSD Policy Engine.
+/// Preserves CSD for cooperative Aero7 native apps (which draw custom glass/navbars via `aero_dwm_v1`),
+/// frameless PotPlayer (`0px` sharp corners), WGestures GTK4 settings, and Libadwaita headerbar-only apps,
+/// while enforcing authentic Win7 Aero Glass SSD frames on third-party browsers, Electron, Qt, and XDG apps.
+pub fn should_force_ssd_for_app_id(app_id: &str, has_aero_dwm_ext: bool) -> bool {
+    if has_aero_dwm_ext || is_csd_allowlisted(app_id) {
+        return false;
+    }
+    let low = app_id.trim().to_ascii_lowercase();
+    if low.is_empty() {
         return false;
     }
     // Explicitly force Win7 Aero Glass SSD on browsers, Electron, Qt, media & office toolkits

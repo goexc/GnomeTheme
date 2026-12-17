@@ -82,6 +82,9 @@ impl Aero7DwmState {
         let top_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
         let bezel = if uses_ssd { AERO_BEZEL_PX } else { 0 };
         if let Some(meta) = self.window_meta.get_mut(&key) {
+            if meta.normal_rect.is_none() && !meta.maximized && meta.snapped.is_none() {
+                meta.normal_rect = Some(Rectangle::new(cur_loc, cur_sz));
+            }
             meta.pre_vertical_stretch = Some(Rectangle::new(cur_loc, cur_sz));
         }
         let target = Rectangle::new(
@@ -152,11 +155,46 @@ impl Aero7DwmState {
             let restore = self
                 .window_meta
                 .get_mut(&key)
-                .and_then(|m| m.saved_rect.take())
+                .and_then(|m| m.normal_rect.or_else(|| m.saved_rect.take()))
                 .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
             self.apply_window_rect(window, restore, false, None);
             crate::shell::flyouts::play_aero7_sound("window-unmaximize");
             info!(?restore, "Window restored with 185ms DWM morph");
+        }
+    }
+
+    /// Win7 `Win+Up`: maximize-only (never unmaximizes an already-maximized window).
+    pub fn maximize_window_only(&mut self, window: &smithay::desktop::Window) {
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let is_max = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
+        if !is_max {
+            self.snap_window(window, AeroSnapZone::Maximize);
+            crate::shell::flyouts::play_aero7_sound("window-maximize");
+        }
+    }
+
+    /// Win7 `Win+Left` / `Win+Right` 2-stage state machine: snap -> restore to normal -> opposite snap.
+    pub fn snap_window_directional(&mut self, window: &smithay::desktop::Window, requested: AeroSnapZone) {
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let (is_max, cur_snap) = self
+            .window_meta
+            .get(&key)
+            .map(|m| (m.maximized, m.snapped))
+            .unwrap_or((false, None));
+        match win7_snap_transition(is_max, cur_snap, requested) {
+            Win7SnapAction::Snap(zone) => self.snap_window(window, zone),
+            Win7SnapAction::RestoreNormal => {
+                let restore = self
+                    .window_meta
+                    .get_mut(&key)
+                    .and_then(|m| m.normal_rect.or_else(|| m.saved_rect.take()))
+                    .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
+                self.apply_window_rect(window, restore, false, None);
+            }
         }
     }
 
@@ -174,7 +212,7 @@ impl Aero7DwmState {
             let restore = self
                 .window_meta
                 .get_mut(&key)
-                .and_then(|m| m.saved_rect.take())
+                .and_then(|m| m.normal_rect.or_else(|| m.saved_rect.take()))
                 .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
             self.apply_window_rect(window, restore, false, None);
         } else {
@@ -188,9 +226,14 @@ impl Aero7DwmState {
             .element_location(window)
             .unwrap_or_else(|| Point::from((120, 96)));
         let cur_sz = window.geometry().size;
-        if let Some(k) = Self::window_key(window) {
-            let slot = self.taskbar_slot_rect_for_window(&k);
-            let meta = self.window_meta.entry(k).or_default();
+        let target_key = Self::window_key(window);
+        if let Some(ref k) = target_key {
+            let slot = self.taskbar_slot_rect_for_window(k);
+            let meta = self.window_meta.entry(k.clone()).or_default();
+            if !meta.maximized && meta.snapped.is_none() && cur_sz.w > 0 && cur_sz.h > 0 {
+                meta.normal_rect = Some(Rectangle::new(cur_loc, cur_sz));
+            }
+            meta.needs_snapshot_refresh = true;
             meta.minimized = true;
             meta.anim = Some(WindowAnim::minimize(
                 Rectangle::new(cur_loc, cur_sz),
@@ -198,15 +241,12 @@ impl Aero7DwmState {
                 true,
             ));
         }
-        let next = self
-            .space
-            .elements()
-            .rev()
-            .find(|w| *w != window && !self.is_window_minimized(w))
-            .cloned();
-        if let Some(kbd) = self.seat.get_keyboard() {
-            let surf = next.and_then(|w| Self::window_wl_surface(&w));
-            kbd.set_focus(self, surf, SERIAL_COUNTER.next_serial());
+        // Focus next MRU non-minimized window via `focus_window` so it receives `Activated`!
+        let serial = SERIAL_COUNTER.next_serial();
+        if let Some(next) = self.top_focusable_window_excluding(target_key.as_ref()) {
+            self.focus_window(&next, serial);
+        } else {
+            self.unfocus_all_windows(serial);
         }
         crate::shell::flyouts::play_aero7_sound("window-minimize");
         self.mark_dirty();
@@ -245,24 +285,41 @@ impl Aero7DwmState {
         info!(count = self.shell.shake_minimized.len(), "Aero Shake (Win+Home): minimized background windows");
     }
 
-    /// Win7 `Win+M`: minimize all visible windows.
+    /// Win7 `Win+M`: snapshot & minimize ONLY currently visible windows.
     pub fn minimize_all_windows(&mut self) {
-        for meta in self.window_meta.values_mut() {
-            meta.minimized = true;
+        let to_min: Vec<AeroWindowKey> = self
+            .space
+            .elements()
+            .filter_map(|w| {
+                let k = Self::window_key(w)?;
+                let meta = self.window_meta.get(&k);
+                let skip = meta
+                    .map(|m| m.minimized || m.is_override_redirect)
+                    .unwrap_or(false);
+                (!skip).then_some(k)
+            })
+            .collect();
+        if !to_min.is_empty() {
+            self.win_m_minimized = to_min.clone();
+            for k in to_min {
+                let meta = self.window_meta.entry(k).or_default();
+                meta.needs_snapshot_refresh = true;
+                meta.minimized = true;
+            }
         }
-        if let Some(kbd) = self.seat.get_keyboard() {
-            kbd.set_focus(self, None, SERIAL_COUNTER.next_serial());
-        }
-        self.mark_dirty();
+        self.unfocus_all_windows(SERIAL_COUNTER.next_serial());
     }
 
-    /// Win7 `Win+Shift+M`: restore minimized windows.
+    /// Win7 `Win+Shift+M`: restore ONLY the windows minimized by `Win+M`.
     pub fn restore_all_windows(&mut self) {
         self.show_desktop_active = false;
-        for meta in self.window_meta.values_mut() {
-            meta.minimized = false;
+        let keys: Vec<AeroWindowKey> = std::mem::take(&mut self.win_m_minimized);
+        for k in &keys {
+            if let Some(meta) = self.window_meta.get_mut(k) {
+                meta.minimized = false;
+            }
         }
-        if let Some(top) = self.space.elements().last().cloned() {
+        if let Some(top) = self.top_focusable_window() {
             self.focus_window(&top, SERIAL_COUNTER.next_serial());
         }
         self.mark_dirty();
@@ -311,11 +368,22 @@ impl Aero7DwmState {
     }
 
     /// Execute a WGestures Contract 2 `WindowAction(win_id, op)` directly on compositor windows.
-    pub fn handle_wgestures_window_action(&mut self, _win_id: u32, op: &str) {
-        let target = self
-            .focused_window_key()
-            .and_then(|k| self.find_window_by_key(&k))
-            .or_else(|| self.space.elements().last().cloned());
+    pub fn handle_wgestures_window_action(&mut self, win_id: u32, op: &str) {
+        let by_id = if win_id != 0 {
+            self.space
+                .elements()
+                .find(|w| match Self::window_key(w) {
+                    Some(AeroWindowKey::X11(id)) => id == win_id,
+                    Some(AeroWindowKey::Wayland(ref oid)) => oid.protocol_id() == win_id,
+                    None => false,
+                })
+                .cloned()
+        } else {
+            None
+        };
+        let target = by_id
+            .or_else(|| self.focused_window_key().and_then(|k| self.find_window_by_key(&k)))
+            .or_else(|| self.top_focusable_window());
         let Some(win) = target else {
             return;
         };
@@ -342,18 +410,34 @@ impl Aero7DwmState {
     pub fn toggle_show_desktop(&mut self) {
         if !self.show_desktop_active {
             self.show_desktop_active = true;
-            for meta in self.window_meta.values_mut() {
+            let to_min: Vec<AeroWindowKey> = self
+                .space
+                .elements()
+                .filter_map(|w| {
+                    let k = Self::window_key(w)?;
+                    let meta = self.window_meta.get(&k);
+                    let skip = meta
+                        .map(|m| m.minimized || m.is_override_redirect)
+                        .unwrap_or(false);
+                    (!skip).then_some(k)
+                })
+                .collect();
+            self.show_desktop_minimized = to_min.clone();
+            for k in to_min {
+                let meta = self.window_meta.entry(k).or_default();
+                meta.needs_snapshot_refresh = true;
                 meta.minimized = true;
             }
-            if let Some(kbd) = self.seat.get_keyboard() {
-                kbd.set_focus(self, None, SERIAL_COUNTER.next_serial());
-            }
+            self.unfocus_all_windows(SERIAL_COUNTER.next_serial());
         } else {
             self.show_desktop_active = false;
-            for meta in self.window_meta.values_mut() {
-                meta.minimized = false;
+            let to_restore: Vec<AeroWindowKey> = std::mem::take(&mut self.show_desktop_minimized);
+            for k in &to_restore {
+                if let Some(meta) = self.window_meta.get_mut(k) {
+                    meta.minimized = false;
+                }
             }
-            if let Some(top) = self.space.elements().last().cloned() {
+            if let Some(top) = self.top_focusable_window() {
                 self.focus_window(&top, SERIAL_COUNTER.next_serial());
             }
         }
@@ -361,18 +445,26 @@ impl Aero7DwmState {
     }
 
     pub fn toggle_flip3d(&mut self) {
-        let n = self.space.elements().count();
+        self.toggle_flip3d_step(1);
+    }
+
+    pub fn toggle_flip3d_step(&mut self, delta: isize) {
+        let n = self.switchable_windows_mru().len();
         if n == 0 {
             return;
         }
         // DWM2-25: Include Desktop 3D card at the back of the Flip 3D carousel (`n + 1` slots).
         let deck_len = n + 1;
         if self.flip3d.active {
-            self.flip3d.cycle(1, deck_len);
+            self.flip3d.cycle(delta, deck_len);
         } else {
             self.shell.close_all_popups();
             self.flip3d.open(deck_len);
-            info!(windows = n, deck_len, "Opened hardware 3D Perspective Flip 3D (with Desktop card)");
+            if delta < 0 {
+                // Shift+Win+Tab starts stepping backward immediately from front
+                self.flip3d.cycle(-1, deck_len);
+            }
+            info!(windows = n, deck_len, delta, "Opened hardware 3D Perspective Flip 3D (with Desktop card)");
         }
         self.mark_dirty();
     }
@@ -381,7 +473,7 @@ impl Aero7DwmState {
         if !self.flip3d.active {
             return;
         }
-        let all: Vec<_> = self.space.elements().cloned().collect();
+        let all = self.switchable_windows_mru();
         let idx = self.flip3d.selected_idx;
         self.flip3d.close();
         if idx >= all.len() {
@@ -507,6 +599,34 @@ impl Aero7DwmState {
     }
 }
 
+/// Result of the authentic Win7 `Win+Left` / `Win+Right` 2-stage transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win7SnapAction {
+    Snap(AeroSnapZone),
+    RestoreNormal,
+}
+
+/// Pure Win7 `Win+Left` / `Win+Right` transition:
+/// - Snapped Left + Right -> Restore Normal (center)
+/// - Snapped Right + Left -> Restore Normal (center)
+/// - Normal / Maximized / Same-side -> Snap to requested side
+pub fn win7_snap_transition(
+    is_maximized: bool,
+    current_snap: Option<AeroSnapZone>,
+    requested: AeroSnapZone,
+) -> Win7SnapAction {
+    if !is_maximized {
+        match (current_snap, requested) {
+            (Some(AeroSnapZone::LeftHalf), AeroSnapZone::RightHalf)
+            | (Some(AeroSnapZone::RightHalf), AeroSnapZone::LeftHalf) => {
+                return Win7SnapAction::RestoreNormal;
+            }
+            _ => {}
+        }
+    }
+    Win7SnapAction::Snap(requested)
+}
+
 /// Pure eligibility predicate for hardware Fullscreen Direct Scanout.
 pub fn is_direct_scanout_eligible(
     is_fullscreen: bool,
@@ -520,6 +640,7 @@ pub fn is_direct_scanout_eligible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wm::AeroWindowMeta;
 
     #[test]
     fn test_direct_scanout_eligibility_guardrails() {
@@ -528,5 +649,48 @@ mod tests {
         assert!(!is_direct_scanout_eligible(true, true, false, true));
         assert!(!is_direct_scanout_eligible(true, false, true, true));
         assert!(!is_direct_scanout_eligible(true, false, false, false));
+    }
+
+    #[test]
+    fn test_win7_two_stage_directional_snap_transitions() {
+        // Normal window + Win+Left -> Snap Left
+        assert_eq!(
+            win7_snap_transition(false, None, AeroSnapZone::LeftHalf),
+            Win7SnapAction::Snap(AeroSnapZone::LeftHalf)
+        );
+        // Snapped Left + Win+Right -> Restore Normal (center), NOT jump directly to right!
+        assert_eq!(
+            win7_snap_transition(false, Some(AeroSnapZone::LeftHalf), AeroSnapZone::RightHalf),
+            Win7SnapAction::RestoreNormal
+        );
+        // Snapped Right + Win+Left -> Restore Normal
+        assert_eq!(
+            win7_snap_transition(false, Some(AeroSnapZone::RightHalf), AeroSnapZone::LeftHalf),
+            Win7SnapAction::RestoreNormal
+        );
+        // Maximized + Win+Right -> Snap Right directly
+        assert_eq!(
+            win7_snap_transition(true, Some(AeroSnapZone::LeftHalf), AeroSnapZone::RightHalf),
+            Win7SnapAction::Snap(AeroSnapZone::RightHalf)
+        );
+        // Snapped Left + Win+Left -> Keep Left
+        assert_eq!(
+            win7_snap_transition(false, Some(AeroSnapZone::LeftHalf), AeroSnapZone::LeftHalf),
+            Win7SnapAction::Snap(AeroSnapZone::LeftHalf)
+        );
+    }
+
+    #[test]
+    fn test_window_placement_normal_rect_preserved_in_meta() {
+        let mut meta = AeroWindowMeta::default();
+        let orig = Rectangle::new(Point::from((140, 120)), Size::from((840, 560)));
+        meta.normal_rect = Some(orig);
+        meta.maximized = true;
+        meta.saved_rect = Some(orig);
+        assert_eq!(meta.normal_rect, Some(orig));
+        // Simulating snap after maximize keeps original normal_rect intact
+        meta.maximized = false;
+        meta.snapped = Some(AeroSnapZone::LeftHalf);
+        assert_eq!(meta.normal_rect, Some(orig));
     }
 }

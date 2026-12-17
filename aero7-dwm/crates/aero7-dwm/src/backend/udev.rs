@@ -902,6 +902,9 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
 
         let elapsed = state.start_time.elapsed();
         for win in state.space.elements() {
+            if state.is_window_minimized(win) {
+                continue;
+            }
             win.send_frame(
                 &output,
                 elapsed,

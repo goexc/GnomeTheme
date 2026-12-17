@@ -82,7 +82,73 @@ NOTIF_OBJECT_PATH = "/org/freedesktop/Notifications"
 
 MPRIS_PREFIX = "org.mpris.MediaPlayer2."
 MPRIS_OBJECT_PATH = "/org/mpris/MediaPlayer2"
+MPRIS_ROOT_IFACE = "org.mpris.MediaPlayer2"
 MPRIS_PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
+
+# Watched GSettings schemas -> keys pushed live via `settings_changed` NDJSON events
+# (eliminates 27 per-4s `gsettings` subprocess forks on the Rust compositor main thread).
+GSETTINGS_WATCH_SPECS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "org.gnome.shell.extensions.aero7-glass",
+        (
+            ("theme-language", "theme-language"),
+            ("glass-tint-color", "glass-tint-color"),
+            ("glass-opacity", "glass-opacity"),
+            ("enable-glass-transparency", "enable-glass-transparency"),
+            ("streak-intensity", "streak-intensity"),
+            ("enable-blur", "enable-blur"),
+            ("taskbar-height", "taskbar-height"),
+            ("taskbar-combine-mode", "taskbar-combine-mode"),
+            ("taskbar-position", "taskbar-position"),
+            ("taskbar-small-icons", "taskbar-small-icons"),
+            ("taskbar-auto-hide", "taskbar-auto-hide"),
+            ("taskbar-locked", "taskbar-locked"),
+        ),
+    ),
+    (
+        "org.gnome.desktop.background",
+        (
+            ("picture-uri", "picture-uri"),
+            ("picture-options", "picture-options"),
+        ),
+    ),
+    (
+        "org.gnome.desktop.interface",
+        (
+            ("cursor-theme", "cursor-theme"),
+            ("cursor-size", "cursor-size"),
+            ("text-scaling-factor", "text-scaling-factor"),
+        ),
+    ),
+    (
+        "org.gnome.desktop.peripherals.mouse",
+        (
+            ("speed", "mouse-speed"),
+            ("accel-profile", "mouse-accel-profile"),
+            ("left-handed", "mouse-left-handed"),
+            ("natural-scroll", "mouse-natural-scroll"),
+        ),
+    ),
+    (
+        "org.gnome.desktop.peripherals.touchpad",
+        (("tap-to-click", "touchpad-tap-to-click"),),
+    ),
+    (
+        "org.gnome.desktop.peripherals.keyboard",
+        (
+            ("delay", "kbd-delay"),
+            ("repeat-interval", "kbd-repeat-interval"),
+        ),
+    ),
+    (
+        "org.gnome.desktop.input-sources",
+        (("sources", "input-sources"),),
+    ),
+    (
+        "org.gnome.desktop.session",
+        (("idle-delay", "idle-delay"),),
+    ),
+)
 
 ALLOWED_MPRIS_ACTIONS: frozenset[str] = frozenset(
     {"PlayPause", "Next", "Previous", "Play", "Pause", "Stop"}
@@ -576,12 +642,14 @@ def parse_mpris_state(players: Sequence[dict[str, Any]]) -> dict[str, Any]:
             artist = ", ".join(str(a).strip() for a in raw_artist if str(a).strip())
         else:
             artist = str(raw_artist or "").strip()
+        desktop_entry = str(p.get("desktop_entry") or "").strip()
         valid.append(
             {
                 "bus_name": bus_name,
                 "status": status,
                 "title": title,
                 "artist": artist,
+                "desktop_entry": desktop_entry,
             }
         )
 
@@ -603,7 +671,7 @@ def parse_mpris_state(players: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
     valid.sort(key=_rank)
     best = valid[0]
-    return {
+    ev: dict[str, Any] = {
         "type": "mpris",
         "active": True,
         "bus_name": best["bus_name"],
@@ -611,6 +679,28 @@ def parse_mpris_state(players: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "title": best["title"],
         "artist": best["artist"],
     }
+    if best["desktop_entry"]:
+        ev["desktop_entry"] = best["desktop_entry"]
+    return ev
+
+
+def format_settings_event(values: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a flat GSettings value dictionary into a `settings_changed` wire event."""
+    clean: dict[str, Any] = {}
+    for k, v in values.items():
+        if v is None:
+            continue
+        if isinstance(v, (bool, int, float, str)):
+            clean[str(k)] = v
+        elif isinstance(v, (list, tuple)):
+            # Handle `org.gnome.desktop.input-sources sources` -> [('xkb', 'us+intl'), ...]
+            for entry in v:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2 and str(entry[0]) == "xkb":
+                    spec = str(entry[1] or "").strip()
+                    if spec:
+                        clean[str(k)] = f"[('xkb', '{spec}')]"
+                        break
+    return {"type": "settings_changed", "values": clean}
 
 
 def sanitize_sound_event(event: str) -> str:
@@ -1051,6 +1141,7 @@ class BridgeProtocolDispatcher:
         get_mpris: Callable[[], dict[str, Any]] | None = None,
         mpris_action: Callable[[str, str], bool] | None = None,
         play_sound: Callable[[str], bool] | None = None,
+        get_settings: Callable[[], dict[str, Any] | None] | None = None,
         notifications: NotificationStore | None = None,
         on_emit: Callable[[dict[str, Any]], None] | None = None,
         on_quit: Callable[[], None] | None = None,
@@ -1068,6 +1159,7 @@ class BridgeProtocolDispatcher:
         self._get_mpris = get_mpris or self._default_mpris
         self._mpris_action = mpris_action or (lambda _bus, _act: False)
         self._play_sound = play_sound or (lambda _ev: False)
+        self._get_settings = get_settings
         self.notifications = notifications or NotificationStore()
         self._on_emit = on_emit
         self._on_quit = on_quit
@@ -1151,6 +1243,14 @@ class BridgeProtocolDispatcher:
             ev = self._safe_fetch(fn, fallback)
             if self.emit_event(ev, force=force):
                 emitted.append(ev)
+        if self._get_settings is not None:
+            try:
+                sev = self._get_settings()
+                if isinstance(sev, dict) and sev.get("values"):
+                    if self.emit_event(sev, force=force):
+                        emitted.append(sev)
+            except Exception as exc:
+                LOG.warning("State fetch failed (settings_changed): %s", exc)
         return emitted
 
     def emit_poll_updates(self) -> list[dict[str, Any]]:
@@ -2136,12 +2236,33 @@ class SessionDbusService:
                 meta = props.get("Metadata") or {}
                 if not isinstance(meta, dict):
                     meta = {}
+                desktop_entry = ""
+                try:
+                    root_res = self._conn.call_sync(
+                        bus_name,
+                        MPRIS_OBJECT_PATH,
+                        "org.freedesktop.DBus.Properties",
+                        "GetAll",
+                        GLib.Variant("(s)", (MPRIS_ROOT_IFACE,)),
+                        GLib.VariantType.new("(a{sv})"),
+                        Gio.DBusCallFlags.NONE,
+                        500,
+                        None,
+                    )
+                    root_props = root_res.unpack()[0]
+                    if isinstance(root_props, dict):
+                        desktop_entry = str(
+                            root_props.get("DesktopEntry") or root_props.get("Identity") or ""
+                        ).strip()
+                except Exception:
+                    pass
                 players.append(
                     {
                         "bus_name": str(bus_name),
                         "status": status,
                         "title": meta.get("xesam:title", ""),
                         "artist": meta.get("xesam:artist", ""),
+                        "desktop_entry": desktop_entry,
                     }
                 )
             except Exception as exc:
@@ -2168,6 +2289,97 @@ class SessionDbusService:
         except Exception as exc:
             LOG.debug("MPRIS %s(%s) failed: %s", action, bus_name, exc)
             return False
+
+
+class GSettingsBridgeWatcher:
+    """
+    In-process GIO `Gio.Settings` live watcher pushing `settings_changed` NDJSON events
+    directly over the bridge socket whenever Aero7 or GNOME desktop keys change.
+    """
+
+    def __init__(self, *, on_changed: Callable[[dict[str, Any]], None]) -> None:
+        self._on_changed = on_changed
+        self._handles: list[tuple[Any, tuple[tuple[str, str], ...], int]] = []
+        self._lock = threading.Lock()
+
+    def _build_schema_source(self) -> Any:
+        source = Gio.SettingsSchemaSource.get_default()
+        home = Path.home()
+        extra_dirs = (
+            home / ".local/share/gnome-shell/extensions/aero7-glass@aero7.theme/schemas",
+            home / ".local/share/glib-2.0/schemas",
+            Path("/usr/local/share/glib-2.0/schemas"),
+        )
+        for d in extra_dirs:
+            if (d / "gschemas.compiled").is_file():
+                try:
+                    source = Gio.SettingsSchemaSource.new_from_directory(str(d), source, False)
+                except Exception as exc:
+                    LOG.debug("Skipping schema dir %s: %s", d, exc)
+        return source
+
+    def start(self) -> int:
+        if not HAS_GIO:
+            return 0
+        source = self._build_schema_source()
+        if source is None:
+            return 0
+        loaded = 0
+        for schema_id, key_map in GSETTINGS_WATCH_SPECS:
+            try:
+                schema = source.lookup(schema_id, True)
+                if schema is None:
+                    continue
+                gs = Gio.Settings.new_full(schema, None, None)
+                sig_id = gs.connect("changed", self._handle_changed)
+                with self._lock:
+                    self._handles.append((gs, key_map, sig_id))
+                loaded += 1
+            except Exception as exc:
+                LOG.debug("Skipping GSettings schema %s: %s", schema_id, exc)
+        LOG.info("GSettingsBridgeWatcher active on %d schemas (zero-subprocess signal push)", loaded)
+        return loaded
+
+    def stop(self) -> None:
+        with self._lock:
+            handles = list(self._handles)
+            self._handles.clear()
+        for gs, _key_map, sig_id in handles:
+            try:
+                gs.disconnect(sig_id)
+            except Exception:
+                pass
+
+    def read_all(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        with self._lock:
+            handles = list(self._handles)
+        for gs, key_map, _sig_id in handles:
+            try:
+                schema = gs.props.settings_schema
+            except Exception:
+                schema = None
+            for gkey, wire_key in key_map:
+                try:
+                    if schema is not None and not schema.has_key(gkey):
+                        continue
+                    v = gs.get_value(gkey)
+                    if v is not None:
+                        values[wire_key] = v.unpack()
+                except Exception:
+                    continue
+        return values
+
+    def snapshot_event(self) -> dict[str, Any] | None:
+        vals = self.read_all()
+        if not vals:
+            return None
+        return format_settings_event(vals)
+
+    def _handle_changed(self, _settings: Any, _key: str) -> None:
+        ev = self.snapshot_event()
+        if ev is not None:
+            self._on_changed(ev)
 
 
 # ---------------------------------------------------------------------------
@@ -2277,6 +2489,13 @@ def run_daemon(
         on_mpris_changed=_on_mpris_changed,
     )
 
+    def _on_settings_changed(ev: dict[str, Any]) -> None:
+        disp = dispatcher_ref[0]
+        if disp is not None:
+            disp.emit_event(ev, force=False)
+
+    gsettings_watcher = GSettingsBridgeWatcher(on_changed=_on_settings_changed)
+
     dispatcher = BridgeProtocolDispatcher(
         get_audio=system_backend.get_audio,
         set_volume=system_backend.set_volume,
@@ -2291,6 +2510,7 @@ def run_daemon(
         get_mpris=dbus_service.get_mpris_state,
         mpris_action=dbus_service.invoke_mpris_action,
         play_sound=system_backend.play_sound,
+        get_settings=gsettings_watcher.snapshot_event if HAS_GIO else None,
         notifications=notifications,
         on_quit=_request_shutdown,
     )
@@ -2315,8 +2535,9 @@ def run_daemon(
     transport_ref[0] = transport
     dispatcher.set_emitter(transport.send)
 
-    # Start D-Bus services after socket is connected so no early Notify() is dropped
+    # Start D-Bus services & GSettings watcher after socket is connected
     dbus_service.start()
+    gsettings_watcher.start()
 
     def _socket_worker() -> None:
         try:
@@ -2343,6 +2564,7 @@ def run_daemon(
     finally:
         stop_event.set()
         transport.close()
+        gsettings_watcher.stop()
         dbus_service.stop()
         sock_thread.join(timeout=1.0)
         poll_thread.join(timeout=1.0)

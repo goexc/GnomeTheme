@@ -17,10 +17,11 @@ use smithay::{
 };
 
 use crate::shell::{
-    atlas::load_atlas_sprite,
+    atlas::{load_atlas_sprite, load_atlas_sprite_native},
     cairo_util::{
-        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_pango_aligned,
-        draw_pango_text, load_scaled_argb32_image, path_rounded_rect, render_to_memory_buffer,
+        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_nine_slice,
+        draw_pango_aligned, draw_pango_text, load_scaled_argb32_image, path_rounded_rect,
+        render_to_memory_buffer,
     },
     i18n::{Lang, t},
     icon_theme::load_theme_icon,
@@ -109,14 +110,6 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         accent_rgb: (0.94, 0.68, 0.14),
         icon_name: "multimedia-video-player",
         bin_name: "potplayer-linux",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.dwm_demo",
-        subtitle_key: "start.item.dwm_demo_sub",
-        accent_rgb: (0.16, 0.48, 0.86),
-        icon_name: "preferences-desktop-theme",
-        bin_name: "aero7-dwm-demo",
         extra_args: &[],
     },
 ];
@@ -359,13 +352,18 @@ impl StartMenuState {
         (self.morph_alpha - prev).abs() > 1e-4
     }
 
-    /// Open Jump List covering the right column for a pinned app (`SM2-07`).
+    /// Open Jump List covering the right column for a pinned app (`SM2-07`), filtered by `<bookmark:application>`.
     pub fn open_jumplist_for_pinned(&mut self, pinned_idx: usize) {
         if self.active_jumplist_app == Some(pinned_idx) {
             return;
         }
         self.active_jumplist_app = Some(pinned_idx);
-        self.jumplist_recent_files = crate::shell::taskbar_state::load_recent_files(6);
+        let app_id = START_MENU_ITEMS
+            .get(pinned_idx)
+            .map(|it| it.bin_name)
+            .unwrap_or("");
+        self.jumplist_recent_files =
+            crate::shell::taskbar_state::load_recent_files_for_app(app_id, 6);
     }
 
     pub fn push_search_char(&mut self, ch: char) {
@@ -568,6 +566,24 @@ pub fn shutdown_popup_rect(menu_rect: Rectangle<i32, Logical>) -> Rectangle<i32,
     )
 }
 
+/// Shared vertical row origin for the right-column Places list (including 7px/14px separator shifts),
+/// guaranteeing 1:1 alignment between `render_menu()` and `hit_test_start_menu()`.
+pub const fn start_menu_place_row_y(index: usize) -> i32 {
+    let sep_shift = if index >= 5 {
+        14
+    } else if index >= 4 {
+        7
+    } else {
+        0
+    };
+    74 + (index as i32) * 40 + sep_shift
+}
+
+/// Exact Jump List row layout constants shared by `render_menu()` and `hit_test_start_menu()`.
+pub const START_MENU_JUMPLIST_RECENT_Y0: i32 = 88;
+pub const START_MENU_JUMPLIST_ROW_STEP: i32 = 28;
+pub const START_MENU_JUMPLIST_TASK0_Y: i32 = 302;
+
 pub fn hit_test_start_menu(
     pt: Point<f64, Logical>,
     out_size: Size<i32, Logical>,
@@ -600,13 +616,16 @@ pub fn hit_test_start_menu(
     let ly = p.y - r.loc.y;
 
     let rows = menu.build_left_rows(lang);
-    let compact_rows = !menu.search_query.trim().is_empty() || menu.all_programs_mode;
+    let searching = !menu.search_query.trim().is_empty();
+    let compact_rows = searching || menu.all_programs_mode;
     let row_h = if compact_rows { 36 } else { 46 };
+    // Exact match with `render_menu`: grouped search header shifts row 0 to `y = 32` when results exist!
+    let list_top = if searching && !rows.is_empty() { 32 } else { 14 };
 
-    // Left white list region: x=14..262, y=14..456
-    if (14..=262).contains(&lx) && (14..=456).contains(&ly) {
-        let idx = ((ly - 14) / row_h) as usize;
-        if idx < rows.len() {
+    // Left white list region: x=14..262, y=list_top..456
+    if (14..=262).contains(&lx) && (list_top..=456).contains(&ly) {
+        let idx = ((ly - list_top) / row_h) as usize;
+        if idx < rows.len() && list_top + ((idx as i32) + 1) * row_h <= 458 {
             if !compact_rows && lx >= 228 {
                 if let Some(LeftListRow::PinnedApp(pi)) = rows.get(idx) {
                     if pinned_item_has_jumplist(*pi) {
@@ -628,19 +647,28 @@ pub fn hit_test_start_menu(
         }
         return StartMenuHit::SearchBox;
     }
-    // Right column: if Jump List overlay is active, hit-test its recent/task rows first (SM2-07)
+    // Right column: if Jump List overlay is active, hit-test its exact recent (`y=88+j*28`) and task (`y=302+k*28`) rows (SM2-07)
     if menu.active_jumplist_app.is_some() && (272..=436).contains(&lx) && (56..=484).contains(&ly) {
-        let jidx = ((ly - 86) / 30) as isize;
-        if jidx >= 0 {
-            return StartMenuHit::JumpListItem(jidx as usize);
+        let recent_count = menu.jumplist_recent_files.len().min(6);
+        let recent_end = START_MENU_JUMPLIST_RECENT_Y0 + (recent_count as i32) * START_MENU_JUMPLIST_ROW_STEP;
+        if ly >= START_MENU_JUMPLIST_RECENT_Y0 && ly < recent_end {
+            let jidx = ((ly - START_MENU_JUMPLIST_RECENT_Y0) / START_MENU_JUMPLIST_ROW_STEP) as usize;
+            return StartMenuHit::JumpListItem(jidx);
+        }
+        let task_end = START_MENU_JUMPLIST_TASK0_Y + 2 * START_MENU_JUMPLIST_ROW_STEP;
+        if ly >= START_MENU_JUMPLIST_TASK0_Y && ly < task_end {
+            let tidx = ((ly - START_MENU_JUMPLIST_TASK0_Y) / START_MENU_JUMPLIST_ROW_STEP) as usize;
+            return StartMenuHit::JumpListItem(6 + tidx);
         }
         return StartMenuHit::InsideMenu;
     }
-    // Right translucent Places column: x=278..434, y=72..436
-    if (278..=434).contains(&lx) && (72..=436).contains(&ly) {
-        let idx = ((ly - 72) / 40) as usize;
-        if idx < START_MENU_PLACES.len() {
-            return StartMenuHit::PlaceIndex(idx);
+    // Right translucent Places column: exact match with `start_menu_place_row_y()` including 7px/14px separator shifts!
+    if (278..=434).contains(&lx) {
+        for idx in 0..START_MENU_PLACES.len() {
+            let py = start_menu_place_row_y(idx);
+            if ly >= py - 5 && ly <= py + 27 {
+                return StartMenuHit::PlaceIndex(idx);
+            }
         }
     }
     // Split Shutdown button: primary [282..398], split chevron [399..434]
@@ -676,12 +704,24 @@ impl StartMenuRenderer {
         menu: &StartMenuState,
         hovered_row: Option<usize>,
         hovered_place: Option<usize>,
+        hovered_hit: StartMenuHit,
         lang: Lang,
     ) -> Option<&MemoryRenderBuffer> {
+        let hov_shutdown: u8 = match hovered_hit {
+            StartMenuHit::ShutdownPrimary => 1,
+            StartMenuHit::ShutdownArrow => 2,
+            _ => 0,
+        };
+        let hov_jl: Option<usize> = match hovered_hit {
+            StartMenuHit::JumpListItem(idx) => Some(idx),
+            _ => None,
+        };
         let sig = format!(
-            "{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{:.2}|{:?}|{}",
+            "{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{:.2}|{:?}|{}|{}",
             hovered_row,
             hovered_place,
+            hov_shutdown,
+            hov_jl,
             lang.code(),
             menu.all_programs_mode as u8,
             menu.expanded_category,
@@ -691,6 +731,7 @@ impl StartMenuRenderer {
             menu.morph_icon_name,
             menu.morph_alpha,
             menu.active_jumplist_app,
+            menu.jumplist_recent_files.len(),
             cleartype_dpi()
         );
         if sig == self.last_sig && self.menu_buf.is_some() {
@@ -701,6 +742,18 @@ impl StartMenuRenderer {
         let row_h = if compact { 36.0 } else { 46.0 };
         let oy = START_MENU_AVATAR_PROTRUDE_PX as f64;
         let total_h = START_MENU_H + START_MENU_AVATAR_PROTRUDE_PX;
+        let power_main_sp = load_atlas_sprite_native(if hov_shutdown == 1 {
+            "start-power-main-hover"
+        } else {
+            "start-power-main-normal"
+        });
+        let power_arrow_sp = load_atlas_sprite_native(if menu.shutdown_popup_open {
+            "start-power-arrow-pressed"
+        } else if hov_shutdown == 2 {
+            "start-power-arrow-hover"
+        } else {
+            "start-power-arrow-normal"
+        });
 
         self.menu_buf = render_to_memory_buffer(START_MENU_W, total_h, |f, cr| unsafe {
             // Translate all menu body coordinates down by `START_MENU_AVATAR_PROTRUDE_PX` (28px),
@@ -990,8 +1043,16 @@ impl StartMenuRenderer {
                     144,
                     (0.14, 0.34, 0.60, 0.96),
                 );
-                let mut jy = 88.0;
-                for raw_path in menu.jumplist_recent_files.iter().take(6) {
+                let mut jy = START_MENU_JUMPLIST_RECENT_Y0 as f64;
+                for (jidx, raw_path) in menu.jumplist_recent_files.iter().take(6).enumerate() {
+                    if hov_jl == Some(jidx) {
+                        path_rounded_rect(f, cr, 278.0, jy - 3.0, 150.0, 24.0, 3.0);
+                        (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.95);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    }
                     let title = Path::new(raw_path)
                         .file_name()
                         .map(|s| s.to_string_lossy().into_owned())
@@ -1006,7 +1067,7 @@ impl StartMenuRenderer {
                         140,
                         (0.10, 0.16, 0.24, 0.96),
                     );
-                    jy += 28.0;
+                    jy += START_MENU_JUMPLIST_ROW_STEP as f64;
                 }
                 (f.rect)(cr, 282.0, 266.0, 142.0, 1.0);
                 (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
@@ -1021,13 +1082,25 @@ impl StartMenuRenderer {
                     144,
                     (0.14, 0.34, 0.60, 0.96),
                 );
+                let task0_y = START_MENU_JUMPLIST_TASK0_Y as f64;
+                let task1_y = (START_MENU_JUMPLIST_TASK0_Y + START_MENU_JUMPLIST_ROW_STEP) as f64;
+                for (tidx, ty) in [(6usize, task0_y), (7usize, task1_y)] {
+                    if hov_jl == Some(tidx) {
+                        path_rounded_rect(f, cr, 278.0, ty - 3.0, 150.0, 24.0, 3.0);
+                        (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.95);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    }
+                }
                 draw_pango_text(
                     f,
                     cr,
                     t(lang, item.label_key),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
                     284.0,
-                    302.0,
+                    task0_y,
                     140,
                     (0.08, 0.14, 0.22, 0.98),
                 );
@@ -1037,14 +1110,13 @@ impl StartMenuRenderer {
                     t(lang, "start.jumplist.new_window"),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
                     284.0,
-                    330.0,
+                    task1_y,
                     140,
                     (0.08, 0.14, 0.22, 0.98),
                 );
             } else {
                 for (i, place_key) in START_MENU_PLACES.iter().enumerate() {
-                    let sep_shift = if i >= 5 { 14.0 } else if i >= 4 { 7.0 } else { 0.0 };
-                    let py = 74.0 + (i as f64) * 40.0 + sep_shift;
+                    let py = start_menu_place_row_y(i) as f64;
                     // Win7 dark + light double-etched horizontal separators before Computer & Control Panel
                     if i == 4 || i == 5 {
                         let sy = py - 9.0;
@@ -1081,13 +1153,17 @@ impl StartMenuRenderer {
                 }
             }
 
-            // 3. Bottom-right Split Glossy Win7 Shutdown Button + Split Arrow `▸`
-            path_rounded_rect(f, cr, 282.0, 506.0, 116.0, 34.0, 4.0);
-            (f.set_rgba)(cr, 0.16, 0.34, 0.56, 0.82);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
-            (f.set_lw)(cr, 1.1);
-            (f.stroke)(cr);
+            // 3. Bottom-right Split Glossy Win7 Shutdown Button + Split Arrow `▸` (9-slice `start-power-*.png`)
+            if let Some(ref sp) = power_main_sp {
+                draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, 282.0, 506.0, 116.0, 34.0, [2, 2, 10, 10], 0.98);
+            } else {
+                path_rounded_rect(f, cr, 282.0, 506.0, 116.0, 34.0, 4.0);
+                (f.set_rgba)(cr, 0.16, 0.34, 0.56, if hov_shutdown == 1 { 0.94 } else { 0.82 });
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
+                (f.set_lw)(cr, 1.1);
+                (f.stroke)(cr);
+            }
             draw_glass_text(
                 f,
                 cr,
@@ -1099,12 +1175,22 @@ impl StartMenuRenderer {
                 1,
             );
 
-            path_rounded_rect(f, cr, 400.0, 506.0, 34.0, 34.0, 4.0);
-            (f.set_rgba)(cr, 0.16, 0.34, 0.56, if menu.shutdown_popup_open { 0.96 } else { 0.82 });
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
-            (f.set_lw)(cr, 1.1);
-            (f.stroke)(cr);
+            if let Some(ref sp) = power_arrow_sp {
+                draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, 400.0, 506.0, 34.0, 34.0, [2, 2, 10, 10], 0.98);
+            } else {
+                path_rounded_rect(f, cr, 400.0, 506.0, 34.0, 34.0, 4.0);
+                (f.set_rgba)(
+                    cr,
+                    0.16,
+                    0.34,
+                    0.56,
+                    if menu.shutdown_popup_open || hov_shutdown == 2 { 0.96 } else { 0.82 },
+                );
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
+                (f.set_lw)(cr, 1.1);
+                (f.stroke)(cr);
+            }
             draw_pango_aligned(f, cr, "▸", "Segoe UI, Sans Bold 10.5", 400.0, 513.0, 34, 1, (1.0, 1.0, 1.0, 0.98));
 
             (f.restore)(cr);
@@ -1147,7 +1233,7 @@ impl StartMenuRenderer {
                     }
                 }
             }
-            if let Some(frame_sp) = load_atlas_sprite("user_avatar_frame", 73, 73) {
+            if let Some(frame_sp) = load_atlas_sprite("start-avatar-frame", 73, 73) {
                 draw_argb32_surface(f, cr, frame_sp.w, frame_sp.h, &frame_sp.argb, frame_x, frame_y, 73.0, 73.0, 1.0);
             } else {
                 path_rounded_rect(f, cr, frame_x, frame_y, 73.0, 73.0, 6.0);
@@ -1528,5 +1614,121 @@ Keywords=browser;internet;
             assert!(r.loc.y >= START_MENU_AVATAR_PROTRUDE_PX);
             assert!(r.loc.x >= 0 && r.loc.x + r.size.w <= out.w);
         }
+    }
+
+    #[test]
+    fn test_start_menu_hit_test_alignment_search_places_and_jumplist() {
+        let out = Size::from((2560, 1440));
+        let mr = start_menu_rect(out, 50, TaskbarEdge::Bottom);
+        // Verify aero7-dwm-demo is removed from default pinned items
+        assert!(!START_MENU_ITEMS.iter().any(|it| it.bin_name == "aero7-dwm-demo"));
+
+        // 1. Live search hit-test aligns with `list_top = 32`
+        let mut sm = StartMenuState::new();
+        sm.apps_scanned = true;
+        sm.open = true;
+        sm.search_query = "notepad".into();
+        // Inside header area (y=20) must NOT hit row 0
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 80) as f64, (mr.loc.y + 20) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::InsideMenu
+        );
+        // Row 0 starts at y=32
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 80) as f64, (mr.loc.y + 38) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::LeftRow(0)
+        );
+        // Row 1 starts at y=32+36=68
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 80) as f64, (mr.loc.y + 72) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::LeftRow(1)
+        );
+
+        // 2. Places hit-test respects 7px/14px separator shifts for indices 4..7
+        sm.search_query.clear();
+        for idx in 0..START_MENU_PLACES.len() {
+            let py = start_menu_place_row_y(idx);
+            assert_eq!(
+                hit_test_start_menu(
+                    Point::from(((mr.loc.x + 320) as f64, (mr.loc.y + py + 8) as f64)),
+                    out,
+                    50,
+                    TaskbarEdge::Bottom,
+                    &sm,
+                    Lang::En,
+                ),
+                StartMenuHit::PlaceIndex(idx),
+                "place index {idx} at py={py} misaligned"
+            );
+        }
+
+        // 3. Jump List hit-test aligns with recent (`y=88+j*28`) and task (`y=302+k*28`) rows
+        sm.active_jumplist_app = Some(0);
+        sm.jumplist_recent_files = vec!["/a.txt".into(), "/b.txt".into()];
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 320) as f64, (mr.loc.y + 92) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::JumpListItem(0)
+        );
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 320) as f64, (mr.loc.y + 120) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::JumpListItem(1)
+        );
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 320) as f64, (mr.loc.y + 308) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::JumpListItem(6)
+        );
+        assert_eq!(
+            hit_test_start_menu(
+                Point::from(((mr.loc.x + 320) as f64, (mr.loc.y + 336) as f64)),
+                out,
+                50,
+                TaskbarEdge::Bottom,
+                &sm,
+                Lang::En,
+            ),
+            StartMenuHit::JumpListItem(7)
+        );
     }
 }

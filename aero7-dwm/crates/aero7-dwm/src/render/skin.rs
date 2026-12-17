@@ -11,6 +11,7 @@
 //!     - High-detail glossy 3-state Aero7 crystal Start Orb (`96x96`, normal / hover / active)
 
 use std::{
+    collections::HashMap,
     ffi::{CString, c_char, c_int, c_uchar, c_void},
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -29,7 +30,10 @@ use smithay::{
 };
 use tracing::info;
 
-use crate::shell::settings::user_home_dir;
+use crate::shell::{
+    dbus_bridge::{JsonVal, parse_json},
+    settings::user_home_dir,
+};
 
 struct SkinPixbufFns {
     new_from_file: unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> *mut c_void,
@@ -293,6 +297,164 @@ pub fn generate_cleanroom_start_orb_rgba(size: i32, orb_state: u8) -> Vec<u8> {
     out
 }
 
+/// Validate that a candidate window reflection PNG is a real full-frame window reflection
+/// (e.g. Win7 `STREAM/971` part 40 `802x604`), NEVER the 55px horizontal chrome strip (`830x55`)
+/// which would stretch 26x vertically across a 1440p screen.
+pub const fn is_valid_window_reflection_dims(w: i32, h: i32) -> bool {
+    w >= 128 && h >= 200
+}
+
+/// One part entry from `aero.msstyles:STREAM/971` (`dwm_atlas.png` + `dwm_atlas_manifest.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DwmAtlasPart {
+    /// `[x0, y0, x1, y1]` in atlas texels.
+    pub rect: [i32; 4],
+    /// Number of vertically stacked state sub-images (1, 2, 4, 12, or 18).
+    pub count: u32,
+    /// `[left, right, top, bottom]` 9-slice sizing margins in texels.
+    pub sizing_margins: [i32; 4],
+}
+
+/// Parsed Win7 `STREAM/971` DWM sprite atlas manifest (1357x780) with built-in Win7 SP1 fallback.
+#[derive(Debug, Clone)]
+pub struct DwmAtlasManifest {
+    pub width: i32,
+    pub height: i32,
+    pub parts: HashMap<u32, DwmAtlasPart>,
+}
+
+impl DwmAtlasManifest {
+    /// Built-in verified Win7 SP1 `aero.msstyles:STREAM/971` coordinates for all core DWM chrome parts.
+    pub fn builtin_win7_sp1() -> Self {
+        let mut parts = HashMap::new();
+        let entries: &[(u32, [i32; 4], u32, [i32; 4])] = &[
+            (1, [15, 720, 36, 742], 1, [0, 0, 2, 6]),
+            (2, [134, 160, 196, 204], 2, [30, 29, 0, 0]),
+            (3, [83, 352, 114, 440], 4, [12, 12, 6, 8]),   // caption_btn_left_active
+            (4, [83, 176, 114, 264], 4, [12, 12, 6, 8]),   // caption_btn_left_inactive
+            (5, [83, 88, 114, 176], 4, [12, 12, 6, 8]),    // caption_btn_mid_active
+            (6, [83, 264, 114, 352], 4, [12, 12, 6, 8]),   // caption_btn_mid_inactive
+            (7, [83, 568, 134, 656], 4, [20, 20, 6, 8]),   // caption_btn_close_active
+            (8, [134, 0, 185, 88], 4, [20, 20, 6, 8]),     // caption_btn_close_inactive
+            (9, [83, 656, 134, 744], 4, [20, 20, 6, 8]),   // caption_btn_close_lone_active
+            (10, [83, 480, 133, 568], 4, [20, 20, 6, 8]),  // caption_btn_close_lone_inactive
+            (11, [261, 0, 327, 40], 1, [9, 8, 8, 7]),      // caption_glow_close
+            (12, [0, 484, 13, 540], 4, [0, 0, 0, 0]),      // glyph_close_96
+            (13, [15, 378, 32, 446], 4, [0, 0, 0, 0]),     // glyph_close_120 (125% DPI)
+            (16, [83, 440, 132, 480], 1, [9, 9, 8, 7]),    // caption_glow_minmax
+            (18, [15, 582, 32, 654], 4, [0, 0, 0, 0]),     // glyph_help_120
+            (21, [15, 60, 31, 116], 4, [0, 0, 0, 0]),      // glyph_max_96
+            (22, [15, 514, 32, 582], 4, [0, 0, 0, 0]),     // glyph_max_120 (125% DPI)
+            (25, [0, 596, 14, 652], 4, [0, 0, 0, 0]),      // glyph_min_96
+            (26, [15, 310, 32, 378], 4, [0, 0, 0, 0]),     // glyph_min_120 (125% DPI)
+            (29, [0, 540, 14, 596], 4, [0, 0, 0, 0]),      // glyph_restore_96
+            (30, [15, 446, 32, 514], 4, [0, 0, 0, 0]),     // glyph_restore_120 (125% DPI)
+            (34, [327, 0, 555, 350], 2, [48, 48, 44, 48]), // outer_shadow (active/inactive)
+            (40, [555, 0, 1357, 604], 1, [0, 0, 0, 0]),    // window_reflection (802x604)
+            (42, [36, 670, 58, 744], 2, [0, 0, 17, 17]),   // frame_top_bevel
+            (55, [134, 88, 186, 128], 1, [24, 25, 17, 18]),// title_text_glow
+            (57, [134, 128, 193, 160], 2, [28, 28, 0, 0]), // frame_top_highlight
+            (68, [58, 0, 80, 396], 18, [0, 0, 0, 0]),      // peek_edge_strip
+            (69, [196, 0, 261, 780], 12, [0, 0, 0, 0]),    // flip3d_border_strip
+        ];
+        for &(id, rect, count, sizing_margins) in entries {
+            parts.insert(id, DwmAtlasPart { rect, count, sizing_margins });
+        }
+        Self {
+            width: 1357,
+            height: 780,
+            parts,
+        }
+    }
+
+    /// Parse a runtime `dwm_atlas_manifest.json` using our zero-dependency JSON parser.
+    pub fn parse_json(text: &str) -> Option<Self> {
+        let JsonVal::Obj(root) = parse_json(text)? else {
+            return None;
+        };
+        let (width, height) = match root.get("atlas") {
+            Some(JsonVal::Obj(a)) => (
+                a.get("width").and_then(JsonVal::as_i64).unwrap_or(1357) as i32,
+                a.get("height").and_then(JsonVal::as_i64).unwrap_or(780) as i32,
+            ),
+            _ => (1357, 780),
+        };
+        let JsonVal::Obj(parts_obj) = root.get("parts")? else {
+            return None;
+        };
+        let mut parsed = Self::builtin_win7_sp1();
+        parsed.width = width.max(1);
+        parsed.height = height.max(1);
+
+        for (k, v) in parts_obj {
+            let Ok(part_id) = k.parse::<u32>() else {
+                continue;
+            };
+            let JsonVal::Obj(p) = v else {
+                continue;
+            };
+            let Some(JsonVal::Arr(r_arr)) = p.get("rect") else {
+                continue;
+            };
+            if r_arr.len() != 4 {
+                continue;
+            }
+            let rect = [
+                r_arr[0].as_i64().unwrap_or(0) as i32,
+                r_arr[1].as_i64().unwrap_or(0) as i32,
+                r_arr[2].as_i64().unwrap_or(0) as i32,
+                r_arr[3].as_i64().unwrap_or(0) as i32,
+            ];
+            if rect[2] <= rect[0] || rect[3] <= rect[1] {
+                continue;
+            }
+            let count = p.get("count").and_then(JsonVal::as_u64).unwrap_or(1).max(1) as u32;
+            let sizing_margins = match p.get("sizing_margins") {
+                Some(JsonVal::Arr(sm)) if sm.len() == 4 => [
+                    sm[0].as_i64().unwrap_or(0).max(0) as i32,
+                    sm[1].as_i64().unwrap_or(0).max(0) as i32,
+                    sm[2].as_i64().unwrap_or(0).max(0) as i32,
+                    sm[3].as_i64().unwrap_or(0).max(0) as i32,
+                ],
+                _ => parsed
+                    .parts
+                    .get(&part_id)
+                    .map(|old| old.sizing_margins)
+                    .unwrap_or([0, 0, 0, 0]),
+            };
+            parsed.parts.insert(
+                part_id,
+                DwmAtlasPart {
+                    rect,
+                    count,
+                    sizing_margins,
+                },
+            );
+        }
+        Some(parsed)
+    }
+
+    /// Resolve `[x, y, w, h]` source rectangle and `[l, r, t, b]` 9-slice margins for `(part_id, state_idx)`.
+    pub fn part_state_rect(&self, part_id: u32, state_idx: u32) -> Option<([f32; 4], [f32; 4])> {
+        let part = self.parts.get(&part_id)?;
+        let count = part.count.max(1);
+        let idx = state_idx.min(count - 1);
+        let total_w = (part.rect[2] - part.rect[0]).max(1);
+        let total_h = (part.rect[3] - part.rect[1]).max(1);
+        let slice_h = (total_h as f32) / (count as f32);
+        let y0 = (part.rect[1] as f32) + (idx as f32) * slice_h;
+        Some((
+            [part.rect[0] as f32, y0, total_w as f32, slice_h],
+            [
+                part.sizing_margins[0] as f32,
+                part.sizing_margins[1] as f32,
+                part.sizing_margins[2] as f32,
+                part.sizing_margins[3] as f32,
+            ],
+        ))
+    }
+}
+
 /// Candidate directories for optional user-local BYOA DWM skin textures (never tracked in Git).
 pub fn discover_skin_search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -305,6 +467,9 @@ pub fn discover_skin_search_dirs() -> Vec<PathBuf> {
     let home = user_home_dir();
     for rel in [
         ".local/share/aero7-glass/atlas",
+        ".local/share/aero7-glass/msstyles/dwm",
+        ".local/share/aero7-glass/msstyles",
+        ".local/share/aero7-glass/dwm",
         ".local/share/aero7-glass/byoa-dwm",
         ".local/share/gnome-shell/extensions/aero7-glass@aero7-theme/assets",
     ] {
@@ -316,6 +481,8 @@ pub fn discover_skin_search_dirs() -> Vec<PathBuf> {
     for sys in [
         "/usr/share/aero7-glass/atlas",
         "/usr/local/share/aero7-glass/atlas",
+        "/usr/share/aero7-glass/msstyles/dwm",
+        "/usr/share/aero7-glass/dwm",
         "/usr/share/aero7-glass/byoa-dwm",
         "/usr/local/share/aero7-glass/byoa-dwm",
     ] {
@@ -337,11 +504,25 @@ fn find_skin_file(dirs: &[PathBuf], filename: &str) -> Option<PathBuf> {
     None
 }
 
-/// Cached GPU textures for screen-space Win7 glass reflections and 3-state Start Orb.
+fn find_all_skin_files(dirs: &[PathBuf], filename: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in dirs {
+        let cand = d.join(filename);
+        if cand.is_file() {
+            out.push(cand);
+        }
+    }
+    out
+}
+
+/// Cached GPU textures for screen-space Win7 glass reflections, `STREAM/971` DWM atlas & 3-state Start Orb.
 pub struct AeroSkinCache {
     initialized: bool,
     pub reflection_tex: Option<(GlesTexture, Size<i32, Buffer>)>,
     pub reflection_is_byoa: bool,
+    pub chrome_reflection_tex: Option<(GlesTexture, Size<i32, Buffer>)>,
+    pub dwm_atlas_tex: Option<(GlesTexture, Size<i32, Buffer>)>,
+    pub dwm_atlas_manifest: DwmAtlasManifest,
     pub start_orbs: [Option<(GlesTexture, Size<i32, Buffer>)>; 3],
     pub start_orb_is_byoa: bool,
 }
@@ -352,6 +533,9 @@ impl AeroSkinCache {
             initialized: false,
             reflection_tex: None,
             reflection_is_byoa: false,
+            chrome_reflection_tex: None,
+            dwm_atlas_tex: None,
+            dwm_atlas_manifest: DwmAtlasManifest::builtin_win7_sp1(),
             start_orbs: [None, None, None],
             start_orb_is_byoa: false,
         }
@@ -365,13 +549,42 @@ impl AeroSkinCache {
         self.initialized = true;
         let dirs = discover_skin_search_dirs();
 
-        // 1. Screen-space glass reflection texture (local BYOA `reflection.png` or clean-room 512x512 `\`)
-        if let Some(path) = find_skin_file(&dirs, "reflection.png") {
-            if let Some((w, h, rgba)) = decode_png_straight_rgba(&path) {
-                if let Ok(tex) = renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false) {
-                    info!(path = %path.display(), w, h, "Loaded local BYOA Win7 glass reflection texture");
-                    self.reflection_tex = Some((tex, Size::from((w, h))));
-                    self.reflection_is_byoa = true;
+        // 1. Window glass reflection texture (`802x604` `window_reflection.png` or `byoa-dwm/reflection.png`).
+        //    STRICT aspect/height guard (`h >= 200`): NEVER load the 55px chrome strip as a window reflection!
+        for fname in ["window_reflection.png", "reflection.png"] {
+            if self.reflection_tex.is_some() {
+                break;
+            }
+            for path in find_all_skin_files(&dirs, fname) {
+                if let Some((w, h, rgba)) = decode_png_straight_rgba(&path) {
+                    if is_valid_window_reflection_dims(w, h) {
+                        if let Ok(tex) =
+                            renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false)
+                        {
+                            info!(path = %path.display(), w, h, "Loaded local BYOA Win7 window glass reflection texture");
+                            self.reflection_tex = Some((tex, Size::from((w, h))));
+                            self.reflection_is_byoa = true;
+                            break;
+                        }
+                    } else if self.chrome_reflection_tex.is_none() && w >= 64 && h >= 16 {
+                        if let Ok(tex) =
+                            renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false)
+                        {
+                            info!(path = %path.display(), w, h, "Loaded horizontal chrome reflection strip separately (prevented 26x window stretch)");
+                            self.chrome_reflection_tex = Some((tex, Size::from((w, h))));
+                        }
+                    }
+                }
+            }
+        }
+        if self.chrome_reflection_tex.is_none() {
+            if let Some(path) = find_skin_file(&dirs, "chrome_reflection.png") {
+                if let Some((w, h, rgba)) = decode_png_straight_rgba(&path) {
+                    if let Ok(tex) =
+                        renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false)
+                    {
+                        self.chrome_reflection_tex = Some((tex, Size::from((w, h))));
+                    }
                 }
             }
         }
@@ -383,7 +596,33 @@ impl AeroSkinCache {
             }
         }
 
-        // 2. 3-State Win7 Start Orb (supports both atlas `start_orb_*.png` & legacy `start-orb-*.png`)
+        // 2. Win7 `STREAM/971` DWM sprite atlas (`dwm_atlas.png` 1357x780, ~4 MiB VRAM) + manifest JSON
+        if let Some(mpath) = find_skin_file(&dirs, "dwm_atlas_manifest.json") {
+            if let Ok(txt) = std::fs::read_to_string(&mpath) {
+                if let Some(manifest) = DwmAtlasManifest::parse_json(&txt) {
+                    info!(
+                        path = %mpath.display(),
+                        parts = manifest.parts.len(),
+                        "Loaded Win7 STREAM/971 dwm_atlas_manifest.json"
+                    );
+                    self.dwm_atlas_manifest = manifest;
+                }
+            }
+        }
+        if let Some(apath) = find_skin_file(&dirs, "dwm_atlas.png") {
+            if let Some((w, h, rgba)) = decode_png_premul_abgr(&apath) {
+                if w >= 512 && h >= 512 {
+                    if let Ok(tex) =
+                        renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false)
+                    {
+                        info!(path = %apath.display(), w, h, "Loaded Win7 STREAM/971 dwm_atlas.png shared GPU texture");
+                        self.dwm_atlas_tex = Some((tex, Size::from((w, h))));
+                    }
+                }
+            }
+        }
+
+        // 3. 3-State Win7 Start Orb (supports both atlas `start_orb_*.png` 66x66 & legacy `start-orb-*.png`)
         let name_sets: [&[&str]; 3] = [
             &["start_orb_normal.png", "start-orb-normal.png"],
             &["start_orb_hover.png", "start-orb-hover.png"],

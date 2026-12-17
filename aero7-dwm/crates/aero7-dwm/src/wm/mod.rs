@@ -47,6 +47,9 @@ pub struct AeroWindowMeta {
     pub uses_ssd: bool,
     pub extended_margins: ExtendedFrameMargins,
     pub blur_behind: bool,
+    /// Primary & full `wl_region` rectangles from `aero_dwm_surface_v1::set_blur_behind`.
+    pub blur_behind_rects: Vec<Rectangle<i32, Logical>>,
+    pub blur_behind_rect: Option<Rectangle<i32, Logical>>,
     pub flags: AeroWindowFlags,
     pub maximized: bool,
     pub fullscreen: bool,
@@ -54,9 +57,14 @@ pub struct AeroWindowMeta {
     pub pre_fullscreen_ssd: Option<bool>,
     pub snapped: Option<AeroSnapZone>,
     pub minimized: bool,
+    /// Win32 `WINDOWPLACEMENT::rcNormalPosition` equivalent — preserved independently across
+    /// maximize, Aero Snap, vertical stretch, and minimize transitions.
+    pub normal_rect: Option<Rectangle<i32, Logical>>,
     pub saved_rect: Option<Rectangle<i32, Logical>>,
     /// M-99-4 DWM2-21: Saved rect before vertical edge double-click Aero Stretch.
     pub pre_vertical_stretch: Option<Rectangle<i32, Logical>>,
+    /// Request an immediate pre-minimize / pre-transition thumbnail snapshot capture on next render.
+    pub needs_snapshot_refresh: bool,
     pub hover_glow: CaptionHoverGlow,
     pub anim: Option<WindowAnim>,
     pub taskbar_progress: TaskbarProgress,
@@ -117,9 +125,12 @@ pub struct ActiveWindowResize {
 }
 
 /// Event-driven scene damage & idle-skip controller (ADR-0004 L16: idle GPU < 2%).
+/// Separates cursor-only motion (`dirty`) from scene/blur-invalidating changes (`scene_dirty`)
+/// so moving the hardware/software pointer at 75Hz NEVER triggers redundant full-screen blur FBO passes.
 #[derive(Debug, Clone)]
 pub struct DamageController {
     dirty: bool,
+    scene_dirty: bool,
     warmup_frames: u32,
     last_clock_minute: u64,
     pub rendered_frames: u64,
@@ -130,6 +141,7 @@ impl Default for DamageController {
     fn default() -> Self {
         Self {
             dirty: true,
+            scene_dirty: true,
             warmup_frames: 4,
             last_clock_minute: 0,
             rendered_frames: 0,
@@ -141,16 +153,29 @@ impl Default for DamageController {
 impl DamageController {
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.scene_dirty = true;
+    }
+
+    /// Marks the frame dirty for cursor plane/position update ONLY without invalidating cached blur FBOs.
+    pub fn mark_cursor_dirty(&mut self) {
+        self.dirty = true;
     }
 
     pub fn force_warmup(&mut self, frames: u32) {
         self.warmup_frames = self.warmup_frames.max(frames);
         self.dirty = true;
+        self.scene_dirty = true;
+    }
+
+    /// Returns true if the scene behind frosted glass has changed and blur FBOs must be regenerated.
+    pub fn is_blur_dirty(&self, has_active_animations: bool) -> bool {
+        self.scene_dirty || self.warmup_frames > 0 || has_active_animations
     }
 
     /// Returns true if a GPU render + pageflip is needed on this tick.
     pub fn should_render(&self, has_active_animations: bool, now_minute: u64) -> bool {
         self.dirty
+            || self.scene_dirty
             || self.warmup_frames > 0
             || has_active_animations
             || now_minute != self.last_clock_minute
@@ -158,6 +183,7 @@ impl DamageController {
 
     pub fn mark_rendered(&mut self, now_minute: u64) {
         self.dirty = false;
+        self.scene_dirty = false;
         self.warmup_frames = self.warmup_frames.saturating_sub(1);
         self.last_clock_minute = now_minute;
         self.rendered_frames += 1;

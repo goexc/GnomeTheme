@@ -69,10 +69,30 @@ pub struct DesktopIcon {
     pub launch_cmd: Vec<String>,
 }
 
+/// Strip the internal `"file:"` / `"dir:"` / `"app:"` prefix from a `DesktopIcon::id`
+/// so filesystem operations (`fs::rename`) target the real `~/Desktop/<filename>`.
+pub fn strip_desktop_icon_id_prefix(id: &str) -> (&str, &str) {
+    for prefix in ["file:", "dir:", "app:"] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            return (prefix, rest);
+        }
+    }
+    ("", id)
+}
+
 impl DesktopIcon {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tile_rect(&self) -> Rectangle<i32, Logical> {
         let x = DESKTOP_MARGIN_X + self.col * DESKTOP_CELL_W;
         let y = DESKTOP_MARGIN_Y + self.row * DESKTOP_CELL_H;
+        Rectangle::new(Point::from((x, y)), Size::from((DESKTOP_TILE_W, DESKTOP_TILE_H)))
+    }
+
+    /// Tile rectangle offset cleanly inside the active taskbar-clamped desktop `work_area`
+    /// (`Top`/`Bottom`/`Left`/`Right` docked taskbars never cover desktop icons!).
+    pub fn tile_rect_in(&self, work_area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+        let x = work_area.loc.x + DESKTOP_MARGIN_X + self.col * DESKTOP_CELL_W;
+        let y = work_area.loc.y + DESKTOP_MARGIN_Y + self.row * DESKTOP_CELL_H;
         Rectangle::new(Point::from((x, y)), Size::from((DESKTOP_TILE_W, DESKTOP_TILE_H)))
     }
 }
@@ -131,14 +151,25 @@ pub struct DesktopContextMenu {
 }
 
 impl DesktopContextMenu {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_at(pt: Point<f64, Logical>, out_size: Size<i32, Logical>) -> Self {
+        let work_area = Rectangle::new(
+            Point::from((0, 0)),
+            Size::from((out_size.w, (out_size.h - AERO_TASKBAR_H_PX).max(160))),
+        );
+        Self::open_in_work_area(pt, work_area)
+    }
+
+    pub fn open_in_work_area(pt: Point<f64, Logical>, work_area: Rectangle<i32, Logical>) -> Self {
         let h = Self::height();
-        let max_x = (out_size.w - CTX_MENU_W - 8).max(4);
-        let max_y = (out_size.h - AERO_TASKBAR_H_PX - h - 8).max(4);
+        let min_x = work_area.loc.x + 4;
+        let min_y = work_area.loc.y + 4;
+        let max_x = (work_area.loc.x + work_area.size.w - CTX_MENU_W - 8).max(min_x);
+        let max_y = (work_area.loc.y + work_area.size.h - h - 8).max(min_y);
         Self {
             origin: Point::from((
-                (pt.x.round() as i32).clamp(4, max_x),
-                (pt.y.round() as i32).clamp(4, max_y),
+                (pt.x.round() as i32).clamp(min_x, max_x),
+                (pt.y.round() as i32).clamp(min_y, max_y),
             )),
             hovered_idx: None,
         }
@@ -205,6 +236,8 @@ pub struct DesktopState {
     pub last_click: Option<(usize, Instant, Point<f64, Logical>)>,
     /// SM2-20: Active F2 inline rename state `(icon_idx, draft_text)`.
     pub renaming: Option<(usize, String)>,
+    /// Active desktop work area clamped away from whichever taskbar edge (`Top`/`Bottom`/`Left`/`Right`) is docked.
+    pub work_area: Rectangle<i32, Logical>,
     pub generation: u64,
     pub language: Lang,
 }
@@ -221,11 +254,45 @@ impl DesktopState {
             active_drag: None,
             last_click: None,
             renaming: None,
+            work_area: Rectangle::new(
+                Point::from((0, 0)),
+                Size::from((2560, 1440 - AERO_TASKBAR_H_PX)),
+            ),
             generation: 1,
             language: lang,
         };
         s.rebuild_icons(lang, Size::from((2560, 1440)));
         s
+    }
+
+    pub fn icon_tile_rect(&self, ic: &DesktopIcon) -> Rectangle<i32, Logical> {
+        ic.tile_rect_in(self.work_area)
+    }
+
+    pub fn max_rows_for_work_area(work_area: Rectangle<i32, Logical>) -> i32 {
+        let usable_h = (work_area.size.h - DESKTOP_MARGIN_Y * 2).max(DESKTOP_CELL_H);
+        (usable_h / DESKTOP_CELL_H).max(1)
+    }
+
+    pub fn max_cols_for_work_area(work_area: Rectangle<i32, Logical>) -> i32 {
+        let usable_w = (work_area.size.w - DESKTOP_MARGIN_X * 2).max(DESKTOP_CELL_W);
+        (usable_w / DESKTOP_CELL_W).max(1)
+    }
+
+    /// Synchronize desktop icon bounds to the active taskbar work area (`Top`/`Bottom`/`Left`/`Right`).
+    /// Re-clamps any icon outside the new grid bounds and bumps `generation` when changed.
+    pub fn sync_work_area(&mut self, work_area: Rectangle<i32, Logical>) {
+        if work_area.size.w <= 0 || work_area.size.h <= 0 || self.work_area == work_area {
+            return;
+        }
+        self.work_area = work_area;
+        let max_rows = Self::max_rows_for_work_area(work_area);
+        let max_cols = Self::max_cols_for_work_area(work_area);
+        for ic in &mut self.icons {
+            ic.col = ic.col.clamp(0, max_cols - 1);
+            ic.row = ic.row.clamp(0, max_rows - 1);
+        }
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn set_icon_size(&mut self, size: DesktopIconSize) {
@@ -248,7 +315,8 @@ impl DesktopState {
         } else {
             tail.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
         }
-        let max_rows = Self::max_rows_for_output(out_size);
+        let max_rows = Self::max_rows_for_work_area(self.work_area);
+        let _ = out_size;
         for (idx, ic) in self.icons.iter_mut().enumerate() {
             ic.col = (idx as i32) / max_rows;
             ic.row = (idx as i32) % max_rows;
@@ -279,19 +347,31 @@ impl DesktopState {
     }
 
     pub fn commit_rename(&mut self) {
+        let desktop_dir = user_home_dir().join("Desktop");
+        self.commit_rename_in_dir(&desktop_dir);
+    }
+
+    pub fn commit_rename_in_dir(&mut self, desktop_dir: &std::path::Path) {
         let Some((idx, new_name)) = self.renaming.take() else {
             return;
         };
         let trimmed = new_name.trim().to_string();
-        if !trimmed.is_empty() && !trimmed.contains('/') {
+        if !trimmed.is_empty() && !trimmed.contains('/') && trimmed != "." && trimmed != ".." {
             if let Some(ic) = self.icons.get_mut(idx) {
-                let desktop_dir = user_home_dir().join("Desktop");
-                let old_path = desktop_dir.join(&ic.id);
+                let (prefix, old_filename) = strip_desktop_icon_id_prefix(&ic.id);
+                let old_path = desktop_dir.join(old_filename);
                 let new_path = desktop_dir.join(&trimmed);
                 if old_path.exists() && !new_path.exists() && std::fs::rename(&old_path, &new_path).is_ok() {
-                    ic.id = trimmed.clone();
+                    let old_str = old_path.to_string_lossy().into_owned();
+                    let new_str = new_path.to_string_lossy().into_owned();
+                    ic.id = format!("{prefix}{trimmed}");
+                    ic.label = trimmed;
+                    for arg in &mut ic.launch_cmd {
+                        if *arg == old_str {
+                            *arg = new_str.clone();
+                        }
+                    }
                 }
-                ic.label = trimmed;
             }
         }
         self.generation = self.generation.wrapping_add(1);
@@ -415,7 +495,11 @@ impl DesktopState {
             }
         }
 
-        let max_rows = Self::max_rows_for_output(out_size);
+        let max_rows = if self.work_area.size.h > 0 {
+            Self::max_rows_for_work_area(self.work_area)
+        } else {
+            Self::max_rows_for_output(out_size)
+        };
         self.icons = list
             .into_iter()
             .enumerate()
@@ -447,7 +531,9 @@ impl DesktopState {
 
     pub fn hit_test_icon(&self, pt: Point<f64, Logical>) -> Option<usize> {
         let p = Point::from((pt.x.floor() as i32, pt.y.floor() as i32));
-        self.icons.iter().position(|ic| ic.tile_rect().contains(p))
+        self.icons
+            .iter()
+            .position(|ic| self.icon_tile_rect(ic).contains(p))
     }
 
     pub fn update_hover(&mut self, pt: Point<f64, Logical>) -> bool {
@@ -461,18 +547,26 @@ impl DesktopState {
         }
     }
 
-    /// Snap a dropped icon to the nearest valid grid cell on the output.
+    /// Snap a dropped icon to the nearest valid grid cell strictly inside `self.work_area`.
     pub fn snap_icon_to_point(
         &mut self,
         idx: usize,
         pt: Point<f64, Logical>,
         out_size: Size<i32, Logical>,
     ) {
-        let max_rows = Self::max_rows_for_output(out_size);
-        let max_cols = ((out_size.w - DESKTOP_MARGIN_X * 2) / DESKTOP_CELL_W).max(1);
-        let target_col = (((pt.x.round() as i32) - DESKTOP_MARGIN_X) / DESKTOP_CELL_W)
+        let wa = if self.work_area.size.w > 0 && self.work_area.size.h > 0 {
+            self.work_area
+        } else {
+            Rectangle::new(
+                Point::from((0, 0)),
+                Size::from((out_size.w, (out_size.h - AERO_TASKBAR_H_PX).max(160))),
+            )
+        };
+        let max_rows = Self::max_rows_for_work_area(wa);
+        let max_cols = Self::max_cols_for_work_area(wa);
+        let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / DESKTOP_CELL_W)
             .clamp(0, max_cols - 1);
-        let target_row = (((pt.y.round() as i32) - DESKTOP_MARGIN_Y) / DESKTOP_CELL_H)
+        let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / DESKTOP_CELL_H)
             .clamp(0, max_rows - 1);
 
         let occupied = self
@@ -496,9 +590,10 @@ impl DesktopState {
         if let Some(ref mut rb) = self.rubber_band {
             rb.current = current;
             let sel_rect = rb.rect();
+            let wa = self.work_area;
             let mut next_sel = HashSet::new();
             for (i, ic) in self.icons.iter().enumerate() {
-                if rects_intersect(sel_rect, ic.tile_rect()) {
+                if rects_intersect(sel_rect, ic.tile_rect_in(wa)) {
                     next_sel.insert(i);
                 }
             }
@@ -614,7 +709,7 @@ fn parse_desktop_entry(path: &PathBuf, fallback_name: &str) -> (String, String, 
 // ============================================================================
 
 pub struct DesktopIconsCache {
-    last_key: Option<(Size<i32, Logical>, u64, u32)>,
+    last_key: Option<(Size<i32, Logical>, Rectangle<i32, Logical>, u64, u32)>,
     buf: Option<MemoryRenderBuffer>,
 }
 
@@ -631,18 +726,25 @@ impl DesktopIconsCache {
         desktop: &DesktopState,
         out_size: Size<i32, Logical>,
     ) -> Option<&MemoryRenderBuffer> {
-        let key = (out_size, desktop.generation, cleartype_dpi());
+        let key = (out_size, desktop.work_area, desktop.generation, cleartype_dpi());
         if self.last_key == Some(key) && self.buf.is_some() {
             return self.buf.as_ref();
         }
         let w = out_size.w.max(320);
-        let h = (out_size.h - AERO_TASKBAR_H_PX).max(200);
+        let h = out_size.h.max(240);
+        let wa = desktop.work_area;
+        let wa_right = (wa.loc.x + wa.size.w).min(w);
+        let wa_bottom = (wa.loc.y + wa.size.h).min(h);
         let shortcut_badge = load_atlas_sprite("shortcut_arrow", 18, 18);
 
         self.buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             for (i, icon) in desktop.icons.iter().enumerate() {
-                let r = icon.tile_rect();
-                if r.loc.x + r.size.w > w || r.loc.y + r.size.h > h {
+                let r = desktop.icon_tile_rect(icon);
+                if r.loc.x < wa.loc.x
+                    || r.loc.y < wa.loc.y
+                    || r.loc.x + r.size.w > wa_right
+                    || r.loc.y + r.size.h > wa_bottom
+                {
                     continue;
                 }
                 let is_sel = desktop.selected.contains(&i);
@@ -950,5 +1052,63 @@ mod tests {
         // Same point again -> no dirty bump!
         assert!(!d.update_hover(pt));
         assert_eq!(d.generation, g1);
+    }
+
+    #[test]
+    fn test_desktop_rename_strips_id_prefix_and_renames_real_file() {
+        assert_eq!(strip_desktop_icon_id_prefix("file:notes.txt"), ("file:", "notes.txt"));
+        assert_eq!(strip_desktop_icon_id_prefix("dir:Projects"), ("dir:", "Projects"));
+        assert_eq!(strip_desktop_icon_id_prefix("app:foo.desktop"), ("app:", "foo.desktop"));
+        assert_eq!(strip_desktop_icon_id_prefix("plain.txt"), ("", "plain.txt"));
+
+        let tmp = std::env::temp_dir().join(format!("aero7_desk_ren_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let orig = tmp.join("old_doc.txt");
+        std::fs::write(&orig, b"hello").unwrap();
+
+        let mut d = DesktopState::scan(Lang::En);
+        let idx = d.icons.len();
+        d.icons.push(DesktopIcon {
+            id: "file:old_doc.txt".into(),
+            label: "old_doc.txt".into(),
+            kind: DesktopIconKind::File,
+            icon_name: "text-x-generic".into(),
+            is_shortcut: false,
+            col: 1,
+            row: 0,
+            launch_cmd: vec!["xdg-open".into(), orig.to_string_lossy().into_owned()],
+        });
+        d.selected.clear();
+        d.selected.insert(idx);
+        assert!(d.begin_rename_selected());
+        d.renaming = Some((idx, "renamed_doc.txt".into()));
+        d.commit_rename_in_dir(&tmp);
+
+        let renamed = tmp.join("renamed_doc.txt");
+        assert!(!orig.exists());
+        assert!(renamed.exists());
+        assert_eq!(d.icons[idx].id, "file:renamed_doc.txt");
+        assert_eq!(d.icons[idx].label, "renamed_doc.txt");
+        assert_eq!(d.icons[idx].launch_cmd[1], renamed.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_desktop_work_area_clamps_icons_for_top_and_left_taskbars() {
+        let mut d = DesktopState::scan(Lang::En);
+        // Top docked 50px taskbar: work_area starts at y=50
+        let top_wa = Rectangle::new(Point::from((0, 50)), Size::from((2560, 1390)));
+        d.sync_work_area(top_wa);
+        let r0 = d.icon_tile_rect(&d.icons[0]);
+        assert_eq!(r0.loc.y, 50 + DESKTOP_MARGIN_Y);
+        assert_eq!(r0.loc.x, DESKTOP_MARGIN_X);
+
+        // Left docked 68px taskbar: work_area starts at x=68
+        let left_wa = Rectangle::new(Point::from((68, 0)), Size::from((2492, 1440)));
+        d.sync_work_area(left_wa);
+        let r0_left = d.icon_tile_rect(&d.icons[0]);
+        assert_eq!(r0_left.loc.x, 68 + DESKTOP_MARGIN_X);
+        assert_eq!(r0_left.loc.y, DESKTOP_MARGIN_Y);
     }
 }

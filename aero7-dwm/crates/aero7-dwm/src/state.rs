@@ -166,6 +166,18 @@ pub struct Aero7DwmState {
     pub closing_ghosts: Vec<ClosingWindowGhost>,
     pub flip3d: Flip3dState,
     pub show_desktop_active: bool,
+    /// MRU focus history (index 0 = most recently focused normal window).
+    pub mru_focus: Vec<AeroWindowKey>,
+    /// Snapshot of windows minimized by `Win+M` so `Win+Shift+M` restores ONLY those.
+    pub win_m_minimized: Vec<AeroWindowKey>,
+    /// Snapshot of windows minimized by `Win+D` so toggling Show Desktop restores ONLY those.
+    pub show_desktop_minimized: Vec<AeroWindowKey>,
+    /// Tracks solo `Super_L`/`Super_R` tap (toggles Start Menu on release if no chord occurred).
+    pub super_pressed_alone: bool,
+    /// True when the desktop background itself holds focus (gates `F2` rename & Desktop `Alt+F4`).
+    pub desktop_focused: bool,
+    /// 300ms hover-leave grace timer bridging the gap between Superbar tiles and Aero Peek bar.
+    pub peek_leave_deadline: Option<Instant>,
     pub cascade_index: i32,
     pub pending_spawn_cmds: Vec<Vec<String>>,
     pub spawned_children: Vec<Child>,
@@ -366,6 +378,12 @@ impl Aero7DwmState {
             closing_ghosts: Vec::new(),
             flip3d: Flip3dState::default(),
             show_desktop_active: false,
+            mru_focus: Vec::new(),
+            win_m_minimized: Vec::new(),
+            show_desktop_minimized: Vec::new(),
+            super_pressed_alone: false,
+            desktop_focused: true,
+            peek_leave_deadline: None,
             cascade_index: 0,
             pending_spawn_cmds: Vec::new(),
             spawned_children: Vec::new(),
@@ -398,6 +416,19 @@ impl Aero7DwmState {
             self.damage.force_warmup(4);
         }
         self.damage.mark_dirty();
+    }
+
+    /// Activity notification for pure pointer motion: wakes idle/DPMS and schedules cursor update
+    /// WITHOUT invalidating cached glass blur FBOs unless visual chrome/hover state changes.
+    pub fn notify_user_activity_cursor_only(&mut self) {
+        self.last_activity = Instant::now();
+        self.idle_notifier_state.notify_activity(&self.seat);
+        if self.dpms_asleep {
+            self.dpms_asleep = false;
+            self.damage.force_warmup(4);
+        } else {
+            self.damage.mark_cursor_dirty();
+        }
     }
 
     /// Dismiss all active Wayland `xdg_popup` grabs in topmost-first order (M-DWM-5 Track H2).
@@ -544,8 +575,17 @@ impl Aero7DwmState {
         if self.snap_preview.is_some() && self.snap_preview_progress < 0.999 {
             return true;
         }
+        if matches!(
+            self.cursor_status,
+            CursorImageStatus::Named(CursorIcon::Wait | CursorIcon::Progress)
+        ) {
+            return true;
+        }
         for meta in self.window_meta.values() {
             if meta.anim.is_some() {
+                return true;
+            }
+            if meta.taskbar_progress.kind == crate::shell::taskbar_state::TaskbarProgressKind::Indeterminate {
                 return true;
             }
             if meta.hover_glow.values.iter().any(|&v| v > 0.001 && v < 0.999) {
@@ -563,39 +603,51 @@ impl Aero7DwmState {
             .should_render(self.has_active_animations(), current_clock_minute())
     }
 
-    /// Poll shared Aero7 GSettings/TOML periodically (2s) and broadcast live colorization changes.
-    pub fn poll_shared_settings(&mut self) {
-        if let Some(new_settings) = self.shell.watcher.poll_if_due(&self.shell.settings) {
-            let old_color = self.shell.settings.colorization_tuple();
-            let new_color = new_settings.colorization_tuple();
-            let input_changed = (self.shell.settings.mouse_speed - new_settings.mouse_speed).abs() > 1e-6
-                || self.shell.settings.mouse_flat_accel != new_settings.mouse_flat_accel
-                || self.shell.settings.mouse_left_handed != new_settings.mouse_left_handed
-                || self.shell.settings.natural_scroll != new_settings.natural_scroll
-                || self.shell.settings.touchpad_tap_to_click != new_settings.touchpad_tap_to_click;
-            let xkb_changed = self.shell.settings.xkb_layout != new_settings.xkb_layout
-                || self.shell.settings.xkb_variant != new_settings.xkb_variant
-                || self.shell.settings.xkb_options != new_settings.xkb_options
-                || self.shell.settings.kbd_repeat_delay_ms != new_settings.kbd_repeat_delay_ms
-                || self.shell.settings.kbd_repeat_rate != new_settings.kbd_repeat_rate;
+    fn apply_new_settings(&mut self, new_settings: crate::shell::settings::AeroSettings) {
+        let old_color = self.shell.settings.colorization_tuple();
+        let new_color = new_settings.colorization_tuple();
+        let input_changed = (self.shell.settings.mouse_speed - new_settings.mouse_speed).abs() > 1e-6
+            || self.shell.settings.mouse_flat_accel != new_settings.mouse_flat_accel
+            || self.shell.settings.mouse_left_handed != new_settings.mouse_left_handed
+            || self.shell.settings.natural_scroll != new_settings.natural_scroll
+            || self.shell.settings.touchpad_tap_to_click != new_settings.touchpad_tap_to_click;
+        let xkb_changed = self.shell.settings.xkb_layout != new_settings.xkb_layout
+            || self.shell.settings.xkb_variant != new_settings.xkb_variant
+            || self.shell.settings.xkb_options != new_settings.xkb_options
+            || self.shell.settings.kbd_repeat_delay_ms != new_settings.kbd_repeat_delay_ms
+            || self.shell.settings.kbd_repeat_rate != new_settings.kbd_repeat_rate;
 
-            let out_sz = self.primary_output_size();
-            crate::shell::cairo_util::set_cleartype_dpi(
-                crate::shell::cairo_util::snap_text_scale_to_dpi(new_settings.text_scaling_factor),
-            );
-            self.shell.desktop.update_language(new_settings.language, out_sz);
-            self.shell.settings = new_settings;
-            if input_changed {
-                self.input_config_dirty = true;
+        let out_sz = self.primary_output_size();
+        crate::shell::cairo_util::set_cleartype_dpi(
+            crate::shell::cairo_util::snap_text_scale_to_dpi(new_settings.text_scaling_factor),
+        );
+        let next_wa = self.shell.superbar.work_area_rect(out_sz, &new_settings);
+        self.shell.desktop.sync_work_area(next_wa);
+        self.shell.desktop.update_language(new_settings.language, out_sz);
+        self.shell.settings = new_settings;
+        if input_changed {
+            self.input_config_dirty = true;
+        }
+        if xkb_changed {
+            self.xkb_config_dirty = true;
+        }
+        if old_color != new_color {
+            self.aero_dwm_protocol
+                .broadcast_colorization(new_color.0, new_color.1, new_color.2);
+        }
+        self.mark_dirty();
+    }
+
+    /// Apply async D-Bus bridge GSettings pushes & zero-subprocess `config.toml` mtime reloads.
+    pub fn poll_shared_settings(&mut self) {
+        let bridge_updates = self.shell.dbus_bridge.take_pending_settings();
+        for values in bridge_updates {
+            if let Some(next) = self.shell.watcher.merge_bridge_update(&self.shell.settings, &values) {
+                self.apply_new_settings(next);
             }
-            if xkb_changed {
-                self.xkb_config_dirty = true;
-            }
-            if old_color != new_color {
-                self.aero_dwm_protocol
-                    .broadcast_colorization(new_color.0, new_color.1, new_color.2);
-            }
-            self.mark_dirty();
+        }
+        if let Some(new_settings) = self.shell.watcher.poll_if_due(&self.shell.settings) {
+            self.apply_new_settings(new_settings);
         }
         self.apply_xkb_if_dirty();
     }
@@ -635,11 +687,21 @@ impl Aero7DwmState {
 
     /// Advance per-frame animations, auto-hide, D-Bus bridge IPC, WGestures IPC & idle lock check.
     pub fn tick_animations(&mut self) {
-        self.poll_shared_settings();
-
-        // Poll D-Bus bridge (SNI, Notifications, wpctl, nmcli, upower, MPRIS)
+        // Poll D-Bus bridge FIRST so async `settings_changed` pushes apply immediately on this tick!
         if self.shell.dbus_bridge.poll_io() {
             self.damage.mark_dirty();
+        }
+        self.poll_shared_settings();
+
+        // Phase 1 Aero Peek 300ms hover-leave grace timer expiry
+        if let Some(deadline) = self.peek_leave_deadline {
+            if Instant::now() >= deadline {
+                self.peek_leave_deadline = None;
+                if self.shell.superbar.hovered_group_id.take().is_some() {
+                    self.shell.superbar.peek_wireframe_window = None;
+                    self.damage.mark_dirty();
+                }
+            }
         }
 
         // Track C1 & H2: prune dismissed/dead IME & grabbed XDG popups
@@ -746,6 +808,17 @@ impl Aero7DwmState {
             if let crate::shell::start_menu::StartMenuHit::LeftJumpArrow(pi) = hit {
                 if self.shell.start_menu.active_jumplist_app != Some(pi) {
                     self.shell.start_menu.open_jumplist_for_pinned(pi);
+                    self.damage.mark_dirty();
+                }
+            } else if self.shell.start_menu.active_jumplist_app.is_some() {
+                // Close Start Menu pinned Jump List cleanly when pointer moves away from the arrow / Jump List pane
+                let keep_jl = matches!(
+                    hit,
+                    crate::shell::start_menu::StartMenuHit::JumpListItem(_)
+                        | crate::shell::start_menu::StartMenuHit::InsideMenu
+                ) || matches!(hit, crate::shell::start_menu::StartMenuHit::LeftRow(r) if Some(r) == self.shell.start_menu.active_jumplist_app);
+                if !keep_jl {
+                    self.shell.start_menu.active_jumplist_app = None;
                     self.damage.mark_dirty();
                 }
             }
@@ -965,12 +1038,13 @@ impl Aero7DwmState {
         let group = groups.iter().find(|g| g.group_id == gid && g.is_running())?;
         let out = self.primary_output_size();
         let bar = self.shell.superbar.bar_rect(out, &self.shell.settings);
+        // Scope MPRIS transport controls strictly to the matching media player's taskbar group!
         let has_mpris = self
             .shell
             .dbus_bridge
             .mpris
             .as_ref()
-            .map(|m| m.active)
+            .map(|m| m.active && m.matches_app(&group.group_id, &group.app_id))
             .unwrap_or(false);
         PeekBarLayout::compute(
             out,
@@ -1015,9 +1089,22 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
-    pub fn set_surface_blur_behind(&mut self, surface: &WlSurface, enabled: bool) {
+    pub fn set_surface_blur_behind(
+        &mut self,
+        surface: &WlSurface,
+        enabled: bool,
+        rects: Vec<smithay::utils::Rectangle<i32, Logical>>,
+    ) {
         let key = AeroWindowKey::Wayland(surface.id());
-        self.window_meta.entry(key).or_default().blur_behind = enabled;
+        let meta = self.window_meta.entry(key).or_default();
+        meta.blur_behind = enabled;
+        if enabled {
+            meta.blur_behind_rect = rects.first().copied();
+            meta.blur_behind_rects = rects;
+        } else {
+            meta.blur_behind_rect = None;
+            meta.blur_behind_rects.clear();
+        }
         self.mark_dirty();
     }
 
@@ -1112,14 +1199,28 @@ impl Aero7DwmState {
             .and_then(|k| self.window_meta.get(&k))
             .map(|m| {
                 if m.blur_behind && !m.extended_margins.is_active() {
-                    [
-                        client_size.w as f32,
-                        client_size.w as f32,
-                        client_size.h as f32,
-                        client_size.h as f32,
-                    ]
+                    if let Some(br) = m.blur_behind_rect {
+                        [
+                            br.size.w.clamp(0, client_size.w) as f32,
+                            br.size.w.clamp(0, client_size.w) as f32,
+                            br.size.h.clamp(0, client_size.h) as f32,
+                            br.size.h.clamp(0, client_size.h) as f32,
+                        ]
+                    } else {
+                        [
+                            client_size.w as f32,
+                            client_size.w as f32,
+                            client_size.h as f32,
+                            client_size.h as f32,
+                        ]
+                    }
                 } else {
-                    m.extended_margins.resolved_for_client(client_size.w, client_size.h)
+                    let eff = if m.maximized {
+                        m.extended_margins.collapsed_for_maximized()
+                    } else {
+                        m.extended_margins
+                    };
+                    eff.resolved_for_client(client_size.w, client_size.h)
                 }
             })
             .unwrap_or([0.0, 0.0, 0.0, 0.0])

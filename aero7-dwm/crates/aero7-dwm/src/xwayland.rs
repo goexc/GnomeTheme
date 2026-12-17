@@ -223,7 +223,8 @@ impl XwmHandler for Aero7DwmState {
                         | WmWindowType::Notification
                 )
             );
-        let uses_ssd = !is_transient_popup && !window.is_decorated() && !window.is_fullscreen();
+        let want_fullscreen = window.is_fullscreen();
+        let uses_ssd = !is_transient_popup && !window.is_decorated() && !want_fullscreen;
         let meta = self.window_meta.entry(key).or_default();
         meta.uses_ssd = uses_ssd;
         meta.flags.skip_taskbar = is_transient_popup;
@@ -232,8 +233,13 @@ impl XwmHandler for Aero7DwmState {
         meta.transient_parent_xid = window.is_transient_for();
         meta.min_size = window.min_size();
         meta.max_size = window.max_size();
-        meta.fullscreen = window.is_fullscreen();
-        meta.anim = if is_transient_popup { None } else { Some(WindowAnim::opening()) };
+        // Do NOT pre-set `meta.fullscreen = true` before `set_window_fullscreen` (which guards `currently_fs == fullscreen`)!
+        meta.fullscreen = false;
+        meta.anim = if is_transient_popup || want_fullscreen {
+            None
+        } else {
+            Some(WindowAnim::opening())
+        };
 
         let win = Window::new_x11_window(window.clone());
         self.space.map_element(win.clone(), loc, true);
@@ -241,7 +247,7 @@ impl XwmHandler for Aero7DwmState {
 
         if !is_transient_popup {
             self.focus_window(&win, SERIAL_COUNTER.next_serial());
-            if window.is_fullscreen() {
+            if want_fullscreen {
                 self.set_window_fullscreen(&win, true);
             }
         } else {
@@ -296,8 +302,12 @@ impl XwmHandler for Aero7DwmState {
         if !window.is_override_redirect() {
             let _ = window.set_mapped(false);
         }
-        if let Some(next_top) = self.space.elements().last().cloned() {
-            self.focus_window(&next_top, SERIAL_COUNTER.next_serial());
+        self.remove_from_tracking(&key);
+        let serial = SERIAL_COUNTER.next_serial();
+        if let Some(next_top) = self.top_focusable_window() {
+            self.focus_window(&next_top, serial);
+        } else {
+            self.unfocus_all_windows(serial);
         }
     }
 
@@ -313,6 +323,7 @@ impl XwmHandler for Aero7DwmState {
             self.space.unmap_elem(&win);
         }
         self.window_meta.remove(&key);
+        self.remove_from_tracking(&key);
     }
 
     fn configure_request(

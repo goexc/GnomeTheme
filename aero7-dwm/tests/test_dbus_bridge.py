@@ -875,6 +875,40 @@ class TestDispatcherAndNdjsonRoundtrip(unittest.TestCase):
                 transport.close()
                 conn.close()
 
+    def test_settings_changed_event_and_mpris_desktop_entry(self) -> None:
+        ev = bridge.format_settings_event(
+            {"glass-tint-color": "#74B8FC", "enable-blur": True}
+        )
+        self.assertEqual(ev["type"], "settings_changed")
+        self.assertEqual(ev["values"]["glass-tint-color"], "#74B8FC")
+        self.assertIs(ev["values"]["enable-blur"], True)
+
+        mpris = bridge.parse_mpris_state(
+            [
+                {
+                    "bus_name": "org.mpris.MediaPlayer2.potplayer",
+                    "status": "Playing",
+                    "title": "Aero7 Demo",
+                    "artist": ["Studio"],
+                    "desktop_entry": "potplayer-linux",
+                }
+            ]
+        )
+        self.assertEqual(mpris["desktop_entry"], "potplayer-linux")
+        self.assertTrue(mpris["active"])
+
+        # Dispatcher with get_settings includes settings_changed on emit_snapshot
+        disp = bridge.BridgeProtocolDispatcher(
+            get_audio=lambda: {"type": "audio", "volume_pct": 50, "muted": False, "sink_name": "HDMI"},
+            get_network=lambda: {"type": "network", "connected": True, "conn_type": "ethernet", "active_name": "eth0", "wifi": []},
+            get_power=lambda: {"type": "power", "has_battery": False, "on_ac": True, "battery_pct": 100, "charging": False, "profile": "balanced"},
+            get_mpris=lambda: {"type": "mpris", "active": False},
+            get_settings=lambda: bridge.format_settings_event({"enable-blur": True}),
+        )
+        snap = disp.emit_snapshot(force=True)
+        self.assertEqual(snap[-1]["type"], "settings_changed")
+        self.assertIs(snap[-1]["values"]["enable-blur"], True)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

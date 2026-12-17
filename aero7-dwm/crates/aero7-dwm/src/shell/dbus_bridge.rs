@@ -96,6 +96,7 @@ pub struct SniItem {
 pub struct MprisState {
     pub active: bool,
     pub bus_name: String,
+    pub desktop_entry: String,
     pub status: String,
     pub title: String,
     pub artist: String,
@@ -104,6 +105,47 @@ pub struct MprisState {
 impl MprisState {
     pub fn is_playing(&self) -> bool {
         self.status.eq_ignore_ascii_case("playing")
+    }
+
+    /// Match this MPRIS player against a taskbar group's app_id/group_id/title so transport
+    /// controls NEVER leak onto unrelated apps like Notepad or Explorer.
+    pub fn matches_app(&self, group_id: &str, app_id: &str) -> bool {
+        let mut candidates: Vec<String> = Vec::new();
+        if !self.desktop_entry.is_empty() {
+            candidates.push(self.desktop_entry.trim().to_ascii_lowercase());
+        }
+        if let Some(suffix) = self.bus_name.strip_prefix("org.mpris.MediaPlayer2.") {
+            let base = suffix.split(".instance").next().unwrap_or(suffix).trim();
+            if !base.is_empty() {
+                candidates.push(base.to_ascii_lowercase());
+            }
+        }
+        if candidates.is_empty() {
+            return false;
+        }
+        let g = group_id.trim().to_ascii_lowercase();
+        let a = app_id.trim().to_ascii_lowercase();
+        for cand in &candidates {
+            let norm = cand.strip_suffix(".desktop").unwrap_or(cand);
+            if norm.is_empty() {
+                continue;
+            }
+            if g == norm || a == norm {
+                return true;
+            }
+            // Match dotted reverse-DNS desktop IDs like `io.github.potplayer` or `org.mozilla.firefox`
+            if a.rsplit('.').next() == Some(norm) || g.rsplit('.').next() == Some(norm) {
+                return true;
+            }
+            // Handle `potplayer` <-> `potplayer-linux`
+            let g_base = g.trim_end_matches("-linux");
+            let a_base = a.trim_end_matches("-linux");
+            let c_base = norm.trim_end_matches("-linux");
+            if !c_base.is_empty() && (g_base == c_base || a_base == c_base) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -139,6 +181,7 @@ pub struct DbusBridgeRuntime {
     pub mpris: Option<MprisState>,
     pub active_toasts: Vec<BalloonNotification>,
     pub history: Vec<BalloonNotification>,
+    pub pending_settings_updates: Vec<HashMap<String, JsonVal>>,
     next_local_notify_id: u32,
 }
 
@@ -158,8 +201,13 @@ impl DbusBridgeRuntime {
             mpris: None,
             active_toasts: Vec::new(),
             history: Vec::new(),
+            pending_settings_updates: Vec::new(),
             next_local_notify_id: 9000,
         }
+    }
+
+    pub fn take_pending_settings(&mut self) -> Vec<HashMap<String, JsonVal>> {
+        std::mem::take(&mut self.pending_settings_updates)
     }
 
     /// Bind private Unix socket and spawn `aero7-dwm-dbus-bridge` if installed.
@@ -253,6 +301,9 @@ impl DbusBridgeRuntime {
             self.audio.muted = false;
         }
         self.queue_json(format!("{{\"cmd\":\"set_volume\",\"volume_pct\":{clamped}}}"));
+    }
+
+    pub fn send_volume_ding(&mut self) {
         self.send_play_sound("audio-volume-change");
     }
 
@@ -473,9 +524,20 @@ impl DbusBridgeRuntime {
             "mpris" => {
                 let active = map.get("active").and_then(JsonVal::as_bool).unwrap_or(false);
                 let next = if active {
+                    let bus_name = map
+                        .get("bus_name")
+                        .and_then(JsonVal::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let desktop_entry = map
+                        .get("desktop_entry")
+                        .and_then(JsonVal::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     Some(MprisState {
                         active: true,
-                        bus_name: map.get("bus_name").and_then(JsonVal::as_str).unwrap_or("").to_string(),
+                        bus_name,
+                        desktop_entry,
                         status: map.get("status").and_then(JsonVal::as_str).unwrap_or("Stopped").to_string(),
                         title: map.get("title").and_then(JsonVal::as_str).unwrap_or("").to_string(),
                         artist: map.get("artist").and_then(JsonVal::as_str).unwrap_or("").to_string(),
@@ -485,6 +547,16 @@ impl DbusBridgeRuntime {
                 };
                 if next != self.mpris {
                     self.mpris = next;
+                    return true;
+                }
+            }
+            "settings_changed" => {
+                let values = match map.get("values").or_else(|| map.get("settings")) {
+                    Some(JsonVal::Obj(obj)) => obj.clone(),
+                    _ => map.clone(),
+                };
+                if !values.is_empty() {
+                    self.pending_settings_updates.push(values);
                     return true;
                 }
             }
@@ -853,5 +925,36 @@ mod tests {
         assert!(rt.audio.muted);
         rt.send_set_power_profile("performance");
         assert_eq!(rt.power.profile, "performance");
+    }
+
+    #[test]
+    fn test_settings_changed_event_and_mpris_app_scoping() {
+        let mut rt = DbusBridgeRuntime::new_offline();
+        assert!(rt.apply_bridge_event_line(
+            r##"{"type":"settings_changed","values":{"glass-tint-color":"#1E88E5","enable-blur":false}}"##
+        ));
+        let updates = rt.take_pending_settings();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(
+            updates[0]
+                .get("glass-tint-color")
+                .and_then(JsonVal::as_str),
+            Some("#1E88E5")
+        );
+        assert_eq!(
+            updates[0]
+                .get("enable-blur")
+                .and_then(JsonVal::as_bool),
+            Some(false)
+        );
+        assert!(rt.take_pending_settings().is_empty());
+
+        assert!(rt.apply_bridge_event_line(
+            r#"{"type":"mpris","active":true,"bus_name":"org.mpris.MediaPlayer2.potplayer","desktop_entry":"potplayer-linux","status":"Playing","title":"Demo","artist":"Aero7"}"#
+        ));
+        let mpris = rt.mpris.as_ref().unwrap();
+        assert!(mpris.matches_app("potplayer-linux", "potplayer-linux"));
+        assert!(!mpris.matches_app("aero7-notepad", "aero7-notepad"));
+        assert!(!mpris.matches_app("aero7-explorer", "aero7-explorer"));
     }
 }

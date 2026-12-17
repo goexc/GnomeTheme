@@ -52,6 +52,7 @@ type FnPangoCairoContextSetResolution = unsafe extern "C" fn(*mut c_void, c_doub
 type FnPangoCairoContextSetFontOptions = unsafe extern "C" fn(*mut c_void, *const c_void);
 type FnPangoLayoutGetContext = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 type FnPangoLayoutContextChanged = unsafe extern "C" fn(*mut c_void);
+type FnPangoLayoutGetPixelSize = unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int);
 
 struct PangoCairoFfi {
     cairo_image_surface_create: FnCairoImageSurfaceCreate,
@@ -85,6 +86,7 @@ struct PangoCairoFfi {
     pango_cairo_context_set_font_options: FnPangoCairoContextSetFontOptions,
     pango_layout_get_context: FnPangoLayoutGetContext,
     pango_layout_context_changed: FnPangoLayoutContextChanged,
+    pango_layout_get_pixel_size: FnPangoLayoutGetPixelSize,
 }
 
 // SAFETY: Only accessed from the compositor main thread; leaked libraries stay resident for process lifetime
@@ -141,6 +143,7 @@ impl PangoCairoFfi {
             let pango_cairo_context_set_font_options = *pangocairo_lib.get(b"pango_cairo_context_set_font_options\0").ok()?;
             let pango_layout_get_context = *pango_lib.get(b"pango_layout_get_context\0").ok()?;
             let pango_layout_context_changed = *pango_lib.get(b"pango_layout_context_changed\0").ok()?;
+            let pango_layout_get_pixel_size = *pango_lib.get(b"pango_layout_get_pixel_size\0").ok()?;
 
             // Keep GLib/Pango/Cairo resident for process lifetime (never dlclose GObject!)
             std::mem::forget(cairo_lib);
@@ -179,15 +182,17 @@ impl PangoCairoFfi {
                 pango_cairo_context_set_font_options,
                 pango_layout_get_context,
                 pango_layout_context_changed,
+                pango_layout_get_pixel_size,
             })
         }
     }
 
-    unsafe fn apply_cleartype(&self, cr: *mut c_void, layout: *mut c_void, dpi: u32) {
+    unsafe fn apply_transparent_font_options(&self, cr: *mut c_void, layout: *mut c_void, dpi: u32) {
         let opts = (self.cairo_font_options_create)();
         if !opts.is_null() {
-            (self.cairo_font_options_set_antialias)(opts, 4); // CAIRO_ANTIALIAS_SUBPIXEL
-            (self.cairo_font_options_set_subpixel_order)(opts, 1); // RGB
+            // CAIRO_ANTIALIAS_GRAY (2): avoids RGB subpixel color fringing on transparent ARGB glass!
+            (self.cairo_font_options_set_antialias)(opts, 2);
+            (self.cairo_font_options_set_subpixel_order)(opts, 0); // DEFAULT
             (self.cairo_font_options_set_hint_style)(opts, 4); // FULL
             (self.cairo_font_options_set_hint_metrics)(opts, 2); // ON
             (self.cairo_set_font_options)(cr, opts);
@@ -208,13 +213,14 @@ impl PangoCairoFfi {
         width: i32,
         height: i32,
         focused: bool,
+        is_dark_glass: bool,
         dpi: u32,
     ) -> Option<Vec<u8>> {
         if width <= 8 || height <= 8 || text.is_empty() {
             return None;
         }
         let c_text = CString::new(text).ok()?;
-        // ADR-0003 L12 pure 9pt base scaled crisply via ClearType integer DPI (120 DPI = 15px)
+        // ADR-0003 L12 pure 9pt base scaled crisply via ClearType integer DPI (96..144 DPI = 12..18px)
         let c_font = CString::new("Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9").ok()?;
         let has_icon = app_id.map(|s| !s.trim().is_empty()).unwrap_or(false);
         let text_left_pad: i32 = if has_icon { 28 } else { 12 };
@@ -232,7 +238,7 @@ impl PangoCairoFfi {
             }
 
             let layout = (self.pango_cairo_create_layout)(mask_cr);
-            self.apply_cleartype(mask_cr, layout, dpi);
+            self.apply_transparent_font_options(mask_cr, layout, dpi);
             let font_desc = (self.pango_font_description_from_string)(c_font.as_ptr());
             if !font_desc.is_null() {
                 (self.pango_layout_set_font_description)(layout, font_desc);
@@ -242,8 +248,12 @@ impl PangoCairoFfi {
             (self.pango_layout_set_ellipsize)(layout, PANGO_ELLIPSIZE_END);
             (self.pango_layout_set_text)(layout, c_text.as_ptr(), -1);
 
+            let mut layout_w: c_int = 0;
+            let mut layout_h: c_int = 0;
+            (self.pango_layout_get_pixel_size)(layout, &mut layout_w, &mut layout_h);
+            let measured_h = if layout_h > 4 { layout_h as f64 } else { 19.0 };
             let base_x = text_left_pad as f64;
-            let base_y = ((height as f64) - 19.0) * 0.5;
+            let base_y = (((height as f64) - measured_h) * 0.5).max(1.0);
 
             (self.cairo_set_source_rgba)(mask_cr, 1.0, 1.0, 1.0, 1.0);
             (self.cairo_move_to)(mask_cr, base_x, base_y);
@@ -265,7 +275,7 @@ impl PangoCairoFfi {
             }
 
             // Pass 2: Subtle 3x3 morphological dilation + 2-pass separable Gaussian blur
-            // Reproduces Win7 DrawThemeTextEx(DTT_GLOWSIZE=12) creamy white halo behind black text
+            // Reproduces Win7 DrawThemeTextEx(DTT_GLOWSIZE=12) creamy white halo (or dark halo on dark glass)
             let mut dilated = vec![0.0f32; w * h];
             for y in 0..h {
                 let y0 = y.saturating_sub(1);
@@ -291,7 +301,7 @@ impl PangoCairoFfi {
                 let fg_cr = (self.cairo_create)(fg_surf);
                 if !fg_cr.is_null() {
                     let fg_layout = (self.pango_cairo_create_layout)(fg_cr);
-                    self.apply_cleartype(fg_cr, fg_layout, dpi);
+                    self.apply_transparent_font_options(fg_cr, fg_layout, dpi);
                     if !font_desc.is_null() {
                         (self.pango_layout_set_font_description)(fg_layout, font_desc);
                     }
@@ -300,7 +310,13 @@ impl PangoCairoFfi {
                     (self.pango_layout_set_ellipsize)(fg_layout, PANGO_ELLIPSIZE_END);
                     (self.pango_layout_set_text)(fg_layout, c_text.as_ptr(), -1);
 
-                    if focused {
+                    if is_dark_glass {
+                        if focused {
+                            (self.cairo_set_source_rgba)(fg_cr, 1.0, 1.0, 1.0, 0.98);
+                        } else {
+                            (self.cairo_set_source_rgba)(fg_cr, 0.88, 0.92, 0.96, 0.90);
+                        }
+                    } else if focused {
                         (self.cairo_set_source_rgba)(fg_cr, 0.0, 0.0, 0.0, 0.98);
                     } else {
                         (self.cairo_set_source_rgba)(fg_cr, 0.12, 0.16, 0.22, 0.90);
@@ -311,15 +327,17 @@ impl PangoCairoFfi {
 
                     let f_ptr = (self.cairo_image_surface_get_data)(fg_surf);
                     let f_stride = (self.cairo_image_surface_get_stride)(fg_surf) as usize;
-                    let glow_gain = if focused { 4.6f32 } else { 3.2f32 };
-                    let glow_cap = if focused { 0.92f32 } else { 0.76f32 };
+                    let (glow_gain, glow_cap, halo_rgb) = if is_dark_glass {
+                        (if focused { 3.8f32 } else { 2.6f32 }, if focused { 0.72f32 } else { 0.52f32 }, [0.02f32, 0.05f32, 0.10f32])
+                    } else {
+                        (if focused { 4.6f32 } else { 3.2f32 }, if focused { 0.92f32 } else { 0.76f32 }, [1.0f32, 1.0f32, 1.0f32])
+                    };
 
                     if !f_ptr.is_null() && f_stride >= w * 4 {
                         for y in 0..h {
                             let fg_row = std::slice::from_raw_parts(f_ptr.add(y * f_stride), w * 4);
                             let dst_row = &mut out[y * w * 4..(y + 1) * w * 4];
                             for x in 0..w {
-                                // Smooth non-linear luminous white cloud (bright soft core, silky fade)
                                 let g = glow_cloud[y * w + x];
                                 let ga = (1.0 - (-g * glow_gain).exp()).min(1.0) * glow_cap;
                                 let fg_b = fg_row[x * 4] as f32 / 255.0;
@@ -327,12 +345,12 @@ impl PangoCairoFfi {
                                 let fg_r = fg_row[x * 4 + 2] as f32 / 255.0;
                                 let fg_a = fg_row[x * 4 + 3] as f32 / 255.0;
 
-                                // Porter-Duff SrcOver: dark foreground glyphs OVER premultiplied white cloud
+                                // Porter-Duff SrcOver: foreground glyphs OVER premultiplied white/dark halo
                                 let inv_fg = 1.0 - fg_a;
                                 let out_a = (fg_a + ga * inv_fg).clamp(0.0, 1.0);
-                                let out_b = (fg_b + ga * inv_fg).clamp(0.0, out_a);
-                                let out_g = (fg_g + ga * inv_fg).clamp(0.0, out_a);
-                                let out_r = (fg_r + ga * inv_fg).clamp(0.0, out_a);
+                                let out_b = (fg_b + halo_rgb[2] * ga * inv_fg).clamp(0.0, out_a);
+                                let out_g = (fg_g + halo_rgb[1] * ga * inv_fg).clamp(0.0, out_a);
+                                let out_r = (fg_r + halo_rgb[0] * ga * inv_fg).clamp(0.0, out_a);
 
                                 dst_row[x * 4] = (out_b * 255.0).round() as u8;
                                 dst_row[x * 4 + 1] = (out_g * 255.0).round() as u8;
@@ -450,31 +468,36 @@ pub fn separable_gaussian_blur_alpha(src: &[f32], w: usize, h: usize, sigma: f32
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct TitleCacheKey {
+pub(crate) struct TitleCacheKey {
     title: String,
     app_id: String,
     width: i32,
     focused: bool,
+    is_dark_glass: bool,
     dpi: u32,
 }
 
-/// Zero-per-frame-CPU cache for compositor-rendered Win7 SSD window title textures.
+const TITLE_CACHE_CAPACITY: usize = 64;
+
+/// Zero-per-frame-CPU LRU cache for compositor-rendered Win7 SSD window title textures.
 pub struct TitleTextCache {
     ffi: Option<&'static PangoCairoFfi>,
-    entries: HashMap<TitleCacheKey, MemoryRenderBuffer>,
+    entries: HashMap<TitleCacheKey, (MemoryRenderBuffer, u64)>,
+    lru_clock: u64,
 }
 
 impl TitleTextCache {
     pub fn new() -> Self {
         let ffi = PangoCairoFfi::get();
         if ffi.is_some() {
-            info!("Loaded Pango/Cairo dynamically for Win7 SSD titlebar text + white glow halo");
+            info!("Loaded Pango/Cairo dynamically for Win7 SSD titlebar text + adaptive glass glow halo");
         } else {
             warn!("Pango/Cairo shared libraries unavailable; SSD title text disabled");
         }
         Self {
             ffi,
             entries: HashMap::new(),
+            lru_clock: 0,
         }
     }
 
@@ -486,7 +509,7 @@ impl TitleTextCache {
         max_width: i32,
         focused: bool,
     ) -> Option<&MemoryRenderBuffer> {
-        self.get_or_render_with_icon(title, None, max_width, focused)
+        self.get_or_render_with_icon_ex(title, None, max_width, focused, false)
     }
 
     /// Retrieve or rasterize a cached `MemoryRenderBuffer` with left 20x20 app icon + glowing title text.
@@ -496,6 +519,19 @@ impl TitleTextCache {
         app_id: Option<&str>,
         max_width: i32,
         focused: bool,
+    ) -> Option<&MemoryRenderBuffer> {
+        self.get_or_render_with_icon_ex(title, app_id, max_width, focused, false)
+    }
+
+    /// Retrieve or rasterize with explicit `is_dark_glass` (`maximized || dark_tint`) contrast switching
+    /// and true LRU eviction (replaces abrupt 64-entry full cache clear).
+    pub fn get_or_render_with_icon_ex(
+        &mut self,
+        title: &str,
+        app_id: Option<&str>,
+        max_width: i32,
+        focused: bool,
+        is_dark_glass: bool,
     ) -> Option<&MemoryRenderBuffer> {
         let ffi = self.ffi?;
         let trimmed = title.trim();
@@ -511,15 +547,21 @@ impl TitleTextCache {
             app_id: aid_norm.clone(),
             width: w,
             focused,
+            is_dark_glass,
             dpi,
         };
 
-        if !self.entries.contains_key(&key) {
-            if self.entries.len() >= 64 {
-                self.entries.clear();
+        self.lru_clock = self.lru_clock.wrapping_add(1);
+        let tick = self.lru_clock;
+
+        if let Some((_, last_used)) = self.entries.get_mut(&key) {
+            *last_used = tick;
+        } else {
+            if self.entries.len() >= TITLE_CACHE_CAPACITY {
+                evict_lru_entry(&mut self.entries);
             }
             let aid_opt = if aid_norm.is_empty() { None } else { Some(aid_norm.as_str()) };
-            let pixels = ffi.rasterize_win7_title(trimmed, aid_opt, w, h, focused, dpi)?;
+            let pixels = ffi.rasterize_win7_title(trimmed, aid_opt, w, h, focused, is_dark_glass, dpi)?;
             let buf = MemoryRenderBuffer::from_slice(
                 &pixels,
                 Fourcc::Argb8888,
@@ -528,9 +570,29 @@ impl TitleTextCache {
                 Transform::Normal,
                 None,
             );
-            self.entries.insert(key.clone(), buf);
+            self.entries.insert(key.clone(), (buf, tick));
         }
 
-        self.entries.get(&key)
+        self.entries.get(&key).map(|(buf, _)| buf)
     }
+}
+
+/// Evict the single least-recently-used entry from a tick-stamped map.
+pub(crate) fn evict_lru_entry<K: Eq + std::hash::Hash + Clone, V>(map: &mut HashMap<K, (V, u64)>) {
+    if let Some(oldest_key) = map
+        .iter()
+        .min_by_key(|(_, (_, tick))| *tick)
+        .map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest_key);
+    }
+}
+
+/// Decide whether window glass is dark enough to switch SSD title text to luminous white + dark halo.
+pub fn is_dark_title_glass(maximized: bool, chroma_rgb: [f32; 3], color_balance: f32) -> bool {
+    if maximized {
+        return true;
+    }
+    let luma = 0.299 * chroma_rgb[0] + 0.587 * chroma_rgb[1] + 0.114 * chroma_rgb[2];
+    luma < 0.34 && color_balance >= 0.35
 }

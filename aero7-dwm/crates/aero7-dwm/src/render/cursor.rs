@@ -40,21 +40,41 @@ pub const CURSOR_PLANE_SIZE: i32 = 64;
 const XCURSOR_MAGIC: &[u8; 4] = b"Xcur";
 const XCURSOR_IMAGE_TYPE: u32 = 0xfffd_0002;
 
-/// Decoded RGBA cursor frame ready for `MemoryRenderBuffer` upload.
+/// Decoded RGBA cursor frame ready for `MemoryRenderBuffer` upload (supports animated multi-frame XCursor).
 #[derive(Debug, Clone)]
 pub struct DecodedCursorImage {
     pub width: u32,
     pub height: u32,
     pub xhot: i32,
     pub yhot: i32,
+    /// Frame display duration in milliseconds (`0` for static single-frame cursors).
+    pub delay_ms: u32,
     /// Premultiplied ARGB8888 (little-endian `B, G, R, A` bytes -> `Fourcc::Argb8888`).
     pub argb8888: Vec<u8>,
 }
 
-/// Cached GPU-uploadable cursor sprite with hotspot.
-struct CachedCursorSprite {
+/// One GPU-uploadable frame of a static or animated XCursor sprite.
+struct CachedCursorFrame {
     buffer: MemoryRenderBuffer,
     hotspot: Point<i32, Logical>,
+    delay_ms: u32,
+}
+
+/// Cached GPU-uploadable cursor sprite (1 frame if static, N frames with `delay_ms` if animated).
+struct CachedCursorSprite {
+    frames: Vec<CachedCursorFrame>,
+    total_cycle_ms: u32,
+}
+
+impl CachedCursorSprite {
+    fn select_frame(&self, elapsed_ms: u64) -> &CachedCursorFrame {
+        if self.frames.len() <= 1 || self.total_cycle_ms == 0 {
+            return &self.frames[0];
+        }
+        let delays: Vec<u32> = self.frames.iter().map(|f| f.delay_ms).collect();
+        let idx = select_animated_frame_index(&delays, elapsed_ms);
+        &self.frames[idx.min(self.frames.len() - 1)]
+    }
 }
 
 /// Cache of loaded XCursor / fallback cursor sprites keyed by semantic `CursorIcon`.
@@ -89,24 +109,47 @@ impl CursorRenderCache {
         }
     }
 
-    fn get_or_load(&mut self, icon: CursorIcon) -> (&MemoryRenderBuffer, Point<i32, Logical>) {
+    fn get_or_load(
+        &mut self,
+        icon: CursorIcon,
+        elapsed_ms: u64,
+    ) -> (&MemoryRenderBuffer, Point<i32, Logical>) {
         if !self.entries.contains_key(&icon) {
-            let decoded = load_xcursor_from_themes(&self.theme, icon, self.nominal_size)
-                .unwrap_or_else(|| render_procedural_cursor(icon, self.nominal_size));
-            let padded = pad_cursor_to_plane(&decoded, CURSOR_PLANE_SIZE as u32);
-            let buf = MemoryRenderBuffer::from_slice(
-                &padded.argb8888,
-                Fourcc::Argb8888,
-                (padded.width as i32, padded.height as i32),
-                1,
-                Transform::Normal,
-                None,
+            let decoded_frames = load_xcursor_frames_from_themes(&self.theme, icon, self.nominal_size)
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec![render_procedural_cursor(icon, self.nominal_size)]);
+            let mut frames = Vec::with_capacity(decoded_frames.len());
+            let mut total_cycle_ms = 0u32;
+            let multi = decoded_frames.len() > 1;
+            for img in &decoded_frames {
+                let padded = pad_cursor_to_plane(img, CURSOR_PLANE_SIZE as u32);
+                let buf = MemoryRenderBuffer::from_slice(
+                    &padded.argb8888,
+                    Fourcc::Argb8888,
+                    (padded.width as i32, padded.height as i32),
+                    1,
+                    Transform::Normal,
+                    None,
+                );
+                let delay = if multi { img.delay_ms.max(16) } else { 0 };
+                total_cycle_ms = total_cycle_ms.saturating_add(delay);
+                frames.push(CachedCursorFrame {
+                    buffer: buf,
+                    hotspot: Point::from((padded.xhot, padded.yhot)),
+                    delay_ms: delay,
+                });
+            }
+            self.entries.insert(
+                icon,
+                CachedCursorSprite {
+                    frames,
+                    total_cycle_ms,
+                },
             );
-            let hotspot = Point::from((padded.xhot, padded.yhot));
-            self.entries.insert(icon, CachedCursorSprite { buffer: buf, hotspot });
         }
         let entry = &self.entries[&icon];
-        (&entry.buffer, entry.hotspot)
+        let f = entry.select_frame(elapsed_ms);
+        (&f.buffer, f.hotspot)
     }
 }
 
@@ -151,6 +194,7 @@ pub fn push_cursor_elements(
     scale: f64,
     theme: &str,
     nominal_size: u32,
+    elapsed_ms: u64,
 ) {
     cursor_cache.sync_theme(theme, nominal_size);
 
@@ -159,7 +203,7 @@ pub fn push_cursor_elements(
 
     // Compositor-owned UI/SSD border resize override always takes precedence over stale client cursor.
     if let Some(icon) = compositor_override {
-        let (buf, hotspot) = cursor_cache.get_or_load(icon);
+        let (buf, hotspot) = cursor_cache.get_or_load(icon, elapsed_ms);
         let loc = Point::from((px - hotspot.x, py - hotspot.y));
         if let Ok(el) = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
@@ -206,7 +250,7 @@ pub fn push_cursor_elements(
                 }
             }
             // Fallback to default arrow if client surface was not committed yet or destroyed.
-            let (buf, hotspot) = cursor_cache.get_or_load(CursorIcon::Default);
+            let (buf, hotspot) = cursor_cache.get_or_load(CursorIcon::Default, elapsed_ms);
             let loc = Point::from((px - hotspot.x, py - hotspot.y));
             if let Ok(el) = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
@@ -221,7 +265,7 @@ pub fn push_cursor_elements(
             }
         }
         CursorImageStatus::Named(icon) => {
-            let (buf, hotspot) = cursor_cache.get_or_load(*icon);
+            let (buf, hotspot) = cursor_cache.get_or_load(*icon, elapsed_ms);
             let loc = Point::from((px - hotspot.x, py - hotspot.y));
             if let Ok(el) = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
@@ -310,11 +354,11 @@ fn cursor_theme_search_roots(primary_theme: &str) -> Vec<PathBuf> {
     roots
 }
 
-fn load_xcursor_from_themes(
+fn load_xcursor_frames_from_themes(
     primary_theme: &str,
     icon: CursorIcon,
     nominal_size: u32,
-) -> Option<DecodedCursorImage> {
+) -> Option<Vec<DecodedCursorImage>> {
     let roots = cursor_theme_search_roots(primary_theme);
     let names = xcursor_names_for_icon(icon);
     for root in &roots {
@@ -322,8 +366,8 @@ fn load_xcursor_from_themes(
             let path = root.join(name);
             if path.is_file() {
                 if let Ok(bytes) = fs::read(&path) {
-                    if let Some(img) = parse_xcursor_bytes(&bytes, nominal_size) {
-                        return Some(img);
+                    if let Some(frames) = parse_xcursor_frames(&bytes, nominal_size) {
+                        return Some(frames);
                     }
                 }
             }
@@ -338,8 +382,8 @@ fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
 }
 
 /// Zero-dependency parser for standard X11/Wayland binary `Xcur` cursor files.
-/// Selects the first image frame whose nominal size is closest to `target_size`.
-pub fn parse_xcursor_bytes(bytes: &[u8], target_size: u32) -> Option<DecodedCursorImage> {
+/// Parses ALL animation frames matching the closest nominal size to `target_size`, preserving each frame's `delay_ms`.
+pub fn parse_xcursor_frames(bytes: &[u8], target_size: u32) -> Option<Vec<DecodedCursorImage>> {
     if bytes.len() < 16 || &bytes[0..4] != XCURSOR_MAGIC {
         return None;
     }
@@ -353,8 +397,9 @@ pub fn parse_xcursor_bytes(bytes: &[u8], target_size: u32) -> Option<DecodedCurs
         return None;
     }
 
-    let mut best_pos: Option<usize> = None;
+    let mut best_subtype: Option<u32> = None;
     let mut best_diff: u32 = u32::MAX;
+    let mut toc_images: Vec<(u32, usize)> = Vec::new();
 
     for idx in 0..ntoc {
         let off = header_len + idx * 12;
@@ -364,39 +409,97 @@ pub fn parse_xcursor_bytes(bytes: &[u8], target_size: u32) -> Option<DecodedCurs
         if chunk_type != XCURSOR_IMAGE_TYPE {
             continue;
         }
+        toc_images.push((subtype, position));
         let diff = subtype.abs_diff(target_size);
-        if best_pos.is_none() || diff < best_diff {
+        if best_subtype.is_none() || diff < best_diff {
             best_diff = diff;
-            best_pos = Some(position);
+            best_subtype = Some(subtype);
         }
     }
 
-    let pos = best_pos?;
-    let chunk_header_len = read_u32_le(bytes, pos)? as usize;
-    let chunk_type = read_u32_le(bytes, pos + 4)?;
-    if chunk_header_len < 36 || chunk_type != XCURSOR_IMAGE_TYPE {
-        return None;
+    let chosen_subtype = best_subtype?;
+    let mut frames = Vec::new();
+    for (subtype, pos) in toc_images {
+        if subtype != chosen_subtype {
+            continue;
+        }
+        let Some(chunk_header_len) = read_u32_le(bytes, pos).map(|v| v as usize) else {
+            continue;
+        };
+        let Some(chunk_type) = read_u32_le(bytes, pos + 4) else {
+            continue;
+        };
+        if chunk_header_len < 36 || chunk_type != XCURSOR_IMAGE_TYPE {
+            continue;
+        }
+        let (Some(width), Some(height), Some(xhot), Some(yhot), Some(delay_ms)) = (
+            read_u32_le(bytes, pos + 16),
+            read_u32_le(bytes, pos + 20),
+            read_u32_le(bytes, pos + 24),
+            read_u32_le(bytes, pos + 28),
+            read_u32_le(bytes, pos + 32),
+        ) else {
+            continue;
+        };
+        if width == 0 || height == 0 || width > 256 || height > 256 {
+            continue;
+        }
+        let Some(pixel_count) = (width as usize).checked_mul(height as usize) else {
+            continue;
+        };
+        let Some(byte_len) = pixel_count.checked_mul(4) else {
+            continue;
+        };
+        let Some(data_start) = pos.checked_add(chunk_header_len) else {
+            continue;
+        };
+        let Some(data_end) = data_start.checked_add(byte_len) else {
+            continue;
+        };
+        let Some(pixels) = bytes.get(data_start..data_end) else {
+            continue;
+        };
+        frames.push(DecodedCursorImage {
+            width,
+            height,
+            xhot: (xhot.min(width.saturating_sub(1))) as i32,
+            yhot: (yhot.min(height.saturating_sub(1))) as i32,
+            delay_ms,
+            argb8888: pixels.to_vec(),
+        });
     }
-    let width = read_u32_le(bytes, pos + 16)?;
-    let height = read_u32_le(bytes, pos + 20)?;
-    let xhot = read_u32_le(bytes, pos + 24)?;
-    let yhot = read_u32_le(bytes, pos + 28)?;
-    if width == 0 || height == 0 || width > 256 || height > 256 {
-        return None;
-    }
-    let pixel_count = (width as usize).checked_mul(height as usize)?;
-    let byte_len = pixel_count.checked_mul(4)?;
-    let data_start = pos.checked_add(chunk_header_len)?;
-    let data_end = data_start.checked_add(byte_len)?;
-    let pixels = bytes.get(data_start..data_end)?;
 
-    Some(DecodedCursorImage {
-        width,
-        height,
-        xhot: (xhot.min(width.saturating_sub(1))) as i32,
-        yhot: (yhot.min(height.saturating_sub(1))) as i32,
-        argb8888: pixels.to_vec(),
-    })
+    if frames.is_empty() {
+        None
+    } else {
+        Some(frames)
+    }
+}
+
+/// Select the first image frame whose nominal size is closest to `target_size`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_xcursor_bytes(bytes: &[u8], target_size: u32) -> Option<DecodedCursorImage> {
+    parse_xcursor_frames(bytes, target_size).and_then(|mut v| v.drain(..1).next())
+}
+
+/// Select the active animation frame index for `elapsed_ms` given per-frame delays.
+pub fn select_animated_frame_index(delays_ms: &[u32], elapsed_ms: u64) -> usize {
+    if delays_ms.len() <= 1 {
+        return 0;
+    }
+    let total: u64 = delays_ms.iter().map(|&d| d.max(16) as u64).sum();
+    if total == 0 {
+        return 0;
+    }
+    let mut rem = elapsed_ms % total;
+    for (idx, &d) in delays_ms.iter().enumerate() {
+        let eff = d.max(16) as u64;
+        if rem < eff {
+            return idx;
+        }
+        rem -= eff;
+    }
+    0
 }
 
 /// Pad or crop cursor image cleanly into a `plane_size x plane_size` (64x64) buffer for NVIDIA DRM cursor plane compatibility.
@@ -419,6 +522,7 @@ pub fn pad_cursor_to_plane(src: &DecodedCursorImage, plane_size: u32) -> Decoded
         height: dst_side,
         xhot: src.xhot.clamp(0, dst_side as i32 - 1),
         yhot: src.yhot.clamp(0, dst_side as i32 - 1),
+        delay_ms: src.delay_ms,
         argb8888: out,
     }
 }
@@ -593,6 +697,7 @@ pub fn render_procedural_cursor(icon: CursorIcon, nominal_size: u32) -> DecodedC
         height: sz as u32,
         xhot,
         yhot,
+        delay_ms: 0,
         argb8888: buf,
     }
 }
@@ -711,5 +816,50 @@ mod tests {
         assert_ne!(arrow.argb8888, ibeam.argb8888);
         assert_ne!(ibeam.argb8888, hand.argb8888);
         assert_ne!(hand.argb8888, ew.argb8888);
+    }
+
+    #[test]
+    fn test_animated_xcursor_multi_frame_parsing_and_timing() {
+        // Synthesize a valid 2-frame animated XCursor at 32px nominal size with 50ms & 80ms delays
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Xcur");
+        data.extend_from_slice(&16u32.to_le_bytes()); // header size
+        data.extend_from_slice(&0x0001_0000u32.to_le_bytes()); // version
+        data.extend_from_slice(&2u32.to_le_bytes()); // ntoc = 2
+
+        let off0: u32 = 16 + 2 * 12;
+        let chunk_sz: u32 = 36 + 2 * 2 * 4;
+        let off1: u32 = off0 + chunk_sz;
+        for off in [off0, off1] {
+            data.extend_from_slice(&0xFFFD_0002u32.to_le_bytes()); // XCURSOR_IMAGE_TYPE
+            data.extend_from_slice(&32u32.to_le_bytes()); // nominal size
+            data.extend_from_slice(&off.to_le_bytes());
+        }
+        for (delay, px) in [(50u32, 0xFF112233u32), (80u32, 0xFF445566u32)] {
+            data.extend_from_slice(&36u32.to_le_bytes()); // chunk header
+            data.extend_from_slice(&0xFFFD_0002u32.to_le_bytes()); // type
+            data.extend_from_slice(&32u32.to_le_bytes()); // subtype
+            data.extend_from_slice(&1u32.to_le_bytes()); // version
+            data.extend_from_slice(&2u32.to_le_bytes()); // width
+            data.extend_from_slice(&2u32.to_le_bytes()); // height
+            data.extend_from_slice(&1u32.to_le_bytes()); // xhot
+            data.extend_from_slice(&1u32.to_le_bytes()); // yhot
+            data.extend_from_slice(&delay.to_le_bytes()); // delay_ms
+            for _ in 0..4 {
+                data.extend_from_slice(&px.to_le_bytes());
+            }
+        }
+
+        let frames = parse_xcursor_frames(&data, 32).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].delay_ms, 50);
+        assert_eq!(frames[1].delay_ms, 80);
+
+        let delays = [50u32, 80u32];
+        assert_eq!(select_animated_frame_index(&delays, 0), 0);
+        assert_eq!(select_animated_frame_index(&delays, 49), 0);
+        assert_eq!(select_animated_frame_index(&delays, 50), 1);
+        assert_eq!(select_animated_frame_index(&delays, 129), 1);
+        assert_eq!(select_animated_frame_index(&delays, 130), 0); // wraps cleanly
     }
 }

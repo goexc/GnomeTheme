@@ -5,6 +5,7 @@
 //! and Beta Superbar preferences (combine mode, edge docking, small icons, auto-hide, lock, pins).
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -15,7 +16,10 @@ use aero7_dwm_protocol::{
     rgb_f32_from_argb,
 };
 
-use crate::{config::AERO_TASKBAR_H_PX, shell::i18n::Lang};
+use crate::{
+    config::AERO_TASKBAR_H_PX,
+    shell::{dbus_bridge::JsonVal, i18n::Lang},
+};
 
 /// Wallpaper scaling mode matching Win7 Personalization Desktop Background options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -198,7 +202,32 @@ impl AeroSettings {
         }
     }
 
+    /// Apply env + CLI overrides consistently on top of GSettings / `config.toml` updates.
+    pub fn apply_overrides(
+        &mut self,
+        lang_override: Option<&str>,
+        wallpaper_override: Option<&str>,
+    ) {
+        if let Ok(env_tint) = std::env::var("AERO7_DWM_TINT") {
+            if argb_from_hex_and_intensity(&env_tint, 62).is_some() {
+                self.glass_tint_hex = env_tint.trim().to_string();
+            }
+        }
+        if let Ok(env_wp) = std::env::var("AERO7_DWM_WALLPAPER") {
+            if !env_wp.trim().is_empty() {
+                self.wallpaper_path = Some(PathBuf::from(env_wp.trim()));
+            }
+        }
+        if let Some(l) = lang_override {
+            self.language = Lang::from_code(l);
+        }
+        if let Some(w) = wallpaper_override {
+            self.wallpaper_path = Some(PathBuf::from(w));
+        }
+    }
+
     /// Load settings cleanly from shared GSettings -> `~/.config/aero7-dwm/config.toml` -> CLI/env overrides.
+    /// Runs once at compositor startup; subsequent live GSettings updates arrive asynchronously via D-Bus bridge.
     pub fn load_with_overrides(
         lang_override: Option<&str>,
         wallpaper_override: Option<&str>,
@@ -210,23 +239,104 @@ impl AeroSettings {
                 s.apply_toml_str(&content);
             }
         }
-        if let Ok(env_tint) = std::env::var("AERO7_DWM_TINT") {
-            if argb_from_hex_and_intensity(&env_tint, 62).is_some() {
-                s.glass_tint_hex = env_tint.trim().to_string();
-            }
-        }
-        if let Ok(env_wp) = std::env::var("AERO7_DWM_WALLPAPER") {
-            if !env_wp.trim().is_empty() {
-                s.wallpaper_path = Some(PathBuf::from(env_wp.trim()));
-            }
-        }
-        if let Some(l) = lang_override {
-            s.language = Lang::from_code(l);
-        }
-        if let Some(w) = wallpaper_override {
-            s.wallpaper_path = Some(PathBuf::from(w));
-        }
+        s.apply_overrides(lang_override, wallpaper_override);
         s
+    }
+
+    /// Apply async `settings_changed` payload pushed by `aero7-dwm-dbus-bridge` (in-process `Gio.Settings`).
+    pub fn apply_bridge_settings(&mut self, values: &HashMap<String, JsonVal>) {
+        if let Some(lang) = values.get("theme-language").and_then(JsonVal::as_str) {
+            self.language = Lang::from_code(lang);
+        }
+        if let Some(tint) = values.get("glass-tint-color").and_then(JsonVal::as_str) {
+            if argb_from_hex_and_intensity(tint, 62).is_some() {
+                self.glass_tint_hex = tint.to_string();
+            }
+        }
+        if let Some(op) = values.get("glass-opacity").and_then(JsonVal::as_f64) {
+            self.glass_opacity = (op as f32).clamp(0.12, 0.95);
+            self.opacity_from_gsettings = true;
+        }
+        if let Some(tr) = values.get("enable-glass-transparency").and_then(JsonVal::as_bool) {
+            self.glass_transparency = tr;
+        }
+        if let Some(st) = values.get("streak-intensity").and_then(JsonVal::as_f64) {
+            self.reflection_intensity = ((st as f32) / 0.60).clamp(0.0, 1.0);
+        }
+        if let Some(blur) = values.get("enable-blur").and_then(JsonVal::as_bool) {
+            self.enable_blur = blur;
+        }
+        if let Some(th) = values.get("taskbar-height").and_then(JsonVal::as_i64) {
+            self.taskbar_height = (th as i32).clamp(38, 80);
+        }
+        if let Some(cm) = values.get("taskbar-combine-mode").and_then(JsonVal::as_str) {
+            self.combine_mode = CombineMode::from_str(cm);
+        }
+        if let Some(pos) = values.get("taskbar-position").and_then(JsonVal::as_str) {
+            self.taskbar_edge = TaskbarEdge::from_str(pos);
+        }
+        if let Some(si) = values.get("taskbar-small-icons").and_then(JsonVal::as_bool) {
+            self.small_icons = si;
+        }
+        if let Some(ah) = values.get("taskbar-auto-hide").and_then(JsonVal::as_bool) {
+            self.auto_hide_taskbar = ah;
+        }
+        if let Some(lk) = values.get("taskbar-locked").and_then(JsonVal::as_bool) {
+            self.taskbar_locked = lk;
+        }
+        if let Some(uri) = values.get("picture-uri").and_then(JsonVal::as_str) {
+            if let Some(path) = parse_file_uri(uri) {
+                if path.is_file() {
+                    self.wallpaper_path = Some(path);
+                }
+            }
+        }
+        if let Some(opt) = values.get("picture-options").and_then(JsonVal::as_str) {
+            self.wallpaper_fit = WallpaperFit::from_str(opt);
+        }
+        if let Some(ct) = values.get("cursor-theme").and_then(JsonVal::as_str) {
+            if !ct.is_empty() {
+                self.cursor_theme = ct.to_string();
+            }
+        }
+        if let Some(cs) = values.get("cursor-size").and_then(JsonVal::as_u64) {
+            self.cursor_size = (cs as u32).clamp(16, 64);
+        }
+        if let Some(tsf) = values.get("text-scaling-factor").and_then(JsonVal::as_f64) {
+            self.text_scaling_factor = tsf.clamp(1.0, 1.5);
+        }
+        if let Some(spd) = values.get("mouse-speed").and_then(JsonVal::as_f64) {
+            self.mouse_speed = spd.clamp(-1.0, 1.0);
+        }
+        if let Some(ap) = values.get("mouse-accel-profile").and_then(JsonVal::as_str) {
+            self.mouse_flat_accel = ap.eq_ignore_ascii_case("flat");
+        }
+        if let Some(lh) = values.get("mouse-left-handed").and_then(JsonVal::as_bool) {
+            self.mouse_left_handed = lh;
+        }
+        if let Some(ns) = values.get("mouse-natural-scroll").and_then(JsonVal::as_bool) {
+            self.natural_scroll = ns;
+        }
+        if let Some(tap) = values.get("touchpad-tap-to-click").and_then(JsonVal::as_bool) {
+            self.touchpad_tap_to_click = tap;
+        }
+        if let Some(delay) = values.get("kbd-delay").and_then(JsonVal::as_i64) {
+            self.kbd_repeat_delay_ms = (delay as i32).clamp(100, 1500);
+        }
+        if let Some(ms) = values.get("kbd-repeat-interval").and_then(JsonVal::as_i64) {
+            if ms > 0 {
+                self.kbd_repeat_rate = ((1000 / ms) as i32).clamp(5, 80);
+            }
+        }
+        if let Some(srcs) = values.get("input-sources").and_then(JsonVal::as_str) {
+            if let Some((layout, variant)) = parse_gnome_xkb_source(srcs) {
+                self.xkb_layout = layout;
+                self.xkb_variant = variant;
+            }
+        }
+        if let Some(idle) = values.get("idle-delay").and_then(JsonVal::as_u64) {
+            self.dpms_idle_secs = idle;
+        }
     }
 
     /// Lightweight zero-dependency TOML key=value parser for `~/.config/aero7-dwm/config.toml`.
@@ -552,71 +662,84 @@ impl AeroSettings {
     pub fn colorization_tuple(&self) -> (u32, bool, u32) {
         (
             self.colorization_argb(),
-            !self.enable_blur,
+            !self.glass_transparency || !self.enable_blur,
             self.intensity_pct().clamp(1, 100),
         )
     }
 }
 
-/// Sub-16ms live settings watcher using zero-subprocess `stat()` mtime detection on
-/// `~/.config/dconf/user` and `~/.config/aero7-dwm/config.toml` + gentle 4s periodic fallback.
+/// Zero-subprocess live settings watcher: stats ONLY `~/.config/aero7-dwm/config.toml` mtime on disk.
+/// Live GSettings changes are pushed asynchronously via `aero7-dwm-dbus-bridge` (`Gio.Settings` signals),
+/// completely eliminating the 27-subprocess main-thread stall on the 75Hz compositor render loop.
 pub struct SettingsWatcher {
     last_stat: Instant,
-    last_poll: Instant,
     stat_interval: Duration,
-    poll_interval: Duration,
-    last_dconf_mtime: Option<std::time::SystemTime>,
     last_toml_mtime: Option<std::time::SystemTime>,
-    lang_override: Option<String>,
-    wallpaper_override: Option<String>,
+    pub lang_override: Option<String>,
+    pub wallpaper_override: Option<String>,
 }
 
 fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
-fn dconf_user_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user_home_dir().join(".config"));
-    base.join("dconf").join("user")
-}
-
 impl SettingsWatcher {
     pub fn new(lang_override: Option<String>, wallpaper_override: Option<String>) -> Self {
-        let dconf_mt = file_mtime(&dconf_user_path());
         let toml_mt = user_config_path().and_then(|p| file_mtime(&p));
         Self {
             last_stat: Instant::now(),
-            last_poll: Instant::now(),
-            stat_interval: Duration::from_millis(14),
-            poll_interval: Duration::from_secs(4),
-            last_dconf_mtime: dconf_mt,
+            stat_interval: Duration::from_millis(100),
             last_toml_mtime: toml_mt,
             lang_override,
             wallpaper_override,
         }
     }
 
-    /// Returns `Some(new_settings)` within <16ms whenever dconf or config.toml changes.
+    /// Returns `Some(new_settings)` whenever `config.toml` changes on disk (ZERO `gsettings` forks).
     pub fn poll_if_due(&mut self, current: &AeroSettings) -> Option<AeroSettings> {
         let now = Instant::now();
-        let mut changed_on_disk = false;
-        if now.duration_since(self.last_stat) >= self.stat_interval {
-            self.last_stat = now;
-            let dconf_mt = file_mtime(&dconf_user_path());
-            let toml_mt = user_config_path().and_then(|p| file_mtime(&p));
-            if dconf_mt != self.last_dconf_mtime || toml_mt != self.last_toml_mtime {
-                self.last_dconf_mtime = dconf_mt;
-                self.last_toml_mtime = toml_mt;
-                changed_on_disk = true;
-            }
-        }
-        if !changed_on_disk && now.duration_since(self.last_poll) < self.poll_interval {
+        if now.duration_since(self.last_stat) < self.stat_interval {
             return None;
         }
-        self.last_poll = now;
-        let next = AeroSettings::load_with_overrides(
+        self.last_stat = now;
+        let Some(cfg_path) = user_config_path() else {
+            return None;
+        };
+        let toml_mt = file_mtime(&cfg_path);
+        if toml_mt == self.last_toml_mtime {
+            return None;
+        }
+        self.last_toml_mtime = toml_mt;
+        let mut next = current.clone();
+        if let Ok(content) = std::fs::read_to_string(&cfg_path) {
+            next.apply_toml_str(&content);
+        }
+        next.apply_overrides(
+            self.lang_override.as_deref(),
+            self.wallpaper_override.as_deref(),
+        );
+        if &next != current {
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    /// Merge an async `settings_changed` D-Bus bridge update on top of `current`, preserving
+    /// `config.toml` and explicit CLI/env overrides without spawning any subprocess.
+    pub fn merge_bridge_update(
+        &self,
+        current: &AeroSettings,
+        values: &HashMap<String, JsonVal>,
+    ) -> Option<AeroSettings> {
+        let mut next = current.clone();
+        next.apply_bridge_settings(values);
+        if let Some(cfg_path) = user_config_path() {
+            if let Ok(content) = std::fs::read_to_string(&cfg_path) {
+                next.apply_toml_str(&content);
+            }
+        }
+        next.apply_overrides(
             self.lang_override.as_deref(),
             self.wallpaper_override.as_deref(),
         );
@@ -869,5 +992,37 @@ mod tests {
             parse_gnome_xkb_source("[('ibus', 'libpinyin'), ('xkb', 'jp')]"),
             Some(("jp".to_string(), String::new()))
         );
+    }
+
+    #[test]
+    fn test_bridge_settings_push_and_opaque_colorization_tuple() {
+        let mut s = AeroSettings::default();
+        assert!(!s.colorization_tuple().1); // transparent by default
+
+        let mut bridge_vals = std::collections::HashMap::new();
+        bridge_vals.insert(
+            "glass-tint-color".to_string(),
+            JsonVal::Str("#D4381E".to_string()),
+        );
+        bridge_vals.insert(
+            "enable-glass-transparency".to_string(),
+            JsonVal::Bool(false),
+        );
+        bridge_vals.insert(
+            "enable-blur".to_string(),
+            JsonVal::Bool(false),
+        );
+        bridge_vals.insert(
+            "text-scaling-factor".to_string(),
+            JsonVal::Num(1.5),
+        );
+        s.apply_bridge_settings(&bridge_vals);
+        assert_eq!(s.glass_tint_hex, "#D4381E");
+        assert!(!s.glass_transparency);
+        assert!(!s.enable_blur);
+        assert!((s.text_scaling_factor - 1.5).abs() < 1e-6);
+        // colorization_tuple reports opaque = true when transparency or blur disabled!
+        let (_, opaque, _) = s.colorization_tuple();
+        assert!(opaque);
     }
 }

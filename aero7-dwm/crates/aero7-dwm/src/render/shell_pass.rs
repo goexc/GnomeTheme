@@ -29,7 +29,7 @@ use smithay::{
 use crate::{
     render::{
         AeroRenderElements, AeroShaders,
-        blur::{AeroBlurPipeline, PreparedGlassBlurs, THUMB_H, THUMB_W},
+        blur::{AeroBlurPipeline, PreparedGlassBlurs},
         push_blurred_glass_panel,
         skin::AeroSkinCache,
     },
@@ -128,12 +128,17 @@ fn push_glass_backdrop(
                 Uniform::new("u_origin", [rect.loc.x as f32, rect.loc.y as f32]),
                 Uniform::new("u_shadow_pad", 0.0f32),
                 Uniform::new("u_focused", 1.0f32),
-                Uniform::new("u_hover_btn", 0.0f32),
+                Uniform::new("u_maximized", 0.0f32),
+                Uniform::new("u_hover_glow", [0.0f32; 3]),
+                Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
                 Uniform::new("u_radius", radius),
                 Uniform::new("u_title_h", rect.size.h as f32),
                 Uniform::new("u_bezel", 0.0f32),
                 Uniform::new("u_ext_margins", [0.0f32; 4]),
                 Uniform::new("u_has_ssd", 0.0f32),
+                Uniform::new("u_tint_rgb", glass_chroma),
+                Uniform::new("u_glass_balances", glass_balances),
+                Uniform::new("u_draw_proc_caption", 0.0f32),
             ],
             Kind::Unspecified,
         )));
@@ -145,6 +150,7 @@ fn push_live_thumb(
     renderer: &mut GlesRenderer,
     shaders: &AeroShaders,
     tex: &GlesTexture,
+    src_rect: Rectangle<f64, Logical>,
     dst_rect: Rectangle<i32, Logical>,
     selected: bool,
     scale: f64,
@@ -154,7 +160,7 @@ fn push_live_thumb(
         dst_rect.loc.to_f64().to_physical(scale),
         &tbuf,
         Some(1.0),
-        Some(Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64)))),
+        Some(src_rect),
         Some(dst_rect.size),
         Kind::Unspecified,
     );
@@ -261,12 +267,21 @@ pub fn push_beta_shell_elements(
         // Live GPU thumbnails inside each Alt+Tab window card
         for (i, card) in cards.iter().enumerate() {
             if let Some(AltTabEntry::Window { key, .. }) = state.shell.alttab.entries.get(i) {
-                if let Some(tex) = blur_pipeline.thumbnails.get(key) {
+                if let Some((tex, src_rect)) = blur_pipeline.thumbnail_for(key) {
                     let inset = Rectangle::new(
                         Point::from((card.loc.x + 8, card.loc.y + 8)),
                         Size::from((card.size.w - 16, card.size.h - 16)),
                     );
-                    push_live_thumb(elements, renderer, shaders, tex, inset, i == state.shell.alttab.selected_idx, scale);
+                    push_live_thumb(
+                        elements,
+                        renderer,
+                        shaders,
+                        tex,
+                        src_rect,
+                        inset,
+                        i == state.shell.alttab.selected_idx,
+                        scale,
+                    );
                 }
             }
         }
@@ -299,7 +314,7 @@ pub fn push_beta_shell_elements(
             StartMenuHit::PlaceIndex(idx) => (None, Some(idx)),
             _ => (None, None),
         };
-        if let Some(mbuf) = caches.start_menu.render_menu(&state.shell.start_menu, hov_row, hov_place, lang) {
+        if let Some(mbuf) = caches.start_menu.render_menu(&state.shell.start_menu, hov_row, hov_place, hit, lang) {
             let overlay_loc = Point::from((mrect.loc.x, mrect.loc.y - START_MENU_AVATAR_PROTRUDE_PX));
             push_mem_buf(elements, renderer, mbuf, overlay_loc, scale);
         }
@@ -321,19 +336,19 @@ pub fn push_beta_shell_elements(
         }
         for c in &peek.cards {
             if !peek.compact_list && c.thumb_rect.size.w > 0 && c.thumb_rect.size.h > 0 {
-                if let Some(tex) = blur_pipeline.thumbnails.get(&c.key) {
-                    push_live_thumb(elements, renderer, shaders, tex, c.thumb_rect, c.hovered, scale);
+                if let Some((tex, src_rect)) = blur_pipeline.thumbnail_for(&c.key) {
+                    push_live_thumb(elements, renderer, shaders, tex, src_rect, c.thumb_rect, c.hovered, scale);
                 }
             }
         }
         push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, glass_chroma, glass_balances, scale);
     }
 
-    // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide + real 3-state protruding Start Orb with 250ms hover cross-fade)
+    // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide + real 3-state 125% 66x66 Start Orb with 250ms hover cross-fade)
     if skin_cache.has_start_orb() {
-        let draw_sz = if bar_h >= 48 { 62 } else { bar_h.clamp(38, 48) };
+        let draw_sz = if bar_h >= 48 { 66 } else { bar_h.clamp(38, 48) };
         let orb_y = if bar_h >= 48 && matches!(edge, crate::shell::settings::TaskbarEdge::Bottom) {
-            bar_rect.loc.y - 6
+            bar_rect.loc.y - 10
         } else {
             bar_rect.loc.y + (bar_h - draw_sz) / 2
         };
@@ -424,7 +439,12 @@ pub fn push_beta_shell_elements(
             bar_rect,
             None,
             1.0,
-            vec![],
+            vec![
+                Uniform::new("u_tint_rgb", glass_chroma),
+                Uniform::new("u_glass_balances", glass_balances),
+                Uniform::new("u_maximized", if any_maximized { 1.0f32 } else { 0.0f32 }),
+                Uniform::new("u_draw_proc_orb", if skin_cache.has_start_orb() { 0.0f32 } else { 1.0f32 }),
+            ],
             Kind::Unspecified,
         )));
     }

@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::shell::{
-    cairo_util::load_scaled_argb32_aspect,
+    cairo_util::{load_argb32_native, load_scaled_argb32_aspect},
     settings::user_home_dir,
 };
 
@@ -42,6 +42,8 @@ pub fn discover_atlas_search_dirs() -> Vec<PathBuf> {
     let home = user_home_dir();
     for rel in [
         ".local/share/aero7-glass/atlas",
+        ".local/share/aero7-glass/msstyles/shell",
+        ".local/share/aero7-glass/msstyles/dwm",
         ".local/share/aero7-glass/byoa-dwm",
         ".local/share/gnome-shell/extensions/aero7-glass@aero7-theme/assets",
     ] {
@@ -53,6 +55,8 @@ pub fn discover_atlas_search_dirs() -> Vec<PathBuf> {
     for sys in [
         "/usr/share/aero7-glass/atlas",
         "/usr/local/share/aero7-glass/atlas",
+        "/usr/share/aero7-glass/msstyles/shell",
+        "/usr/share/aero7-glass/msstyles/dwm",
         "/usr/share/aero7-glass/byoa-dwm",
     ] {
         let p = PathBuf::from(sys);
@@ -87,11 +91,37 @@ pub fn sprite_filename_candidates(key: &str) -> Vec<String> {
         ],
         "tray_volume_muted" => vec!["tray_volume_muted.png".into()],
         "tray_battery" => vec!["tray_battery.png".into()],
-        "tray_chevron" => vec!["tray_chevron.png".into()],
-        "user_avatar_frame" => vec![
+        "tray_chevron" => vec!["tray_chevron.png".into(), "tray-chevron-normal.png".into()],
+        "tray-chevron-normal" => vec!["tray-chevron-normal.png".into(), "tray_chevron.png".into()],
+        "tray-chevron-hover" => vec!["tray-chevron-hover.png".into(), "tray_chevron.png".into()],
+        "tray-chevron-pressed" => vec!["tray-chevron-pressed.png".into(), "tray_chevron.png".into()],
+        "start-avatar-frame" => vec![
+            "start-avatar-frame.png".into(),
             "user_avatar_frame.png".into(),
             "user-avatar-frame.png".into(),
         ],
+        "user_avatar_frame" => vec![
+            "start-avatar-frame.png".into(),
+            "user_avatar_frame.png".into(),
+            "user-avatar-frame.png".into(),
+        ],
+        "taskbar_tile_strip" => vec!["taskbar_tile_strip.png".into(), "task-tile-strip.png".into()],
+        "show-desktop-normal" => vec!["show-desktop-normal.png".into()],
+        "show-desktop-hover" => vec!["show-desktop-hover.png".into()],
+        "show-desktop-pressed" => vec!["show-desktop-pressed.png".into()],
+        "start-power-main-normal" => vec!["start-power-main-normal.png".into()],
+        "start-power-main-hover" => vec!["start-power-main-hover.png".into()],
+        "start-power-main-pressed" => vec!["start-power-main-pressed.png".into()],
+        "start-power-arrow-normal" => vec!["start-power-arrow-normal.png".into()],
+        "start-power-arrow-hover" => vec!["start-power-arrow-hover.png".into()],
+        "start-power-arrow-pressed" => vec!["start-power-arrow-pressed.png".into()],
+        "peek-bg" => vec!["peek-bg.png".into()],
+        "peek-card-hover" => vec!["peek-card-hover.png".into()],
+        "peek-close-normal" => vec!["peek-close-normal.png".into()],
+        "peek-close-hover" => vec!["peek-close-hover.png".into()],
+        "peek-close-pressed" => vec!["peek-close-pressed.png".into()],
+        "alttab-focus" => vec!["alttab-focus.png".into()],
+        "alttab-hover" => vec!["alttab-hover.png".into()],
         "shortcut_arrow" => vec!["shortcut_arrow.png".into()],
         "clock_dial" => vec!["clock_dial.png".into()],
         other => vec![format!("{other}.png")],
@@ -130,6 +160,28 @@ impl AtlasCache {
         self.sprites.insert(cache_key, loaded.clone());
         loaded
     }
+
+    fn load_sprite_native(&mut self, key: &str) -> Option<AtlasSprite> {
+        let cache_key = (key.to_string(), 0, 0);
+        if let Some(cached) = self.sprites.get(&cache_key) {
+            return cached.clone();
+        }
+        let mut loaded: Option<AtlasSprite> = None;
+        let fnames = sprite_filename_candidates(key);
+        'outer: for dir in &self.search_dirs {
+            for fname in &fnames {
+                let cand = dir.join(fname);
+                if cand.is_file() {
+                    if let Some((w, h, argb)) = load_argb32_native(&cand) {
+                        loaded = Some(AtlasSprite { w, h, argb });
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        self.sprites.insert(cache_key, loaded.clone());
+        loaded
+    }
 }
 
 /// Load (and cache) an `AeroThemeAtlas` sprite scaled to `(target_w, target_h)` in Cairo ARGB32.
@@ -137,6 +189,13 @@ pub fn load_atlas_sprite(key: &str, target_w: i32, target_h: i32) -> Option<Atla
     let lock = GLOBAL_ATLAS.get_or_init(|| Mutex::new(AtlasCache::new()));
     let mut guard = lock.lock().ok()?;
     guard.load_sprite(key, target_w, target_h)
+}
+
+/// Load (and cache) an `AeroThemeAtlas` sprite at its native texel resolution (for exact 9-slice & strips).
+pub fn load_atlas_sprite_native(key: &str) -> Option<AtlasSprite> {
+    let lock = GLOBAL_ATLAS.get_or_init(|| Mutex::new(AtlasCache::new()));
+    let mut guard = lock.lock().ok()?;
+    guard.load_sprite_native(key)
 }
 
 #[cfg(test)]

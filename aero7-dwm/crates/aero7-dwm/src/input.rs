@@ -42,7 +42,7 @@ use crate::{
         switchers::AltTabEntry,
         taskbar_state::{
             PeekBarHit, SuperbarHit, TaskbarDragReorder, TaskbarMenuAction, TaskbarPopupMenu,
-            load_recent_files,
+            load_recent_files_for_app,
         },
         window_menu::WindowMenuAction,
     },
@@ -55,7 +55,16 @@ const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 
 pub fn process_input_event<B: InputBackend>(state: &mut Aero7DwmState, event: InputEvent<B>) {
-    state.notify_user_activity();
+    match &event {
+        // Pure pointer motion updates cursor position WITHOUT invalidating cached blur FBOs
+        // unless `update_pointer_focus_and_motion` actually mutates hover/drag/window visuals!
+        InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. } => {
+            state.notify_user_activity_cursor_only();
+        }
+        _ => {
+            state.notify_user_activity();
+        }
+    }
     match event {
         InputEvent::Keyboard { event } => handle_keyboard::<B>(state, event),
         InputEvent::PointerMotion { event } => handle_pointer_motion::<B>(state, event),
@@ -103,12 +112,13 @@ fn update_pointer_focus_and_motion(
     let bar_h = state.shell.settings.effective_taskbar_height();
     let edge = state.shell.settings.taskbar_edge;
 
-    // 1. Live Volume slider drag inside Volume Flyout
+    // 1. Live Volume slider drag inside Volume Flyout (quiet while dragging; ding plays on release!)
     if state.shell.flyout.volume_dragging && state.shell.flyout.active == Some(ActiveFlyout::Volume) {
         let vr = ActiveFlyout::Volume.panel_rect(out, bar_h, edge);
         let pct = crate::shell::flyouts::FlyoutState::volume_from_pointer_y(vr, state.pointer_location.y);
         if pct != state.shell.dbus_bridge.audio.volume_pct {
             state.shell.dbus_bridge.send_set_volume(pct);
+            state.mark_dirty();
         }
         return;
     }
@@ -126,6 +136,7 @@ fn update_pointer_focus_and_motion(
             }) {
                 state.shell.superbar.reorder_group(&drag.group_id, target_idx, &ids);
             }
+            state.mark_dirty();
         }
         state.shell.superbar.drag_reorder = Some(drag);
         return;
@@ -133,6 +144,7 @@ fn update_pointer_focus_and_motion(
 
     // 3. Active 8-direction SSD border resize (respecting ICCCM / XDG min_size & max_size constraints)
     if let Some(res) = state.active_resize.clone() {
+        state.mark_dirty();
         state.compositor_cursor_override = cursor_icon_for_resize_edges(res.edges);
         let dx = (state.pointer_location.x - res.start_pointer.x).round() as i32;
         let dy = (state.pointer_location.y - res.start_pointer.y).round() as i32;
@@ -198,6 +210,7 @@ fn update_pointer_focus_and_motion(
 
     // 4. Active SSD titlebar drag + drag-down unmaximize (DWM2-20) + live Aero Shake (DWM2-22) + Aero Snap ripple (DWM2-19)
     if let Some(mut drag) = state.active_drag.take() {
+        state.mark_dirty();
         state.compositor_cursor_override = Some(CursorIcon::Grabbing);
         let dist_sq = (state.pointer_location.x - drag.start_pointer.x).powi(2)
             + (state.pointer_location.y - drag.start_pointer.y).powi(2);
@@ -210,7 +223,7 @@ fn update_pointer_focus_and_motion(
                 let restore = state
                     .window_meta
                     .get_mut(&key)
-                    .and_then(|m| m.saved_rect.take())
+                    .and_then(|m| m.normal_rect.or_else(|| m.saved_rect.take()))
                     .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
                 let uses_ssd = state.window_uses_ssd(&drag.window);
                 let top_off = if uses_ssd { crate::config::AERO_TITLEBAR_H_PX } else { 0 };
@@ -267,24 +280,37 @@ fn update_pointer_focus_and_motion(
     // 5. Desktop rubber-band selection drag
     if state.shell.desktop.rubber_band.is_some() {
         state.shell.desktop.update_rubber_band(state.pointer_location);
+        state.mark_dirty();
         return;
     }
 
     // 6. Popup / context menus hover tracking
     if let Some(ref mut wmenu) = state.shell.window_menu {
-        wmenu.hovered_idx = wmenu.hit_index(state.pointer_location);
+        let next = wmenu.hit_index(state.pointer_location);
+        if next != wmenu.hovered_idx {
+            wmenu.hovered_idx = next;
+            state.mark_dirty();
+        }
         return;
     }
     if let Some(ref mut ctx) = state.shell.context_menu {
-        ctx.hovered_idx = ctx.hit_index(state.pointer_location);
+        let next = ctx.hit_index(state.pointer_location);
+        if next != ctx.hovered_idx {
+            ctx.hovered_idx = next;
+            state.mark_dirty();
+        }
         return;
     }
     if let Some(ref mut tbm) = state.shell.superbar.popup_menu {
-        tbm.hovered_idx = tbm.hit_index(state.pointer_location);
+        let next = tbm.hit_index(state.pointer_location);
+        if next != tbm.hovered_idx {
+            tbm.hovered_idx = next;
+            state.mark_dirty();
+        }
         return;
     }
 
-    // 7. Superbar hover + Aero Peek multi-window bar & wireframe tracking
+    // 7. Superbar hover + Aero Peek multi-window bar, contiguous hit-bridge & 300ms grace timer
     let groups = state.compute_superbar_groups();
     let peek_layout = state.current_peek_bar_layout(&groups);
     let in_peek_bar = peek_layout
@@ -292,27 +318,60 @@ fn update_pointer_focus_and_motion(
         .map(|p| p.hit_test(state.pointer_location) != PeekBarHit::Outside)
         .unwrap_or(false);
     if in_peek_bar {
-        state.shell.superbar.peek_wireframe_window = peek_layout
+        state.peek_leave_deadline = None;
+        let next_wf = peek_layout
             .as_ref()
             .and_then(|p| p.hovered_wireframe_target(state.pointer_location));
+        if next_wf != state.shell.superbar.peek_wireframe_window {
+            state.shell.superbar.peek_wireframe_window = next_wf;
+            state.mark_dirty();
+        }
         return;
-    } else {
+    } else if state.shell.superbar.peek_wireframe_window.is_some() {
         state.shell.superbar.peek_wireframe_window = None;
+        state.mark_dirty();
     }
+
+    // Contiguous hit-bridge spanning the 8px gap between hovered Superbar tile and Peek Bar!
+    let in_peek_bridge = peek_layout
+        .as_ref()
+        .map(|p| {
+            let bar = state.shell.superbar.bar_rect(out, &state.shell.settings);
+            let px = state.pointer_location.x.floor() as i32;
+            let py = state.pointer_location.y.floor() as i32;
+            let x0 = p.bar_rect.loc.x;
+            let x1 = p.bar_rect.loc.x + p.bar_rect.size.w;
+            let y0 = p.bar_rect.loc.y.min(bar.loc.y);
+            let y1 = (p.bar_rect.loc.y + p.bar_rect.size.h).max(bar.loc.y + bar.size.h);
+            px >= x0 && px <= x1 && py >= y0 && py <= y1
+        })
+        .unwrap_or(false);
 
     if !state.shell.start_menu.open && state.shell.flyout.active.is_none() && !state.flip3d.active {
         match state.shell.superbar.hit_test(state.pointer_location, out, &state.shell.settings, &groups) {
             Some(SuperbarHit::GroupButton(idx)) => {
                 if let Some(g) = groups.get(idx) {
-                    state.shell.superbar.hovered_group_id = if g.is_running() {
+                    let next = if g.is_running() {
                         Some(g.group_id.clone())
                     } else {
                         None
                     };
+                    state.peek_leave_deadline = None;
+                    if next != state.shell.superbar.hovered_group_id {
+                        state.shell.superbar.hovered_group_id = next;
+                        state.mark_dirty();
+                    }
                 }
             }
             _ => {
-                state.shell.superbar.hovered_group_id = None;
+                if state.shell.superbar.hovered_group_id.is_some() {
+                    if in_peek_bridge {
+                        state.peek_leave_deadline = None;
+                    } else if state.peek_leave_deadline.is_none() {
+                        state.peek_leave_deadline =
+                            Some(Instant::now() + std::time::Duration::from_millis(300));
+                    }
+                }
             }
         }
     }
@@ -324,6 +383,10 @@ fn update_pointer_focus_and_motion(
         || state.shell.flyout.active.is_some()
     {
         state.compositor_cursor_override = Some(CursorIcon::Default);
+        if state.shell.start_menu.open || state.shell.flyout.active.is_some() {
+            // Start Menu / Flyout hover rows react to cursor movement
+            state.mark_dirty();
+        }
         return;
     }
 
@@ -333,11 +396,11 @@ fn update_pointer_focus_and_motion(
         .hit_test(state.pointer_location, out, &state.shell.settings, &groups)
         .is_some();
 
+    let prev_cursor_override = state.compositor_cursor_override;
     let under = if on_superbar {
         state.compositor_cursor_override = Some(CursorIcon::Default);
         None
     } else if let Some(hit) = client_surface_under(state, state.pointer_location) {
-        // Inside an interactive Wayland/X11/popup/layer surface: check if SSD border takes precedence
         let ssd_override = state
             .window_under_with_ssd(state.pointer_location)
             .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
@@ -350,11 +413,19 @@ fn update_pointer_focus_and_motion(
         state.compositor_cursor_override = ssd_override.or(Some(CursorIcon::Default));
         None
     };
+    if state.compositor_cursor_override != prev_cursor_override {
+        // Cursor icon shape changed; cursor plane still updates without re-blurring scene!
+        state.damage.mark_cursor_dirty();
+    }
+    let prev_desk_gen = state.shell.desktop.generation;
     if under.is_none() && state.shell.superbar.hovered_group_id.is_none() {
         state.shell.desktop.update_hover(state.pointer_location);
     } else if state.shell.desktop.hovered_idx.is_some() {
         state.shell.desktop.hovered_idx = None;
         state.shell.desktop.generation = state.shell.desktop.generation.wrapping_add(1);
+    }
+    if state.shell.desktop.generation != prev_desk_gen {
+        state.mark_dirty();
     }
 
     let serial = SERIAL_COUNTER.next_serial();
@@ -637,6 +708,9 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
     let button = event.button_code();
     let btn_state = event.state();
     let serial = SERIAL_COUNTER.next_serial();
+    if btn_state == ButtonState::Pressed {
+        state.super_pressed_alone = false;
+    }
 
     if state.session_lock.is_locked() {
         if let Some(pointer) = state.seat.get_pointer() {
@@ -677,6 +751,8 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
         }
         if state.shell.flyout.volume_dragging {
             state.shell.flyout.volume_dragging = false;
+            // Play Win7 volume ding ONCE on slider release (never per motion pixel!)
+            state.shell.dbus_bridge.send_volume_ding();
             crate::shell::flyouts::play_aero7_sound("audio-volume-change");
         }
         if state.shell.superbar.resizing_height {
@@ -693,8 +769,8 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             }
             return;
         }
-        if state.active_resize.is_some() {
-            state.active_resize = None;
+        if let Some(res) = state.active_resize.take() {
+            state.set_window_resizing(&res.window, false);
             state.compositor_cursor_override = None;
             return;
         }
@@ -755,6 +831,7 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                             WindowMenuAction::Size => {
                                 if let Some(loc) = state.space.element_location(&win) {
                                     let sz = win.geometry().size;
+                                    state.set_window_resizing(&win, true);
                                     state.active_resize = Some(ActiveWindowResize {
                                         window: win,
                                         edges: crate::config::ResizeEdges {
@@ -1052,16 +1129,13 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 }
                 SuperbarHit::GroupButton(idx) => {
                     if let Some(g) = groups.get(idx).cloned() {
-                        if !state.shell.settings.taskbar_locked {
-                            state.shell.superbar.drag_reorder = Some(TaskbarDragReorder {
-                                group_id: g.group_id,
-                                start_x: state.pointer_location.x,
-                                current_x: state.pointer_location.x,
-                                active: false,
-                            });
-                        } else {
-                            state.activate_superbar_group(&g, serial);
-                        }
+                        // Authentic Win7 Superbar: tile drag-reorder ALWAYS works even when taskbar is locked!
+                        state.shell.superbar.drag_reorder = Some(TaskbarDragReorder {
+                            group_id: g.group_id,
+                            start_x: state.pointer_location.x,
+                            current_x: state.pointer_location.x,
+                            active: false,
+                        });
                     }
                 }
                 SuperbarHit::EmptyBar => {}
@@ -1071,8 +1145,12 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
 
         // Window SSD & Client clicks
         if let Some((win, geo, region)) = state.window_under_with_ssd(state.pointer_location) {
-            state.focus_window(&win, serial);
             let win_key = Aero7DwmState::window_key(&win);
+            // Defer `focus_window()` on Minimize/Close buttons so clicking Minimize/Close on an
+            // unfocused window does NOT briefly activate it before minimizing/closing!
+            if !matches!(region, SsdHitRegion::CloseButton | SsdHitRegion::MinimizeButton) {
+                state.focus_window(&win, serial);
+            }
             match region {
                 SsdHitRegion::CloseButton => {
                     let st = state.window_btn_state_uniform(&win);
@@ -1142,6 +1220,7 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                         }
                         state.last_resize_edge_click = win_key.map(|k| (k, now));
                     }
+                    state.set_window_resizing(&win, true);
                     state.active_resize = Some(ActiveWindowResize {
                         window: win,
                         edges,
@@ -1172,6 +1251,8 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 SsdHitRegion::ClientArea | SsdHitRegion::Outside | SsdHitRegion::Resize(_) => {}
             }
         } else {
+            // Clicking empty desktop shifts keyboard focus cleanly to desktop (enables desktop F2 & Alt+F4)
+            state.unfocus_all_windows(serial);
             if let Some(argv) = state.shell.desktop.handle_left_press(state.pointer_location, Instant::now()) {
                 state.spawn_client_command(&argv);
             }
@@ -1187,7 +1268,7 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             match hit {
                 SuperbarHit::GroupButton(idx) => {
                     if let Some(g) = groups.get(idx) {
-                        let recent = load_recent_files(4);
+                        let recent = load_recent_files_for_app(&g.app_id, 4);
                         state.shell.superbar.popup_menu = Some(TaskbarPopupMenu::open_jump_list(
                             g,
                             out,
@@ -1217,7 +1298,9 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 return;
             }
         } else if !state.shell.start_menu.open && !state.flip3d.active {
-            state.shell.context_menu = Some(DesktopContextMenu::open_at(state.pointer_location, out));
+            let wa = state.shell.superbar.work_area_rect(out, &state.shell.settings);
+            state.shell.desktop.sync_work_area(wa);
+            state.shell.context_menu = Some(DesktopContextMenu::open_in_work_area(state.pointer_location, wa));
             return;
         }
     }
@@ -1251,9 +1334,10 @@ fn handle_pointer_axis<B: InputBackend>(state: &mut Aero7DwmState, event: B::Poi
         .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.0);
 
     if !state.session_lock.is_locked() && state.flip3d.active && vertical_amount.abs() > 0.1 {
-        let n = state.space.elements().count();
+        let n = state.switchable_windows_mru().len();
         if n > 0 {
             state.flip3d.cycle(if vertical_amount > 0.0 { 1 } else { -1 }, n + 1);
+            state.mark_dirty();
         }
         return;
     }
@@ -1277,7 +1361,7 @@ enum CompositorAction {
     AltTabOpenOrStep(bool),
     AltTabConfirm,
     AltTabCancel,
-    ToggleFlip3d,
+    ToggleFlip3d(isize),
     Flip3dStep(isize),
     Flip3dConfirm,
     Flip3dCancel,
@@ -1298,7 +1382,7 @@ enum CompositorAction {
     SuperbarSlot(usize),
     SnapLeft,
     SnapRight,
-    ToggleMaximize,
+    MaximizeOnly,
     ToggleFullscreen,
     RestoreOrMinimize,
     SpawnBin(&'static str, &'static [&'static str]),
@@ -1324,6 +1408,8 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
     let menu_open = state.shell.start_menu.open;
     let desktop_renaming = state.shell.desktop.renaming.is_some();
     let desktop_has_sel = !state.shell.desktop.selected.is_empty();
+    let desktop_can_rename =
+        (state.desktop_focused || state.focused_window_key().is_none()) && desktop_has_sel;
     let has_popups = state.shell.context_menu.is_some()
         || state.shell.superbar.popup_menu.is_some()
         || state.shell.flyout.active.is_some();
@@ -1341,18 +1427,41 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
         key_state,
         serial,
         time,
-        |_state, modifiers, keysym_handle| {
+        |st, modifiers, keysym_handle| {
             let sym = keysym_handle.modified_sym();
+            let is_super = sym == Keysym::Super_L || sym == Keysym::Super_R;
 
-            // Key-release hooks: Alt release commits Alt+Tab; Super/Space release ends Win+Space Aero Peek
+            // Key-release hooks:
+            // - Alt release commits Alt+Tab
+            // - Super release commits Flip 3D OR toggles Start Menu on solo Super tap!
+            // - Super/Space release ends Win+Space Aero Peek
             if key_state == KeyState::Released {
                 if alttab_active && (sym == Keysym::Alt_L || sym == Keysym::Alt_R) {
                     return FilterResult::Intercept(CompositorAction::AltTabConfirm);
                 }
-                if kbd_peek && (sym == Keysym::Super_L || sym == Keysym::Super_R || sym == Keysym::space) {
+                if kbd_peek && (is_super || sym == Keysym::space) {
+                    st.super_pressed_alone = false;
                     return FilterResult::Intercept(CompositorAction::PeekWireframe(false));
                 }
+                if is_super {
+                    if flip3d_active {
+                        st.super_pressed_alone = false;
+                        return FilterResult::Intercept(CompositorAction::Flip3dConfirm);
+                    }
+                    if !is_locked && st.super_pressed_alone {
+                        st.super_pressed_alone = false;
+                        return FilterResult::Intercept(CompositorAction::ToggleStartMenu);
+                    }
+                    st.super_pressed_alone = false;
+                }
                 return FilterResult::Forward;
+            }
+
+            // Track solo Super tap cleanly: arm on bare Super press, disarm on ANY other key press!
+            if is_super && !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                st.super_pressed_alone = true;
+            } else {
+                st.super_pressed_alone = false;
             }
 
             // Emergency dev exit (Ctrl+Alt+BackSpace) always works even if locked
@@ -1361,6 +1470,11 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             if is_locked {
                 return FilterResult::Forward;
+            }
+
+            // Win7 Ctrl+Shift+Esc -> Task Manager (always intercepted globally!)
+            if modifiers.ctrl && modifiers.shift && !modifiers.alt && !modifiers.logo && sym == Keysym::Escape {
+                return FilterResult::Intercept(CompositorAction::SpawnBin("aero7-taskmgr", &[]));
             }
 
             if alttab_active {
@@ -1396,11 +1510,15 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if flip3d_active {
                 if sym == Keysym::Escape { return FilterResult::Intercept(CompositorAction::Flip3dCancel); }
                 if sym == Keysym::Return || sym == Keysym::space { return FilterResult::Intercept(CompositorAction::Flip3dConfirm); }
-                if sym == Keysym::Tab || sym == Keysym::Right || sym == Keysym::Down { return FilterResult::Intercept(CompositorAction::Flip3dStep(1)); }
-                if sym == Keysym::ISO_Left_Tab || sym == Keysym::Left || sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::Flip3dStep(-1)); }
+                if sym == Keysym::ISO_Left_Tab || (modifiers.shift && sym == Keysym::Tab) || sym == Keysym::Left || sym == Keysym::Up {
+                    return FilterResult::Intercept(CompositorAction::Flip3dStep(-1));
+                }
+                if sym == Keysym::Tab || sym == Keysym::Right || sym == Keysym::Down {
+                    return FilterResult::Intercept(CompositorAction::Flip3dStep(1));
+                }
             }
 
-            // SM2-20: Desktop icon F2 inline rename keyboard capture
+            // SM2-20: Desktop icon F2 inline rename keyboard capture (strictly gated on desktop focus!)
             if desktop_renaming && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
                 if sym == Keysym::Escape { return FilterResult::Intercept(CompositorAction::DesktopRenameCancel); }
                 if sym == Keysym::Return || sym == Keysym::KP_Enter { return FilterResult::Intercept(CompositorAction::DesktopRenameCommit); }
@@ -1411,7 +1529,7 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                     }
                 }
             }
-            if !menu_open && !has_popups && desktop_has_sel && sym == Keysym::F2 && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
+            if !menu_open && !has_popups && desktop_can_rename && sym == Keysym::F2 && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
                 return FilterResult::Intercept(CompositorAction::DesktopRenameStart);
             }
 
@@ -1433,13 +1551,13 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 return FilterResult::Intercept(CompositorAction::DismissPopups);
             }
             if has_popup_grab && sym == Keysym::Escape {
-                // Forward Escape to client AND allow client to close its own popup cleanly
                 return FilterResult::Forward;
             }
 
-            // Win7 Global Keyboard Shortcuts (Track H2: removed destructive Win+Q / Win+Esc quit and Alt+Enter hijack!)
+            // Win7 Global Keyboard Shortcuts
             if modifiers.logo && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
-                return FilterResult::Intercept(CompositorAction::ToggleFlip3d);
+                let delta = if sym == Keysym::ISO_Left_Tab || modifiers.shift { -1 } else { 1 };
+                return FilterResult::Intercept(CompositorAction::ToggleFlip3d(delta));
             }
             if modifiers.logo && (sym == Keysym::p || sym == Keysym::P) {
                 return FilterResult::Intercept(CompositorAction::WinPOpenOrCycle);
@@ -1459,7 +1577,6 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if modifiers.logo && sym == Keysym::Home {
                 return FilterResult::Intercept(CompositorAction::AeroShake);
             }
-            // Track H3: Do not hijack Super+Space when Wayland IME holds keyboard grab (lets IBus/Fcitx5 switch input sources!)
             if !ime_grabbed && modifiers.logo && sym == Keysym::space {
                 return FilterResult::Intercept(CompositorAction::PeekWireframe(true));
             }
@@ -1478,7 +1595,7 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             if modifiers.logo && sym == Keysym::Left { return FilterResult::Intercept(CompositorAction::SnapLeft); }
             if modifiers.logo && sym == Keysym::Right { return FilterResult::Intercept(CompositorAction::SnapRight); }
-            if modifiers.logo && sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::ToggleMaximize); }
+            if modifiers.logo && sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::MaximizeOnly); }
             if modifiers.logo && sym == Keysym::Down { return FilterResult::Intercept(CompositorAction::RestoreOrMinimize); }
             if modifiers.logo && sym == Keysym::F11 {
                 return FilterResult::Intercept(CompositorAction::ToggleFullscreen);
@@ -1505,7 +1622,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 return FilterResult::Intercept(CompositorAction::OpenWindowSystemMenu);
             }
             if modifiers.alt && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
-                return FilterResult::Intercept(CompositorAction::AltTabOpenOrStep(sym == Keysym::ISO_Left_Tab));
+                return FilterResult::Intercept(CompositorAction::AltTabOpenOrStep(
+                    sym == Keysym::ISO_Left_Tab || modifiers.shift,
+                ));
             }
 
             FilterResult::Forward
@@ -1521,10 +1640,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                     state.shell.alttab.step(if rev { -1 } else { 1 });
                 } else {
                     let wins: Vec<_> = state
-                        .space
-                        .elements()
-                        .rev()
-                        .filter_map(|w| Some((Aero7DwmState::window_key(w)?, state.window_title(w))))
+                        .switchable_windows_mru()
+                        .into_iter()
+                        .filter_map(|w| Some((Aero7DwmState::window_key(&w)?, state.window_title(&w))))
                         .collect();
                     state.shell.close_all_popups();
                     state.shell.alttab.open(wins, rev);
@@ -1532,9 +1650,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             CompositorAction::AltTabConfirm => confirm_alttab(state, serial),
             CompositorAction::AltTabCancel => state.shell.alttab.cancel(),
-            CompositorAction::ToggleFlip3d => state.toggle_flip3d(),
+            CompositorAction::ToggleFlip3d(delta) => state.toggle_flip3d_step(delta),
             CompositorAction::Flip3dStep(d) => {
-                let n = state.space.elements().count();
+                let n = state.switchable_windows_mru().len();
                 if n > 0 {
                     state.flip3d.cycle(d, n + 1);
                 }
@@ -1581,27 +1699,27 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             CompositorAction::PeekWireframe(on) => state.shell.keyboard_peek_active = on,
             CompositorAction::SuperbarSlot(idx) => state.activate_superbar_slot(idx, serial),
             CompositorAction::SnapLeft => {
-                if let Some(top) = state.space.elements().last().cloned() {
-                    state.snap_window(&top, AeroSnapZone::LeftHalf);
+                if let Some(top) = state.top_focusable_window() {
+                    state.snap_window_directional(&top, AeroSnapZone::LeftHalf);
                 }
             }
             CompositorAction::SnapRight => {
-                if let Some(top) = state.space.elements().last().cloned() {
-                    state.snap_window(&top, AeroSnapZone::RightHalf);
+                if let Some(top) = state.top_focusable_window() {
+                    state.snap_window_directional(&top, AeroSnapZone::RightHalf);
                 }
             }
-            CompositorAction::ToggleMaximize => {
-                if let Some(top) = state.space.elements().last().cloned() {
-                    state.toggle_maximize_window(&top);
+            CompositorAction::MaximizeOnly => {
+                if let Some(top) = state.top_focusable_window() {
+                    state.maximize_window_only(&top);
                 }
             }
             CompositorAction::ToggleFullscreen => {
-                if let Some(top) = state.space.elements().last().cloned() {
+                if let Some(top) = state.top_focusable_window() {
                     state.toggle_fullscreen_window(&top);
                 }
             }
             CompositorAction::RestoreOrMinimize => {
-                if let Some(top) = state.space.elements().last().cloned() {
+                if let Some(top) = state.top_focusable_window() {
                     state.restore_or_minimize_window(&top);
                 }
             }
@@ -1612,7 +1730,7 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             CompositorAction::LockScreen => state.trigger_lock_screen(None),
             CompositorAction::OpenWindowSystemMenu => {
-                if let Some(top) = state.space.elements().last().cloned() {
+                if let Some(top) = state.top_focusable_window() {
                     if let Some(loc) = state.space.element_location(&top) {
                         let is_max = state.is_window_maximized(&top);
                         let geo = crate::config::SsdFrameGeometry::from_client_rect_ex(
@@ -1656,5 +1774,83 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
         }
         state.mark_dirty();
+    }
+}
+
+/// Pure solo-`Super` tap state helper: returns `true` when releasing Super should toggle Start Menu.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn step_solo_super_tap(
+    super_pressed_alone: &mut bool,
+    is_super_key: bool,
+    pressed: bool,
+    flip3d_active: bool,
+) -> bool {
+    if is_super_key {
+        if pressed {
+            *super_pressed_alone = true;
+            false
+        } else {
+            let fire = *super_pressed_alone && !flip3d_active;
+            *super_pressed_alone = false;
+            fire
+        }
+    } else {
+        if pressed {
+            *super_pressed_alone = false;
+        }
+        false
+    }
+}
+
+/// Pure desktop `F2` rename gating predicate: only allows desktop inline rename when NO window is focused
+/// (or the desktop was explicitly clicked) and a desktop icon is selected.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn can_trigger_desktop_f2_rename(
+    has_focused_window: bool,
+    desktop_focused: bool,
+    has_selected_icon: bool,
+    overlays_open: bool,
+) -> bool {
+    !overlays_open && has_selected_icon && (desktop_focused || !has_focused_window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_solo_super_tap_toggles_start_menu_only_without_combo() {
+        let mut solo = false;
+        // Press Super alone -> armed, no fire yet
+        assert!(!step_solo_super_tap(&mut solo, true, true, false));
+        assert!(solo);
+        // Release Super alone -> fires Start Menu toggle!
+        assert!(step_solo_super_tap(&mut solo, true, false, false));
+        assert!(!solo);
+
+        // Press Super + E -> combo cancels solo tap
+        assert!(!step_solo_super_tap(&mut solo, true, true, false));
+        assert!(!step_solo_super_tap(&mut solo, false, true, false));
+        assert!(!solo);
+        assert!(!step_solo_super_tap(&mut solo, true, false, false));
+
+        // Super release while Flip 3D active does NOT toggle Start Menu
+        assert!(!step_solo_super_tap(&mut solo, true, true, false));
+        assert!(!step_solo_super_tap(&mut solo, true, false, true));
+        assert!(!solo);
+    }
+
+    #[test]
+    fn test_desktop_f2_rename_never_hijacks_focused_app() {
+        // Focused app window with desktop_focused=false -> F2 MUST go to app!
+        assert!(!can_trigger_desktop_f2_rename(true, false, true, false));
+        // Desktop explicitly focused with icon selected -> allowed
+        assert!(can_trigger_desktop_f2_rename(false, true, true, false));
+        // No focused window + icon selected -> allowed
+        assert!(can_trigger_desktop_f2_rename(false, false, true, false));
+        // No icon selected -> disallowed
+        assert!(!can_trigger_desktop_f2_rename(false, true, false, false));
+        // Start Menu or modal open -> disallowed
+        assert!(!can_trigger_desktop_f2_rename(false, true, true, true));
     }
 }
