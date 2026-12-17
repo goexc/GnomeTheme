@@ -144,7 +144,7 @@ export default class Aero7GlassExtension extends Extension {
         return {
             toggleShowDesktop: () => this._taskbar?.toggleShowDesktop(),
             activateTaskSlot: (slotIdx, mode) => this._taskbar?.activateTaskSlot(slotIdx, mode),
-            cycleTaskbarPreview: () => this._taskbar?.cycleTaskbarPreview(),
+            cycleTaskbarPreview: (backward) => this._taskbar?.cycleTaskbarPreview(backward),
             focusSystemTray: () => this._taskbar?.focusSystemTray(),
             triggerAeroHome: (win) => this._effects?.triggerAeroHome(win),
             startDesktopPeek: () => this._peekManager?.startDesktopPeek(),

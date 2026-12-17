@@ -34,6 +34,11 @@ const SWITCHER_ACTIONS = [
     'switch-windows-backward',
 ];
 
+const STICKY_SWITCHER_ACTIONS = [
+    'switch-panels',
+    'switch-panels-backward',
+];
+
 const CYCLE_WINDOW_ACTIONS = [
     'cycle-windows',
     'cycle-windows-backward',
@@ -89,8 +94,10 @@ export class AeroAltTabSwitcher {
         this._flip3d = flip3d;
 
         this._isOpen = false;
+        this._stickyMode = false;
         this._destroyed = false;
         this._boundActions = [];
+        this._boundStickyActions = [];
         this._boundCycleActions = [];
         this._signals = [];
 
@@ -221,6 +228,12 @@ export class AeroAltTabSwitcher {
         return null;
     }
 
+    _getDefaultStickySwitcherHandler() {
+        if (typeof Main.wm._startA11ySwitcher === 'function')
+            return Main.wm._startA11ySwitcher.bind(Main.wm);
+        return this._getDefaultSwitcherHandler();
+    }
+
     _syncKeybindings() {
         const want = this._settings.get_boolean('enable-alt-tab-switcher');
         if (want && this._boundActions.length === 0) {
@@ -228,7 +241,7 @@ export class AeroAltTabSwitcher {
                 try {
                     const handler = (...args) => {
                         const binding = args.find(a => a && typeof a.get_name === 'function') || null;
-                        this._onKeybinding(action, binding);
+                        this._onKeybinding(action, binding, false);
                     };
                     Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, handler);
                     this._boundActions.push(action);
@@ -239,6 +252,24 @@ export class AeroAltTabSwitcher {
         } else if (!want && this._boundActions.length > 0) {
             this.close(false, true);
             this._restoreDefaultKeybindings();
+        }
+
+        // Win7 Ctrl+Alt+Tab sticky switcher (replaces suppressed GNOME switch-panels binding)
+        if (want && this._boundStickyActions.length === 0) {
+            for (const action of STICKY_SWITCHER_ACTIONS) {
+                try {
+                    const handler = (...args) => {
+                        const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                        this._onKeybinding(action, binding, true);
+                    };
+                    Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, handler);
+                    this._boundStickyActions.push(action);
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Failed to bind Ctrl+Alt+Tab sticky action: ${action}`);
+                }
+            }
+        } else if (!want && this._boundStickyActions.length > 0) {
+            this._restoreDefaultStickyKeybindings();
         }
 
         this._syncCycleKeybindings();
@@ -278,6 +309,21 @@ export class AeroAltTabSwitcher {
             }
         }
         this._boundActions = [];
+    }
+
+    _restoreDefaultStickyKeybindings() {
+        if (this._boundStickyActions.length === 0)
+            return;
+
+        const defaultHandler = this._getDefaultStickySwitcherHandler();
+        for (const action of this._boundStickyActions) {
+            try {
+                Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, defaultHandler);
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed to restore default sticky keybinding handler: ${action}`);
+            }
+        }
+        this._boundStickyActions = [];
     }
 
     _restoreDefaultCycleKeybindings() {
@@ -377,26 +423,52 @@ export class AeroAltTabSwitcher {
         }
     }
 
-    _onKeybinding(actionName, binding) {
+    _onKeybinding(actionName, binding, forceSticky = false) {
         if (this._destroyed)
             return;
 
         const backward = Boolean(binding?.is_reversed?.()) || actionName.endsWith('-backward');
+        const rawMask = typeof binding?.get_mask === 'function'
+            ? binding.get_mask()
+            : Clutter.ModifierType.MOD1_MASK;
+        let ptrMods = 0;
+        try {
+            const [, , curMods] = global.get_pointer();
+            ptrMods = curMods || 0;
+        } catch (_e) {
+            ptrMods = 0;
+        }
+        const ctrlHeld = Boolean(
+            (rawMask & Clutter.ModifierType.CONTROL_MASK) ||
+            (ptrMods & Clutter.ModifierType.CONTROL_MASK)
+        );
+        const sticky = Boolean(forceSticky || ctrlHeld);
 
         if (this._isOpen) {
+            if (sticky) {
+                this._stickyMode = true;
+                this._modifierMask = 0;
+            }
             this._step(backward ? -1 : 1);
             return;
         }
 
-        const rawMask = typeof binding?.get_mask === 'function'
-            ? binding.get_mask()
-            : Clutter.ModifierType.MOD1_MASK;
         const primaryMod = extractPrimaryModifier(rawMask);
 
         this.open({
             backward,
             modifierMask: primaryMod,
             fromKeybinding: true,
+            sticky,
+        });
+    }
+
+    openSticky(backward = false, monitor = null) {
+        this.open({
+            backward: Boolean(backward),
+            monitor,
+            fromKeybinding: false,
+            sticky: true,
         });
     }
 
@@ -460,7 +532,10 @@ export class AeroAltTabSwitcher {
 
         const backward = Boolean(options.backward);
         const fromKeybinding = Boolean(options.fromKeybinding);
-        this._modifierMask = fromKeybinding ? (options.modifierMask || Clutter.ModifierType.MOD1_MASK) : 0;
+        this._stickyMode = Boolean(options.sticky);
+        this._modifierMask = (!this._stickyMode && fromKeybinding)
+            ? (options.modifierMask || Clutter.ModifierType.MOD1_MASK)
+            : 0;
 
         // Initial Win7 Alt+Tab target selection:
         // - Multiple windows: index 1 (most recently used background window) or wrap on Shift+Alt+Tab
@@ -507,9 +582,19 @@ export class AeroAltTabSwitcher {
         });
 
         this._overlay.connect('button-press-event', (_actor, event) => {
-            const src = event.get_source();
+            // GNOME 49 / Clutter-17: event.get_source() returns null; use global.stage.get_event_actor(event)
+            const src = global.stage.get_event_actor?.(event) ?? event.get_source?.();
             if (this._panel && src && (src === this._panel || this._panel.contains(src)))
                 return Clutter.EVENT_PROPAGATE;
+            if (this._panel) {
+                try {
+                    const [ex, ey] = event.get_coords();
+                    const [px, py] = this._panel.get_transformed_position();
+                    const [pw, ph] = this._panel.get_transformed_size();
+                    if (ex >= px && ex <= px + pw && ey >= py && ey <= py + ph)
+                        return Clutter.EVENT_PROPAGATE;
+                } catch (_e) { /* ignore */ }
+            }
             this.close(false);
             return Clutter.EVENT_STOP;
         });
@@ -701,8 +786,8 @@ export class AeroAltTabSwitcher {
         }
 
         // Fast Alt+Tab tap: if the primary modifier was already released before modal grab completed,
-        // activate immediately without flashing the popup.
-        if (fromKeybinding && this._modifierMask) {
+        // activate immediately without flashing the popup (never auto-close in Ctrl+Alt+Tab sticky mode).
+        if (!this._stickyMode && fromKeybinding && this._modifierMask) {
             try {
                 const [, , curMods] = global.get_pointer();
                 if ((curMods & this._modifierMask) === 0) {
@@ -1015,7 +1100,7 @@ export class AeroAltTabSwitcher {
     }
 
     _onKeyRelease(event) {
-        if (!this._isOpen || !this._modifierMask)
+        if (!this._isOpen || this._stickyMode || !this._modifierMask)
             return Clutter.EVENT_PROPAGATE;
 
         const sym = event.get_key_symbol();
@@ -1051,6 +1136,7 @@ export class AeroAltTabSwitcher {
 
         const targetEntry = activateSelected ? this._entries[this._activeIndex] : null;
         this._modifierMask = 0;
+        this._stickyMode = false;
 
         if (this._grab) {
             try {
@@ -1127,6 +1213,7 @@ export class AeroAltTabSwitcher {
             this._closingOverlay = null;
         }
         this._restoreDefaultKeybindings();
+        this._restoreDefaultStickyKeybindings();
         this._restoreDefaultCycleKeybindings();
         for (const [obj, id] of this._signals) {
             try { obj.disconnect(id); } catch (_e) { /* ignore */ }

@@ -162,7 +162,7 @@ function extractExecTokens(execStr) {
     return [...out];
 }
 
-function deriveLabelFromUri(uri, fallbackTitle = '') {
+export function deriveLabelFromUri(uri, fallbackTitle = '') {
     const cleanTitle = typeof fallbackTitle === 'string' ? fallbackTitle.trim() : '';
     if (cleanTitle)
         return cleanTitle;
@@ -569,7 +569,7 @@ function matchRecentBookmarksForApp(bookmarks, app, excludeUris = new Set(), max
     return results;
 }
 
-function makeDocumentGIcon(iconName) {
+export function makeDocumentGIcon(iconName) {
     const safeName = typeof iconName === 'string' && iconName.trim() ? iconName.trim() : 'text-x-generic';
     try {
         if (typeof Gio.ThemedIcon.new_with_default_fallbacks === 'function')
@@ -580,7 +580,7 @@ function makeDocumentGIcon(iconName) {
     }
 }
 
-function openJumpListUri(uri, app = null) {
+export function openJumpListUri(uri, app = null) {
     if (!uri || typeof uri !== 'string')
         return false;
     try {
@@ -600,7 +600,7 @@ function openJumpListUri(uri, app = null) {
     return false;
 }
 
-function launchDesktopAction(app, appInfo, actionId) {
+export function launchDesktopAction(app, appInfo, actionId) {
     if (!actionId || typeof actionId !== 'string')
         return false;
     try {
@@ -824,6 +824,371 @@ function launchTaskbarProperties() {
     }
 }
 
+// Shared module-level XBEL cache + standalone Win32 Window System Menu state
+let _sharedSettings = null;
+let _sharedXbelCache = { loadedAtUs: 0, entries: [] };
+let _activeSysMenu = null;
+
+export function setJumpListSharedSettings(settings) {
+    if (settings)
+        _sharedSettings = settings;
+}
+
+export function getRecentlyUsedBookmarksCached(cacheObj = null) {
+    const cache = cacheObj || _sharedXbelCache;
+    const nowUs = GLib.get_monotonic_time();
+    if (cache && cache.loadedAtUs > 0 && (nowUs - cache.loadedAtUs) < XBEL_CACHE_TTL_US)
+        return cache.entries;
+
+    let entries = [];
+    try {
+        const xbelPath = getRecentlyUsedPath();
+        if (GLib.file_test(xbelPath, GLib.FileTest.IS_REGULAR)) {
+            const [ok, bytes] = GLib.file_get_contents(xbelPath);
+            if (ok && bytes) {
+                const xmlText = new TextDecoder('utf-8').decode(bytes);
+                entries = parseRecentlyUsedXbel(xmlText, MAX_XBEL_CACHED);
+            }
+        }
+    } catch (_e) {
+        entries = [];
+    }
+
+    cache.loadedAtUs = nowUs;
+    cache.entries = entries;
+    return entries;
+}
+
+export function pinAppJumpListItem(appId, item) {
+    if (!appId || !item?.uri)
+        return;
+    const pinsMap = loadJumpListPinsMap();
+    const existing = Array.isArray(pinsMap[appId]) ? pinsMap[appId] : [];
+    const next = [
+        {
+            uri: item.uri,
+            label: item.label || deriveLabelFromUri(item.uri),
+            icon: item.icon || inferIconFromExtension(item.uri),
+        },
+        ...existing.filter(e => e.uri !== item.uri),
+    ].slice(0, MAX_PINNED_ITEMS);
+    pinsMap[appId] = next;
+    saveJumpListPinsMap(pinsMap);
+}
+
+export function unpinAppJumpListItem(appId, uri) {
+    if (!appId || !uri)
+        return;
+    const pinsMap = loadJumpListPinsMap();
+    const existing = Array.isArray(pinsMap[appId]) ? pinsMap[appId] : [];
+    const next = existing.filter(e => e.uri !== uri);
+    if (next.length > 0)
+        pinsMap[appId] = next;
+    else
+        delete pinsMap[appId];
+    saveJumpListPinsMap(pinsMap);
+}
+
+/**
+ * Shared Jump List data collector for both Taskbar right-click Jump Lists and
+ * Start Menu inline right-pane Jump Lists (Pinned / Recent / Desktop Action Tasks).
+ */
+export function getAppJumpListData(app, cacheObj = null) {
+    if (!app)
+        return { appId: '', pinned: [], recent: [], tasks: [], hasAny: false };
+
+    const appId = app.get_id?.() || '';
+    const appInfo = app.get_app_info?.() || null;
+
+    const pinsMap = appId ? loadJumpListPinsMap() : {};
+    const pinned = appId && Array.isArray(pinsMap[appId])
+        ? pinsMap[appId].slice(0, MAX_VISIBLE_PINNED_ITEMS)
+        : [];
+    const pinnedUriSet = new Set(pinned.map(p => p.uri));
+
+    const recentBookmarks = getRecentlyUsedBookmarksCached(cacheObj);
+    const recent = matchRecentBookmarksForApp(
+        recentBookmarks,
+        app,
+        pinnedUriSet,
+        MAX_RECENT_ITEMS
+    );
+
+    const tasks = [];
+    try {
+        const actionIds = typeof appInfo?.list_actions === 'function' ? (appInfo.list_actions() || []) : [];
+        for (const actionId of actionIds) {
+            if (!actionId || typeof actionId !== 'string')
+                continue;
+            let actionLabel = '';
+            try {
+                actionLabel = appInfo.get_action_name?.(actionId) || '';
+            } catch (_e) {
+                actionLabel = '';
+            }
+            if (!actionLabel)
+                actionLabel = actionId.replace(/[-_]+/g, ' ');
+            tasks.push({ id: actionId, label: actionLabel });
+            if (tasks.length >= MAX_TASK_ITEMS)
+                break;
+        }
+    } catch (_e) {
+        // Ignore broken .desktop action tables
+    }
+
+    return {
+        appId,
+        pinned,
+        recent,
+        tasks,
+        hasAny: pinned.length > 0 || recent.length > 0 || tasks.length > 0,
+    };
+}
+
+export function isWindowSystemMenuOpen() {
+    return Boolean(_activeSysMenu && _activeSysMenu.root && !_activeSysMenu.root.is_finalized?.());
+}
+
+export function closeWindowSystemMenu() {
+    if (!_activeSysMenu)
+        return;
+    const state = _activeSysMenu;
+    _activeSysMenu = null;
+    try {
+        state.disconnectEscape?.();
+    } catch (_e) { /* ignore */ }
+    try {
+        state.disconnectMonitors?.();
+    } catch (_e) { /* ignore */ }
+    try {
+        if (state.root && !state.root.is_finalized?.())
+            state.root.destroy();
+    } catch (_e) { /* ignore */ }
+    try {
+        if (state.overlay && !state.overlay.is_finalized?.())
+            state.overlay.destroy();
+    } catch (_e) { /* ignore */ }
+    try {
+        state.onClose?.();
+    } catch (_e) { /* ignore */ }
+}
+
+function _maximizeWindowSafe(win) {
+    if (!win)
+        return;
+    try {
+        if (win.minimized && typeof win.unminimize === 'function')
+            win.unminimize();
+    } catch (_e) { /* ignore */ }
+    try {
+        if (typeof win.set_maximize_flags === 'function')
+            win.set_maximize_flags(Meta.MaximizeFlags.BOTH);
+        else if (typeof win.maximize === 'function')
+            win.maximize(Meta.MaximizeFlags.BOTH);
+    } catch (_e) {
+        try { win.maximize?.(Meta.MaximizeFlags.BOTH); } catch (_e2) { /* ignore */ }
+    }
+}
+
+function _beginWindowKeyboardGrab(win, grabOp) {
+    if (!win)
+        return;
+    try {
+        if (win.minimized && typeof win.unminimize === 'function')
+            win.unminimize();
+        Main.activateWindow(win);
+    } catch (_e) { /* ignore */ }
+    const ts = global.get_current_time?.() ?? 0;
+    try {
+        if (typeof win.begin_grab_op === 'function') {
+            win.begin_grab_op(grabOp, true, ts);
+            return;
+        }
+    } catch (_e) { /* try display API */ }
+    try {
+        if (typeof global.display?.begin_grab_op === 'function')
+            global.display.begin_grab_op(win, grabOp, false, ts);
+    } catch (_e) {
+        // Compositor rejected grab op
+    }
+}
+
+/**
+ * Shared classic Win32 Window System Menu (`Restore / Move / Size / Minimize / Maximize / Close`)
+ * used by Taskbar `Shift+Right-Click` and Aero Peek thumbnail right-click.
+ */
+export function openWindowSystemMenu(win, x, y, settings = null, options = {}) {
+    closeWindowSystemMenu();
+    if (!win || win.is_destroyed?.())
+        return false;
+
+    const effSettings = settings || _sharedSettings;
+    const lang = effSettings ? getThemeLang(effSettings) : 'en';
+    const tr = (key, vars = null) => t(lang, key, vars);
+
+    const ptX = Number.isFinite(Number(x)) ? Math.round(Number(x)) : 0;
+    const ptY = Number.isFinite(Number(y)) ? Math.round(Number(y)) : 0;
+    const monitor = getMonitorAtPoint(ptX, ptY) || Main.layoutManager?.primaryMonitor || null;
+    if (!monitor)
+        return false;
+
+    const isMinimized = Boolean(win.minimized);
+    const isMaximized = Boolean(
+        (win.maximized_horizontally && win.maximized_vertically) ||
+        (typeof win.is_maximized === 'function' && win.is_maximized()) ||
+        (typeof win.get_maximized === 'function' && win.get_maximized() === Meta.MaximizeFlags.BOTH)
+    );
+    const canRestore = isMinimized || isMaximized;
+    const canMove = !isMinimized && !isMaximized && (typeof win.allows_move === 'function' ? Boolean(win.allows_move()) : true);
+    const canSize = !isMinimized && !isMaximized && (typeof win.allows_resize === 'function' ? Boolean(win.allows_resize()) : true);
+    const canMinimize = !isMinimized && (typeof win.can_minimize === 'function' ? Boolean(win.can_minimize()) : true);
+    const canMaximize = !isMaximized && (typeof win.can_maximize === 'function' ? Boolean(win.can_maximize()) : true);
+    const canClose = typeof win.can_close === 'function' ? Boolean(win.can_close()) : true;
+
+    const overlay = effSettings
+        ? createFlyoutOverlay(monitor, effSettings, () => closeWindowSystemMenu())
+        : new St.Widget({
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+        });
+    if (!effSettings) {
+        overlay.connect('button-press-event', () => {
+            closeWindowSystemMenu();
+            return Clutter.EVENT_STOP;
+        });
+    }
+    Main.uiGroup.add_child(overlay);
+    const disconnectEscape = connectStageEscapeDismiss(() => closeWindowSystemMenu());
+    const disconnectMonitors = connectMonitorsChangedAutoClose(() => closeWindowSystemMenu());
+
+    const root = new St.Widget({
+        style_class: 'aero7-quick-popup-root aero7-sysmenu-root',
+        layout_manager: new Clutter.BinLayout(),
+        reactive: true,
+    });
+    const glass = effSettings
+        ? createFlyoutGlassBackdrop(effSettings, {
+            opacityBoost: 0.10,
+            maxOpacity: 0.82,
+            brightness: 1.0,
+            glossSplit: 0.30,
+            rimStrength: 0.80,
+            radius: 6.0,
+        })
+        : null;
+    if (glass?.actor)
+        root.add_child(glass.actor);
+
+    const body = new St.BoxLayout({
+        style_class: 'aero7-jumplist-card aero7-sysmenu-card',
+        orientation: Clutter.Orientation.VERTICAL,
+        width: 204,
+    });
+
+    const addItem = (labelText, iconName, enabled, onClick, isBold = false, shortcutText = '') => {
+        const rowBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 8px;',
+        });
+        rowBox.add_child(new St.Icon({
+            icon_name: iconName,
+            icon_size: 14,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: enabled ? 'color: #203245;' : 'color: rgba(64, 78, 94, 0.45);',
+        }));
+        const lbl = new St.Label({
+            text: labelText,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: isBold ? 'font-weight: 700;' : '',
+        });
+        rowBox.add_child(lbl);
+        if (shortcutText) {
+            rowBox.add_child(new St.Label({
+                text: shortcutText,
+                x_align: Clutter.ActorAlign.END,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'color: rgba(45, 62, 82, 0.72);',
+            }));
+        }
+
+        const btn = new St.Button({
+            style_class: enabled ? 'aero7-jumplist-item aero7-sysmenu-item' : 'aero7-jumplist-item aero7-sysmenu-item aero7-sysmenu-disabled',
+            x_expand: true,
+            reactive: enabled,
+            can_focus: enabled,
+            child: rowBox,
+        });
+        if (!enabled)
+            btn.opacity = 135;
+        else {
+            btn.connect('clicked', () => {
+                closeWindowSystemMenu();
+                try {
+                    onClick();
+                } catch (_err) {
+                    // Window may have been closed concurrently
+                }
+            });
+        }
+        body.add_child(btn);
+    };
+
+    addItem(tr('sysmenu.restore'), 'window-restore-symbolic', canRestore, () => {
+        if (win.minimized && typeof win.unminimize === 'function')
+            win.unminimize();
+        if (isMaximized)
+            unmaximizeWindowSafe(win);
+        Main.activateWindow(win);
+    });
+    addItem(tr('sysmenu.move'), 'transform-move-symbolic', canMove, () => {
+        _beginWindowKeyboardGrab(win, Meta.GrabOp.KEYBOARD_MOVING);
+    });
+    addItem(tr('sysmenu.size'), 'view-fullscreen-symbolic', canSize, () => {
+        _beginWindowKeyboardGrab(win, Meta.GrabOp.KEYBOARD_RESIZING_UNKNOWN);
+    });
+    addItem(tr('sysmenu.minimize'), 'window-minimize-symbolic', canMinimize, () => {
+        win.minimize?.();
+    });
+    addItem(tr('sysmenu.maximize'), 'window-maximize-symbolic', canMaximize, () => {
+        _maximizeWindowSafe(win);
+        Main.activateWindow(win);
+    });
+
+    body.add_child(new St.Widget({ style_class: 'aero7-start-left-sep', x_expand: true }));
+
+    addItem(tr('sysmenu.close'), 'window-close-symbolic', canClose, () => {
+        win.delete?.(global.get_current_time?.() ?? 0);
+    }, true, 'Alt+F4');
+
+    root.add_child(body);
+    Main.uiGroup.add_child(root);
+
+    const [, natW] = root.get_preferred_width(-1);
+    const [, natH] = root.get_preferred_height(-1);
+    const w = Math.max(1, Math.round(natW));
+    const h = Math.max(1, Math.round(natH));
+    const clamped = clampRectToMonitor(ptX, ptY - h, w, h, monitor, { top: 4, right: 4, bottom: 4, left: 4 }, 4);
+    if (glass?.actor)
+        glass.actor.set_size(clamped.width, clamped.height);
+    root.set_position(clamped.x, clamped.y);
+
+    _activeSysMenu = {
+        root,
+        overlay,
+        disconnectEscape,
+        disconnectMonitors,
+        onClose: typeof options?.onClose === 'function' ? options.onClose : null,
+    };
+    return true;
+}
+
 /**
  * Pin or unpin an app on the taskbar silently via GNOME's `favorite-apps` GSettings key,
  * matching Windows 7 behavior without triggering GNOME Shell's top-of-screen
@@ -878,6 +1243,7 @@ export function setAppPinnedSilently(appId, pinned) {
 export class AeroTaskbarMenuHost {
     constructor(settings, callbacks = {}) {
         this._settings = settings;
+        setJumpListSharedSettings(settings);
         this._onBeforeOpen = typeof callbacks.onBeforeOpen === 'function' ? callbacks.onBeforeOpen : null;
         this._getCombineMode = typeof callbacks.getCombineMode === 'function'
             ? callbacks.getCombineMode
@@ -905,7 +1271,15 @@ export class AeroTaskbarMenuHost {
     }
 
     get isOpen() {
-        return Boolean(this._root);
+        return Boolean(this._root) || isWindowSystemMenuOpen();
+    }
+
+    openWindowSystemMenu(win, x, y) {
+        if (this._destroyed || !win)
+            return false;
+        this._onBeforeOpen?.();
+        this.close();
+        return openWindowSystemMenu(win, x, y, this._settings);
     }
 
     _t(key, vars = null) {
@@ -1486,6 +1860,7 @@ export class AeroTaskbarMenuHost {
     }
 
     close() {
+        closeWindowSystemMenu();
         this._kind = null;
         this._glassBackdrop = null;
         if (this._disconnectEscape) {

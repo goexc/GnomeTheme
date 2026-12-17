@@ -20,6 +20,14 @@ import {
 } from './displayMetrics.js';
 import { createClonedWindowStack, createGlassBackdrop } from './glassShader.js';
 import { AeroMprisThumbnailController } from './shared/mprisThumbnailBar.js';
+import {
+    closeWindowSystemMenu,
+    openWindowSystemMenu,
+    setJumpListSharedSettings,
+} from './shared/taskbarJumpList.js';
+
+const WIN7_PEEK_DWELL_MS = 480;
+const WIN7_PEEK_LEAVE_GRACE_MS = 180;
 
 export function computeMaxThumbnailCards(monW) {
     const w = Number.isFinite(Number(monW)) && Number(monW) > 0 ? Number(monW) : 1920;
@@ -154,6 +162,7 @@ export function drawPeekCloseButton(cr, w, h, { hovered = false, pressed = false
 export class AeroPeekManager {
     constructor(settings) {
         this._settings = settings;
+        setJumpListSharedSettings(settings);
         this._popup = null;
         this._popupRow = null;
         this._glassBackdrop = null;
@@ -161,10 +170,15 @@ export class AeroPeekManager {
         this._popupVisible = false;
         this._hideTimeoutId = 0;
         this._peekTimeoutId = 0;
+        this._peekLeaveTimeoutId = 0;
+        this._hoveredPeekCard = null;
         this._isPeeking = false;
         this._desktopPeekActive = false;
         this._peekTargetWindow = null;
         this._wireframeLayer = null;
+        this._targetPeekOverlay = null;
+        this._targetPeekClones = [];
+        this._targetPeekGuards = [];
         this._minimizedPreviewFrame = null;
         this._minimizedPreviewClone = null;
         this._minimizedPreviewGuards = [];
@@ -178,6 +192,8 @@ export class AeroPeekManager {
         this._currentMetricsSignature = null;
         this._currentWindowCount = 0;
         this._currentListMode = false;
+        this._keyboardItems = [];
+        this._keyboardSelectedIdx = -1;
         this._cloneGuards = [];
         this._mpris = new AeroMprisThumbnailController();
         try {
@@ -421,6 +437,10 @@ export class AeroPeekManager {
 
     _clearPopupCards() {
         this._clearCloneGuards();
+        this._hoveredPeekCard = null;
+        this._cancelPeekLeaveTimer();
+        this._keyboardItems = [];
+        this._keyboardSelectedIdx = -1;
         if (this._popupRow && !this._popupRow.is_finalized?.()) {
             try {
                 this._popupRow.destroy_all_children();
@@ -428,6 +448,59 @@ export class AeroPeekManager {
                 // Ignore
             }
         }
+    }
+
+    getKeyboardItemCount() {
+        return this._keyboardItems.length;
+    }
+
+    getKeyboardSelectedIndex() {
+        return this._keyboardSelectedIdx;
+    }
+
+    selectKeyboardItem(index) {
+        if (!this._popupVisible || this._keyboardItems.length === 0)
+            return null;
+        const count = this._keyboardItems.length;
+        const nextIdx = ((index % count) + count) % count;
+        if (this._keyboardSelectedIdx >= 0 && this._keyboardSelectedIdx < count) {
+            const prev = this._keyboardItems[this._keyboardSelectedIdx];
+            try {
+                prev?.actor?.remove_style_pseudo_class?.('hover');
+                prev?.actor?.remove_style_class_name?.('aero7-peek-card-kbd-focus');
+            } catch (_e) { /* ignore */ }
+        }
+        this._keyboardSelectedIdx = nextIdx;
+        const cur = this._keyboardItems[nextIdx];
+        if (cur?.actor && !cur.actor.is_finalized?.()) {
+            try {
+                cur.actor.add_style_pseudo_class?.('hover');
+                cur.actor.add_style_class_name?.('aero7-peek-card-kbd-focus');
+            } catch (_e) { /* ignore */ }
+        }
+        if (cur?.win)
+            this.startAeroPeek(cur.win);
+        return cur?.win || null;
+    }
+
+    moveKeyboardSelection(delta) {
+        if (!this._popupVisible || this._keyboardItems.length === 0)
+            return null;
+        if (this._keyboardSelectedIdx < 0)
+            return this.selectKeyboardItem(delta < 0 ? this._keyboardItems.length - 1 : 0);
+        return this.selectKeyboardItem(this._keyboardSelectedIdx + delta);
+    }
+
+    activateKeyboardSelected() {
+        if (!this._popupVisible || this._keyboardItems.length === 0)
+            return false;
+        const idx = this._keyboardSelectedIdx >= 0 ? this._keyboardSelectedIdx : 0;
+        const item = this._keyboardItems[idx];
+        if (!item?.win)
+            return false;
+        this.hideThumbnailsImmediate();
+        Main.activateWindow(item.win);
+        return true;
     }
 
     notifyTriggerLeave() {
@@ -591,12 +664,17 @@ export class AeroPeekManager {
         } catch (_e) { /* ignore */ }
 
         row.connect('enter-event', () => {
+            this._hoveredPeekCard = row;
+            this._cancelPeekLeaveTimer();
             this._scheduleAeroPeek(win);
             return Clutter.EVENT_PROPAGATE;
         });
 
         row.connect('leave-event', () => {
+            if (this._hoveredPeekCard === row)
+                this._hoveredPeekCard = null;
             this._cancelPeekTimer();
+            this._schedulePeekLeaveEnd();
             return Clutter.EVENT_PROPAGATE;
         });
 
@@ -624,6 +702,16 @@ export class AeroPeekManager {
                 this.hideThumbnailsImmediate();
             });
             row.add_action(midClick);
+
+            const rightClick = new Clutter.ClickGesture({
+                required_button: Clutter.BUTTON_SECONDARY,
+            });
+            rightClick.connect('recognize', () => {
+                const [px, py] = global.get_pointer();
+                this.hideThumbnailsImmediate(true);
+                openWindowSystemMenu(win, px, py, this._settings);
+            });
+            row.add_action(rightClick);
         } else {
             row.connect('button-press-event', (_actor, event) => {
                 const src = global.stage?.get_event_actor?.(event) ?? event.get_source?.();
@@ -644,10 +732,17 @@ export class AeroPeekManager {
                     this.hideThumbnailsImmediate();
                     return Clutter.EVENT_STOP;
                 }
+                if (event.get_button() === 3) {
+                    const [px, py] = event.get_coords();
+                    this.hideThumbnailsImmediate(true);
+                    openWindowSystemMenu(win, px, py, this._settings);
+                    return Clutter.EVENT_STOP;
+                }
                 return Clutter.EVENT_PROPAGATE;
             });
         }
 
+        this._keyboardItems.push({ actor: row, win });
         return row;
     }
 
@@ -816,12 +911,17 @@ export class AeroPeekManager {
         };
 
         card.connect('enter-event', () => {
+            this._hoveredPeekCard = card;
+            this._cancelPeekLeaveTimer();
             this._scheduleAeroPeek(win);
             return Clutter.EVENT_PROPAGATE;
         });
 
         card.connect('leave-event', () => {
+            if (this._hoveredPeekCard === card)
+                this._hoveredPeekCard = null;
             this._cancelPeekTimer();
+            this._schedulePeekLeaveEnd();
             return Clutter.EVENT_PROPAGATE;
         });
 
@@ -855,6 +955,18 @@ export class AeroPeekManager {
                 this.hideThumbnailsImmediate();
             });
             card.add_action(midClick);
+
+            const rightClick = new Clutter.ClickGesture({
+                required_button: Clutter.BUTTON_SECONDARY,
+            });
+            rightClick.connect('recognize', () => {
+                if (isMprisInteracting())
+                    return;
+                const [px, py] = global.get_pointer();
+                this.hideThumbnailsImmediate(true);
+                openWindowSystemMenu(win, px, py, this._settings);
+            });
+            card.add_action(rightClick);
         } else {
             // GNOME Shell 47-48 fallback (pre-ClickGesture Clutter)
             card.connect('button-press-event', (_actor, event) => {
@@ -878,10 +990,17 @@ export class AeroPeekManager {
                     this.hideThumbnailsImmediate();
                     return Clutter.EVENT_STOP;
                 }
+                if (event.get_button() === 3) {
+                    const [px, py] = event.get_coords();
+                    this.hideThumbnailsImmediate(true);
+                    openWindowSystemMenu(win, px, py, this._settings);
+                    return Clutter.EVENT_STOP;
+                }
                 return Clutter.EVENT_PROPAGATE;
             });
         }
 
+        this._keyboardItems.push({ actor: card, win });
         return card;
     }
 
@@ -968,6 +1087,141 @@ export class AeroPeekManager {
         if (wantActive)
             return this.startDesktopPeek();
         return this.endDesktopPeek();
+    }
+
+    _destroyTargetWindowPeekOverlay() {
+        for (const [obj, id] of this._targetPeekGuards) {
+            try { obj?.disconnect?.(id); } catch (_e) { /* ignore */ }
+        }
+        this._targetPeekGuards = [];
+
+        for (const clone of this._targetPeekClones) {
+            try {
+                if (clone && !clone.is_finalized?.())
+                    clone.source = null;
+            } catch (_e) { /* ignore */ }
+        }
+        this._targetPeekClones = [];
+
+        if (this._targetPeekOverlay) {
+            try {
+                if (!this._targetPeekOverlay.is_finalized?.()) {
+                    this._targetPeekOverlay.remove_all_transitions();
+                    this._targetPeekOverlay.destroy();
+                }
+            } catch (_e) { /* ignore */ }
+            this._targetPeekOverlay = null;
+        }
+    }
+
+    /**
+     * Render a live Clutter.Clone of the non-minimized peeked `targetWindow` (plus its
+     * live Aero glass backing if present, or createClonedWindowStack fallback) strictly
+     * ABOVE `_wireframeLayer` and BELOW `_popup`/taskbar so wireframes never occlude it.
+     */
+    _showTargetWindowPeekOverlay(targetWindow) {
+        this._destroyTargetWindowPeekOverlay();
+        if (!targetWindow || targetWindow.minimized || !this._wireframeLayer || this._wireframeLayer.is_finalized?.())
+            return;
+
+        let winActor = null;
+        try {
+            winActor = targetWindow.get_compositor_private?.();
+        } catch (_e) {
+            winActor = null;
+        }
+        if (!winActor || winActor.is_finalized?.())
+            return;
+
+        let [ax, ay] = [0, 0];
+        let [aw, ah] = [0, 0];
+        try {
+            [ax, ay] = winActor.get_transformed_position();
+            [aw, ah] = winActor.get_size();
+        } catch (_e) {
+            const rect = targetWindow.get_frame_rect?.();
+            if (rect) {
+                ax = rect.x;
+                ay = rect.y;
+                aw = rect.width;
+                ah = rect.height;
+            }
+        }
+        if (aw <= 0 || ah <= 0)
+            return;
+
+        const overlay = new St.Widget({
+            style_class: 'aero7-peek-target-overlay',
+            layout_manager: new Clutter.FixedLayout(),
+            reactive: false,
+        });
+
+        let glassSibling = null;
+        try {
+            const prev = winActor.get_previous_sibling?.();
+            if (prev && !prev.is_finalized?.() && prev.visible && prev.has_style_class_name?.('aero7-win-glass-backdrop'))
+                glassSibling = prev;
+        } catch (_e) {
+            glassSibling = null;
+        }
+
+        if (glassSibling) {
+            try {
+                const [gx, gy] = glassSibling.get_transformed_position();
+                const [gw, gh] = glassSibling.get_size();
+                if (gw > 0 && gh > 0) {
+                    const glassClone = new Clutter.Clone({
+                        source: glassSibling,
+                        x: Math.round(gx),
+                        y: Math.round(gy),
+                        width: Math.round(gw),
+                        height: Math.round(gh),
+                    });
+                    overlay.add_child(glassClone);
+                    this._targetPeekClones.push(glassClone);
+                }
+            } catch (_e) { /* fallback cleanly to window clone */ }
+
+            const winClone = new Clutter.Clone({
+                source: winActor,
+                x: Math.round(ax),
+                y: Math.round(ay),
+                width: Math.round(aw),
+                height: Math.round(ah),
+            });
+            overlay.add_child(winClone);
+            this._targetPeekClones.push(winClone);
+        } else {
+            const stacked = createClonedWindowStack(
+                targetWindow,
+                winActor,
+                Math.round(aw),
+                Math.round(ah),
+                this._settings
+            );
+            stacked.actor.set_position(Math.round(ax), Math.round(ay));
+            overlay.add_child(stacked.actor);
+            if (stacked.clone)
+                this._targetPeekClones.push(stacked.clone);
+        }
+
+        const onSourceGone = () => this._destroyTargetWindowPeekOverlay();
+        try {
+            const id1 = targetWindow.connect('unmanaged', onSourceGone);
+            if (id1)
+                this._targetPeekGuards.push([targetWindow, id1]);
+        } catch (_e) { /* ignore */ }
+        try {
+            const id2 = winActor.connect('destroy', onSourceGone);
+            if (id2)
+                this._targetPeekGuards.push([winActor, id2]);
+        } catch (_e) { /* ignore */ }
+
+        this._targetPeekOverlay = overlay;
+        if (this._wireframeLayer.get_parent?.() === Main.uiGroup)
+            Main.uiGroup.insert_child_above(overlay, this._wireframeLayer);
+        else
+            Main.uiGroup.add_child(overlay);
     }
 
     _destroyMinimizedPreview() {
@@ -1228,7 +1482,9 @@ export class AeroPeekManager {
 
         const preserveDesktopFlag = this._desktopPeekActive && targetWindow === null;
         const wasPeeking = this._isPeeking;
+        this._cancelPeekLeaveTimer();
         this._destroyMinimizedPreview();
+        this._destroyTargetWindowPeekOverlay();
         this._isPeeking = true;
         this._desktopPeekActive = preserveDesktopFlag;
         this._peekTargetWindow = targetWindow;
@@ -1275,19 +1531,28 @@ export class AeroPeekManager {
                 this._hideWindowActorForPeek(actor, win);
         }
 
-        // DWM-06: If peeking a minimized window, overlay a live frosted-frame clone above wireframes
+        // DWM-06: Render live target window clone (with glass backing) strictly ABOVE _wireframeLayer
+        // so non-minimized peeked windows are never occluded by wireframes of overlapping windows.
         if (targetWindow && targetWindow.minimized) {
             try {
                 this._showMinimizedWindowPreview(targetWindow);
             } catch (_e) {
                 this._destroyMinimizedPreview();
             }
+        } else if (targetWindow && !targetWindow.minimized) {
+            try {
+                this._showTargetWindowPeekOverlay(targetWindow);
+            } catch (_e) {
+                this._destroyTargetWindowPeekOverlay();
+            }
         }
     }
 
     endAeroPeek(immediate = false) {
         this._cancelPeekTimer();
+        this._cancelPeekLeaveTimer();
         this._destroyMinimizedPreview();
+        this._destroyTargetWindowPeekOverlay();
         this._desktopPeekActive = false;
         if (!this._isPeeking)
             return;
@@ -1308,7 +1573,8 @@ export class AeroPeekManager {
 
     _scheduleAeroPeek(win) {
         this._cancelPeekTimer();
-        this._peekTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 260, () => {
+        this._cancelPeekLeaveTimer();
+        this._peekTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WIN7_PEEK_DWELL_MS, () => {
             this._peekTimeoutId = 0;
             this.startAeroPeek(win);
             return GLib.SOURCE_REMOVE;
@@ -1319,6 +1585,23 @@ export class AeroPeekManager {
         if (this._peekTimeoutId) {
             GLib.Source.remove(this._peekTimeoutId);
             this._peekTimeoutId = 0;
+        }
+    }
+
+    _schedulePeekLeaveEnd() {
+        this._cancelPeekLeaveTimer();
+        this._peekLeaveTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WIN7_PEEK_LEAVE_GRACE_MS, () => {
+            this._peekLeaveTimeoutId = 0;
+            if (!this._hoveredPeekCard && !this._desktopPeekActive)
+                this.endAeroPeek();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelPeekLeaveTimer() {
+        if (this._peekLeaveTimeoutId) {
+            GLib.Source.remove(this._peekLeaveTimeoutId);
+            this._peekLeaveTimeoutId = 0;
         }
     }
 
@@ -1396,8 +1679,11 @@ export class AeroPeekManager {
     }
 
     destroy() {
+        closeWindowSystemMenu();
         this._cancelHideTimer();
+        this._cancelPeekLeaveTimer();
         this._destroyMinimizedPreview();
+        this._destroyTargetWindowPeekOverlay();
         this.endAeroPeek(true);
         this._hoveringPopup = false;
         this._hoveringTrigger = false;

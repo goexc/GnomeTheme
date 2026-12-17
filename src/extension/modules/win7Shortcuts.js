@@ -165,9 +165,12 @@ export class AeroWin7Shortcuts {
                 this._callbacks.triggerAeroHome?.(global.display?.focus_window || null);
         });
 
-        this._syncKeybinding('taskbar-cycle-shortcut', win7On, Meta.KeyBindingFlags.NONE, () => {
-            if (!this._destroyed && this._isWin7ShortcutsEnabled())
-                this._callbacks.cycleTaskbarPreview?.();
+        this._syncKeybinding('taskbar-cycle-shortcut', win7On, Meta.KeyBindingFlags.NONE, (...args) => {
+            if (!this._destroyed && this._isWin7ShortcutsEnabled()) {
+                const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                const backward = Boolean(binding?.is_reversed?.());
+                this._callbacks.cycleTaskbarPreview?.(backward);
+            }
         });
 
         this._syncKeybinding('tray-focus-shortcut', win7On, noRepeat, () => {

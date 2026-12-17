@@ -33,7 +33,36 @@ export function rgbToCss(rgb, alpha = 1.0) {
  * while non-Sky themes (Ruby, Emerald, Frost, Graphite, etc.) retain pure user chroma
  * with zero hardcoded sky-blue contamination.
  */
-export function computeWin7GlassBalances(tintHex, opacity = 0.34, transparent = true, isWindow = false) {
+export function computeWin7AfterglowColor(chromaOrHex, afterglowHex = null) {
+    if (afterglowHex && typeof afterglowHex === 'string') {
+        const clean = afterglowHex.replace('#', '').trim();
+        if (/^[0-9a-fA-F]{6}$/.test(clean))
+            return hexToRgbNormalized(afterglowHex);
+    }
+
+    const base = Array.isArray(chromaOrHex) && chromaOrHex.length >= 3
+        ? [Number(chromaOrHex[0]) || 0, Number(chromaOrHex[1]) || 0, Number(chromaOrHex[2]) || 0]
+        : hexToRgbNormalized(chromaOrHex);
+
+    const maxC = Math.max(base[0], base[1], base[2]);
+    const minC = Math.min(base[0], base[1], base[2]);
+    const spread = maxC - minC;
+    if (spread < 0.04) {
+        // Neutral/achromatic themes (Frost/Graphite): preserve clean luminous neutrality
+        const lift = Math.min(1.0, maxC * 1.06 + 0.04);
+        return [lift, lift, lift];
+    }
+
+    // Win7 uDWM saturation-boosted luminous afterglow (decoupled from base ColorizationColor)
+    const luma = base[0] * 0.299 + base[1] * 0.587 + base[2] * 0.114;
+    const satBoost = 1.24;
+    const r = Math.min(1.0, Math.max(0.0, luma + (base[0] - luma) * satBoost + 0.03));
+    const g = Math.min(1.0, Math.max(0.0, luma + (base[1] - luma) * satBoost + 0.03));
+    const b = Math.min(1.0, Math.max(0.0, luma + (base[2] - luma) * satBoost + 0.03));
+    return [r, g, b];
+}
+
+export function computeWin7GlassBalances(tintHex, opacity = 0.34, transparent = true, isWindow = false, afterglowHex = null) {
     const normHex = String(tintHex || '#246BB2').trim().toUpperCase();
     let chroma;
     if (normHex === '#3360C8' || normHex === '#74B8FC' || normHex === '#246BB2') {
@@ -58,9 +87,12 @@ export function computeWin7GlassBalances(tintHex, opacity = 0.34, transparent = 
         }
     }
 
+    const afterglow = computeWin7AfterglowColor(chroma, afterglowHex);
+
     if (!transparent) {
         return {
             chroma,
+            afterglow,
             blurBal: 0.06,
             afterBal: 0.14,
             colorBal: 0.74,
@@ -93,7 +125,7 @@ export function computeWin7GlassBalances(tintHex, opacity = 0.34, transparent = 
         colorBal = 0.075 + (0.64 - 0.075) * u;
     }
 
-    return { chroma, blurBal, afterBal, colorBal };
+    return { chroma, afterglow, blurBal, afterBal, colorBal };
 }
 
 // Pre-allocated reusable GObject.Value containers to eliminate per-frame GJS->C GC pressure
@@ -113,6 +145,9 @@ const AERO_GLASS_FRAGMENT_SHADER = `
     uniform float u_tint_r;
     uniform float u_tint_g;
     uniform float u_tint_b;
+    uniform float u_after_r;
+    uniform float u_after_g;
+    uniform float u_after_b;
     uniform float u_blur_bal;
     uniform float u_after_bal;
     uniform float u_color_bal;
@@ -182,19 +217,20 @@ const AERO_GLASS_FRAGMENT_SHADER = `
             : vec3(0.32);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
         vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
+        vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
 
         if (u_taskbar > 0.5) {
-            // 4-Parameter Win7 SP1 DWM Physical Glass Superbar:
-            //   I_active = B * blurBal + (luma(B) * chroma) * afterBal + chroma * colorBal + ambient
+            // 4-Parameter Win7 SP1 DWM Physical Glass Superbar (decoupled Colorization & Afterglow):
+            //   I_active = B * blurBal + (luma(B) * afterglow) * afterBal + chroma * colorBal + ambient
             vec3 rgb = blurredBg * (u_blur_bal * 1.02)
-                     + (luma * chroma) * (u_after_bal * 0.85)
+                     + (luma * afterglow) * (u_after_bal * 0.85)
                      + chroma * (u_color_bal * 1.15)
                      + vec3(0.020, 0.024, 0.030);
 
             // Win7 maximized-window dark-glass Superbar transition
             if (u_maximized > 0.5) {
                 vec3 maxBar = blurredBg * (u_blur_bal * 0.45)
-                            + (luma * chroma) * (u_after_bal * 0.35)
+                            + (luma * afterglow) * (u_after_bal * 0.35)
                             + chroma * (u_color_bal * 1.20 + 0.10)
                             + vec3(0.014, 0.018, 0.024);
                 rgb = mix(rgb, maxBar, 0.68);
@@ -243,7 +279,7 @@ const AERO_GLASS_FRAGMENT_SHADER = `
             }
 
             vec3 rgb = blurredBg * effBlurBal
-                     + (luma * chroma) * effAfterBal
+                     + (luma * afterglow) * effAfterBal
                      + chroma * effColorBal
                      + vec3(0.032, 0.035, 0.038);
 
@@ -285,6 +321,9 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
     uniform float u_tint_r;
     uniform float u_tint_g;
     uniform float u_tint_b;
+    uniform float u_after_r;
+    uniform float u_after_g;
+    uniform float u_after_b;
     uniform float u_blur_bal;
     uniform float u_after_bal;
     uniform float u_color_bal;
@@ -336,23 +375,29 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
             : vec3(0.36);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
         vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
+        vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
 
-        // 4-Parameter Win7 SP1 DWM Physical Glass Compositing:
-        //   I_active = B * blurBal + (luma(B) * chroma) * afterBal + chroma * colorBal + ambient
+        // 4-Parameter Win7 SP1 DWM Physical Glass Compositing (decoupled Colorization & Afterglow):
+        //   I_active = B * blurBal + (luma(B) * afterglow) * afterBal + chroma * colorBal + ambient
         vec3 rgbActive = blurredBg * u_blur_bal
-                       + (luma * chroma) * u_after_bal
+                       + (luma * afterglow) * u_after_bal
                        + chroma * u_color_bal
                        + vec3(0.039, 0.041, 0.040);
 
-        // Calibrated Win7 SP1 Backdrop (unfocused) crystal pale frost glass:
-        // Transmission (0.935, 0.927, 0.915), Black -> (0.0456, 0.0534, 0.0651)
-        vec3 rgbBackdrop = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+        // Calibrated Win7 SP1 Backdrop (unfocused) glass with attenuated user chroma + afterglow (~0.35x):
+        // Base pale frost transmission (0.935, 0.927, 0.915) + ambient (0.0456, 0.0534, 0.0651),
+        // modulated by ~0.35x active ColorBalance & AfterglowBalance so inactive windows keep user glass hue.
+        vec3 backdropFrost = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+        float backdropAtten = 0.35;
+        vec3 rgbBackdrop = backdropFrost * clamp(1.0 - (u_color_bal + u_after_bal * 0.35) * backdropAtten, 0.68, 0.96)
+                         + (luma * afterglow) * (u_after_bal * backdropAtten)
+                         + chroma * (u_color_bal * backdropAtten);
         vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
 
         // Win7 Maximized Window Dark-Glass Shift
         if (u_maximized > 0.5) {
             vec3 darkGlass = blurredBg * (u_blur_bal * 0.50)
-                           + (luma * chroma) * (u_after_bal * 0.42)
+                           + (luma * afterglow) * (u_after_bal * 0.42)
                            + chroma * (u_color_bal * 1.45 + 0.14)
                            + vec3(0.020, 0.024, 0.030);
             rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
@@ -440,10 +485,12 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         super._init({ shader_type: fragType });
 
         this._tintHex = params.tintHex || '#246BB2';
+        this._afterglowHex = params.afterglowHex || null;
         this._opacity = params.opacity ?? 0.34;
         this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
-        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false);
+        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false, this._afterglowHex);
         this._tint = initBal.chroma;
+        this._afterglow = initBal.afterglow;
         this._blurBal = initBal.blurBal;
         this._afterBal = initBal.afterBal;
         this._colorBal = initBal.colorBal;
@@ -534,11 +581,16 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         this.queue_repaint();
     }
 
-    updateParams({ tintHex, opacity, streakIntensity, maximized, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode, verticalFade }) {
+    updateParams({ tintHex, afterglowHex, opacity, streakIntensity, maximized, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode, verticalFade }) {
         let changed = false;
         let opticsDirty = false;
         if (tintHex !== undefined && tintHex !== this._tintHex) {
             this._tintHex = tintHex;
+            opticsDirty = true;
+            changed = true;
+        }
+        if (afterglowHex !== undefined && afterglowHex !== this._afterglowHex) {
+            this._afterglowHex = afterglowHex || null;
             opticsDirty = true;
             changed = true;
         }
@@ -602,8 +654,9 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             }
         }
         if (opticsDirty) {
-            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false);
+            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false, this._afterglowHex);
             this._tint = bal.chroma;
+            this._afterglow = bal.afterglow;
             this._blurBal = bal.blurBal;
             this._afterBal = bal.afterBal;
             this._colorBal = bal.colorBal;
@@ -736,6 +789,9 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                 setFloatUniform(this, 'u_tint_r', this._tint[0]);
                 setFloatUniform(this, 'u_tint_g', this._tint[1]);
                 setFloatUniform(this, 'u_tint_b', this._tint[2]);
+                setFloatUniform(this, 'u_after_r', this._afterglow[0]);
+                setFloatUniform(this, 'u_after_g', this._afterglow[1]);
+                setFloatUniform(this, 'u_after_b', this._afterglow[2]);
                 setFloatUniform(this, 'u_blur_bal', this._blurBal);
                 setFloatUniform(this, 'u_after_bal', this._afterBal);
                 setFloatUniform(this, 'u_color_bal', this._colorBal);
@@ -787,10 +843,12 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
         super._init({ shader_type: fragType });
 
         this._tintHex = params.tintHex || '#246BB2';
+        this._afterglowHex = params.afterglowHex || null;
         this._opacity = params.opacity ?? 0.26;
         this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
-        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true);
+        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true, this._afterglowHex);
         this._tint = initBal.chroma;
+        this._afterglow = initBal.afterglow;
         this._blurBal = initBal.blurBal;
         this._afterBal = initBal.afterBal;
         this._colorBal = initBal.colorBal;
@@ -828,6 +886,11 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
 
         if (opts.tintHex !== undefined && opts.tintHex !== this._tintHex) {
             this._tintHex = opts.tintHex;
+            opticsDirty = true;
+            styleChanged = true;
+        }
+        if (opts.afterglowHex !== undefined && opts.afterglowHex !== this._afterglowHex) {
+            this._afterglowHex = opts.afterglowHex || null;
             opticsDirty = true;
             styleChanged = true;
         }
@@ -870,8 +933,9 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             }
         }
         if (opticsDirty) {
-            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true);
+            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true, this._afterglowHex);
             this._tint = bal.chroma;
+            this._afterglow = bal.afterglow;
             this._blurBal = bal.blurBal;
             this._afterBal = bal.afterBal;
             this._colorBal = bal.colorBal;
@@ -958,6 +1022,9 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 setFloatUniform(this, 'u_tint_r', this._tint[0]);
                 setFloatUniform(this, 'u_tint_g', this._tint[1]);
                 setFloatUniform(this, 'u_tint_b', this._tint[2]);
+                setFloatUniform(this, 'u_after_r', this._afterglow[0]);
+                setFloatUniform(this, 'u_after_g', this._afterglow[1]);
+                setFloatUniform(this, 'u_after_b', this._afterglow[2]);
                 setFloatUniform(this, 'u_blur_bal', this._blurBal);
                 setFloatUniform(this, 'u_after_bal', this._afterBal);
                 setFloatUniform(this, 'u_color_bal', this._colorBal);

@@ -53,6 +53,9 @@ const SHELL_BRIDGE_IFACE_XML = `
       <arg name="left" type="i" direction="in"/>
       <arg name="ok" type="b" direction="out"/>
     </method>
+    <method name="ListWindowRects">
+      <arg type="s" direction="out" name="windowsJson"/>
+    </method>
   </interface>
 </node>`;
 
@@ -248,6 +251,8 @@ export class AeroShellWindowBridge {
                 this._handleActivateWindow(appIdOrTitle, pid),
             SetWindowGlassMargins: (wmClassOrTitle, top, right, bottom, left) =>
                 this._handleSetWindowGlassMargins(wmClassOrTitle, top, right, bottom, left),
+            ListWindowRects: () =>
+                this._handleListWindowRects(),
         };
 
         try {
@@ -607,6 +612,86 @@ export class AeroShellWindowBridge {
         } catch (err) {
             logError(err, '[Aero7-Glass] ShellBridge SetWindowGlassMargins failed');
             return false;
+        }
+    }
+
+    _handleListWindowRects() {
+        if (this._destroyed || !this._enabled)
+            return '[]';
+
+        const result = [];
+        const seen = new Set();
+        try {
+            const activeWs = global.workspace_manager?.get_active_workspace?.() || null;
+            const focusWin = global.display?.focus_window || null;
+            const tracker = Shell.WindowTracker?.get_default?.() || null;
+            const actors = global.get_window_actors?.() || [];
+
+            // Walk top-to-bottom in live compositor stacking Z-order
+            for (let i = actors.length - 1; i >= 0; i--) {
+                const actor = actors[i];
+                if (!actor || actor.is_finalized?.())
+                    continue;
+                if (actor.visible === false)
+                    continue;
+
+                const win = actor.get_meta_window?.();
+                if (!win || seen.has(win))
+                    continue;
+                seen.add(win);
+
+                try {
+                    if (typeof win.is_override_redirect === 'function' && win.is_override_redirect())
+                        continue;
+                    const wtype = typeof win.get_window_type === 'function' ? win.get_window_type() : null;
+                    if (wtype !== Meta.WindowType.NORMAL && wtype !== Meta.WindowType.DIALOG)
+                        continue;
+                    if (win.minimized || win.is_hidden?.())
+                        continue;
+                    if (
+                        activeWs &&
+                        !win.is_on_all_workspaces?.() &&
+                        typeof win.located_on_workspace === 'function' &&
+                        !win.located_on_workspace(activeWs)
+                    )
+                        continue;
+
+                    const rect = win.get_frame_rect?.();
+                    if (!rect || rect.width <= 0 || rect.height <= 0)
+                        continue;
+
+                    const app = tracker?.get_window_app?.(win);
+                    const appId =
+                        win.get_gtk_application_id?.() ||
+                        app?.get_id?.() ||
+                        win.get_wm_class?.() ||
+                        '';
+                    const winId = typeof win.get_id === 'function' ? Number(win.get_id()) : 0;
+
+                    result.push({
+                        id: Number.isFinite(winId) ? winId : 0,
+                        title: String(win.get_title?.() || ''),
+                        app_id: String(appId || ''),
+                        x: Math.round(rect.x),
+                        y: Math.round(rect.y),
+                        w: Math.round(rect.width),
+                        h: Math.round(rect.height),
+                        focused: Boolean(win.appears_focused || win === focusWin),
+                        minimized: false,
+                    });
+                } catch (_winErr) {
+                    // Skip transient or unmanaged window
+                }
+            }
+        } catch (err) {
+            logError(err, '[Aero7-Glass] ShellBridge ListWindowRects failed');
+            return '[]';
+        }
+
+        try {
+            return JSON.stringify(result);
+        } catch (_jsonErr) {
+            return '[]';
         }
     }
 }

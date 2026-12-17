@@ -2540,15 +2540,134 @@
     border: 1px solid #767676;
     border-radius: 3px;
     color: #2b2b2b;
-    font-size: 8.5pt;
+    font-size: 9pt;
     padding: 4px 8px;
     box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.24);
 }
 
+/* === WIN7 DEEP MECHANISM PARITY: INLINE JUMP LIST, FOCUS RINGS, CUT DIM, SYSMENU === */
+.aero7-desktop-tile-cut {
+    border-color: rgba(255, 255, 255, 0.22);
+}
 
+.aero7-confirm-body {
+    color: #1f2d3d;
+    font-size: 9pt;
+    padding: 6px 2px 12px 2px;
+    max-width: 340px;
+}
 
+.aero7-start-jl-chevron {
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #54697d;
+    font-size: 9pt;
+}
 
+.aero7-start-jl-chevron:hover {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff7fe;
+    background-gradient-end: #cee6fb;
+    color: #163b63;
+}
 
+.aero7-start-row-jl-open {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf4fe;
+    background-gradient-end: #cfe6fc;
+}
 
+.aero7-start-inline-jumplist {
+    background-color: #f6f9fd;
+    border: 1px solid rgba(48, 86, 128, 0.62);
+    border-radius: 4px;
+    padding: 4px;
+    spacing: 2px;
+    box-shadow: 0 2px 8px rgba(0, 14, 34, 0.28);
+}
 
+.aero7-start-inline-jl-header {
+    padding: 4px 6px;
+    border-radius: 3px;
+    border-bottom: 1px solid #d5e2ef;
+    color: #173a61;
+    font-size: 9pt;
+    font-weight: 700;
+}
+
+.aero7-start-inline-jl-header:hover {
+    background-color: rgba(212, 232, 252, 0.65);
+}
+
+.aero7-start-inline-jl-section {
+    padding: 4px 6px 2px 6px;
+    color: #1e528b;
+    font-size: 9pt;
+    font-weight: 700;
+}
+
+.aero7-start-inline-jl-item {
+    padding: 4px 6px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #1b2430;
+    font-size: 9pt;
+}
+
+.aero7-start-inline-jl-item:hover,
+.aero7-start-inline-jl-item.keyboard-selected {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff7fe;
+    background-gradient-end: #cee6fb;
+}
+
+.aero7-start-inline-jl-label {
+    color: #1b2430;
+    font-size: 9pt;
+}
+
+.aero7-start-inline-jl-pin {
+    padding: 3px 5px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #46617d;
+}
+
+.aero7-start-inline-jl-pin:hover {
+    border-color: #7da2ce;
+    background-color: rgba(214, 236, 255, 0.72);
+}
+
+.aero7-start-kbd-focus {
+    border: 1px solid rgba(154, 214, 255, 0.92);
+    border-radius: 3px;
+    box-shadow: 0 0 6px rgba(114, 194, 255, 0.70);
+}
+
+.aero7-task-btn-kbd-focus {
+    border: 1px solid rgba(176, 226, 255, 0.95);
+    border-radius: 3px;
+}
+
+.aero7-peek-card-kbd-focus {
+    border: 1px solid rgba(172, 222, 255, 0.95);
+    background-color: rgba(158, 212, 255, 0.24);
+}
+
+.aero7-sysmenu-card {
+    padding: 4px;
+    spacing: 1px;
+}
+
+.aero7-sysmenu-item {
+    font-size: 9pt;
+}
+
+.aero7-sysmenu-disabled {
+    color: rgba(64, 78, 94, 0.50);
+}
 

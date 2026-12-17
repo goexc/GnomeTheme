@@ -13,6 +13,7 @@
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -44,6 +45,7 @@ const DEFAULT_NON_GTK_HEADER = 32;
 const DEFAULT_XWAYLAND_HEADER = 30;
 const MAX_PATTERN_LENGTH = 200;
 const PENDING_IDENTITY_WATCH_MS = 2000;
+const RESIZE_SYNC_THROTTLE_MS = 32;
 
 const REGEX_META_RE = /[*+?^$|()[\]{}\\]/;
 const EXPLICIT_REGEX_RE = /^\/(.+)\/([a-z]*)$/i;
@@ -594,7 +596,11 @@ export class AeroWindowGlassManager {
         const transparent = this._getOptionalBoolean('enable-glass-transparency', true);
         const bal = computeWin7GlassBalances(tintHex, opacity, transparent, true);
         const activeRgb = bal.chroma;
-        const inactiveRgb = [0.91, 0.925, 0.945];
+        const inactiveRgb = [
+            0.91 * 0.65 + activeRgb[0] * 0.35,
+            0.925 * 0.65 + activeRgb[1] * 0.35,
+            0.945 * 0.65 + activeRgb[2] * 0.35,
+        ];
         this._cfgVersion += 1;
         this._cfg = {
             enabled: this._settings.get_boolean('enable-window-glass'),
@@ -666,8 +672,8 @@ export class AeroWindowGlassManager {
         sub(global.display, 'grab-op-begin', (_display, win, op) => {
             if (!win || !isInteractiveGrabOp(op))
                 return;
-            // Keep live Shell.BlurEffect enabled during drag (MOVING) to eliminate blur pop-off;
-            // apply resize blur guard only during interactive window resizing.
+            // Keep live Shell.BlurEffect active during BOTH drag (MOVING) and resize;
+            // during interactive resize grabs, enable lightweight frame-throttling instead of popping blur off.
             if (!isResizeGrabOp(op))
                 return;
             const actor = win.get_compositor_private?.();
@@ -676,14 +682,16 @@ export class AeroWindowGlassManager {
             this._grabbedActors.add(actor);
             const entry = this._entries.get(actor);
             if (entry)
-                this._syncEntry(entry);
+                this._syncEntry(entry, false, true);
         });
         sub(global.display, 'grab-op-end', (_display, win) => {
             const actor = win?.get_compositor_private?.();
             if (actor && this._grabbedActors.delete(actor)) {
                 const entry = this._entries.get(actor);
-                if (entry)
-                    this._syncEntry(entry);
+                if (entry) {
+                    this._clearResizeThrottle(entry);
+                    this._syncEntry(entry, false, true);
+                }
                 return;
             }
             if (this._grabbedActors.size > 0) {
@@ -691,8 +699,10 @@ export class AeroWindowGlassManager {
                 this._grabbedActors.clear();
                 for (const a of flushed) {
                     const entry = this._entries.get(a);
-                    if (entry)
-                        this._syncEntry(entry);
+                    if (entry) {
+                        this._clearResizeThrottle(entry);
+                        this._syncEntry(entry, false, true);
+                    }
                 }
             }
         });
@@ -993,6 +1003,119 @@ export class AeroWindowGlassManager {
         return blurEffect;
     }
 
+    _clearResizeThrottle(entry) {
+        if (!entry || !entry.resizeThrottleId)
+            return;
+        try {
+            GLib.Source.remove(entry.resizeThrottleId);
+        } catch (_e) {
+            // Already removed
+        }
+        entry.resizeThrottleId = 0;
+    }
+
+    _detachStripSlot(slot, unloadAll = true) {
+        if (!slot)
+            return;
+        const { widget, blurEffect, shader } = slot;
+        if (blurEffect) {
+            try {
+                blurEffect.enabled = false;
+                if (unloadAll && widget && !widget.is_finalized?.())
+                    widget.remove_effect(blurEffect);
+            } catch (_e) { /* ignore */ }
+            if (unloadAll)
+                slot.blurEffect = null;
+        }
+        if (shader) {
+            try {
+                shader.enabled = false;
+                if (unloadAll && slot.shaderAttached && widget && !widget.is_finalized?.())
+                    widget.remove_effect(shader);
+            } catch (_e) { /* ignore */ }
+            if (unloadAll) {
+                slot.shader = null;
+                slot.shaderAttached = false;
+            }
+        }
+    }
+
+    _syncExtendedStripGlass(entry, sideKey, widget, isExtended, hasBlur, blurRadius, shaderOpts, shouldUpdateUniforms) {
+        if (!entry.stripEffects)
+            entry.stripEffects = { left: null, right: null, bottom: null };
+        let slot = entry.stripEffects[sideKey];
+        if (!isExtended || !widget || widget.is_finalized?.()) {
+            if (slot) {
+                this._detachStripSlot(slot, true);
+                entry.stripEffects[sideKey] = null;
+            }
+            return false;
+        }
+
+        if (!slot) {
+            let stripShader = null;
+            try {
+                stripShader = new AeroWindowGlassShaderEffect({
+                    tintHex: shaderOpts.tintHex,
+                    opacity: shaderOpts.opacity,
+                    streakIntensity: shaderOpts.streakIntensity,
+                    focused: shaderOpts.focused,
+                    maximized: shaderOpts.maximized,
+                    hasBlur,
+                });
+                stripShader.enabled = false;
+            } catch (_e) {
+                stripShader = null;
+            }
+            slot = {
+                widget,
+                blurEffect: null,
+                shader: stripShader,
+                shaderAttached: false,
+            };
+            entry.stripEffects[sideKey] = slot;
+            widget.style = 'background-color: rgba(255, 255, 255, 0.02);';
+            shouldUpdateUniforms = true;
+        }
+
+        // Strict [blur, shader] pipeline order on extended customMargins glass regions
+        if (!hasBlur) {
+            if (slot.blurEffect) {
+                try {
+                    slot.blurEffect.enabled = false;
+                    widget.remove_effect(slot.blurEffect);
+                } catch (_e) { /* ignore */ }
+                slot.blurEffect = null;
+            }
+        } else if (!slot.blurEffect) {
+            if (slot.shader && slot.shaderAttached) {
+                try { widget.remove_effect(slot.shader); } catch (_e) { /* ignore */ }
+                slot.shaderAttached = false;
+            }
+            slot.blurEffect = this._createBlurEffect(blurRadius);
+            widget.add_effect_with_name(`aero7-win-ext-blur-${sideKey}`, slot.blurEffect);
+        } else {
+            if (slot.blurEffect.radius !== blurRadius)
+                slot.blurEffect.radius = blurRadius;
+            if (!slot.blurEffect.enabled)
+                slot.blurEffect.enabled = true;
+        }
+
+        if (slot.shader) {
+            if (!slot.shaderAttached) {
+                widget.add_effect_with_name(`aero7-win-ext-shader-${sideKey}`, slot.shader);
+                slot.shaderAttached = true;
+                slot.shader.invalidateUniforms?.();
+                shouldUpdateUniforms = true;
+            }
+            if (!slot.shader.enabled)
+                slot.shader.enabled = true;
+            if (shouldUpdateUniforms)
+                slot.shader.updateState(shaderOpts);
+        }
+        return true;
+    }
+
     _suspendEntryEffects(entry, unloadBlur) {
         const { headerLayer } = entry;
         if (unloadBlur && entry.blurEffect) {
@@ -1017,6 +1140,27 @@ export class AeroWindowGlassManager {
                 entry.shader.enabled = false;
             } catch (_e) {
                 // Ignore
+            }
+        }
+
+        if (entry.stripEffects) {
+            for (const sideKey of ['left', 'right', 'bottom']) {
+                const slot = entry.stripEffects[sideKey];
+                if (!slot)
+                    continue;
+                if (unloadBlur && slot.blurEffect) {
+                    try {
+                        slot.blurEffect.enabled = false;
+                        if (slot.widget && !slot.widget.is_finalized?.())
+                            slot.widget.remove_effect(slot.blurEffect);
+                    } catch (_e) { /* ignore */ }
+                    slot.blurEffect = null;
+                } else if (slot.blurEffect) {
+                    try { slot.blurEffect.enabled = false; } catch (_e) { /* ignore */ }
+                }
+                if (slot.shader) {
+                    try { slot.shader.enabled = false; } catch (_e) { /* ignore */ }
+                }
             }
         }
     }
@@ -1169,6 +1313,7 @@ export class AeroWindowGlassManager {
             leftStrip,
             rightStrip,
             bottomStrip,
+            stripEffects: { left: null, right: null, bottom: null },
             blurEffect: null,
             shader,
             shaderAttached: false,
@@ -1188,16 +1333,23 @@ export class AeroWindowGlassManager {
             lastH: -1,
             lastHeaderH: -1,
             lastBezelW: -1,
+            lastLeftBezelW: -1,
+            lastRightBezelW: -1,
+            lastBottomBezelH: -1,
+            lastExtMask: 0,
             lastMonX: NaN,
             lastMonY: NaN,
             lastScreenW: -1,
             lastScreenH: -1,
             lastOpacity: -1,
             lastGrabbed: false,
+            lastResizeSyncMs: 0,
+            resizeThrottleId: 0,
             lastScaleX: 1.0,
             lastScaleY: 1.0,
             lastTransX: 0,
             lastTransY: 0,
+            lastRotX: 0,
             lastPvX: 0,
             lastPvY: 0,
             winSignals: [],
@@ -1254,6 +1406,7 @@ export class AeroWindowGlassManager {
             'notify::scale-y',
             'notify::translation-x',
             'notify::translation-y',
+            'notify::rotation-angle-x',
         ]) {
             try {
                 entry.actorSignals.push(actor.connect(sig, onUpdate));
@@ -1280,7 +1433,7 @@ export class AeroWindowGlassManager {
         return [0.5, 0.5];
     }
 
-    _syncEntry(entry, forceMonitorRefresh = false) {
+    _syncEntry(entry, forceMonitorRefresh = false, bypassThrottle = false) {
         if (!entry || entry.destroyed)
             return;
 
@@ -1320,6 +1473,7 @@ export class AeroWindowGlassManager {
             const sy = actor.scale_y ?? 1.0;
             const tx = actor.translation_x ?? 0;
             const ty = actor.translation_y ?? 0;
+            const rotX = Number(actor.rotation_angle_x ?? 0);
             const isSizeChanging = this._sizeChangingActors.has(actor);
             const scaleInSyncRange =
                 sx >= 0.86 && sy >= 0.86 && sx <= 1.15 && sy <= 1.15;
@@ -1395,20 +1549,32 @@ export class AeroWindowGlassManager {
             const leftBezelW = (customMargins && customMargins.left > 0) ? Math.round(customMargins.left) : bezelThickness;
             const rightBezelW = (customMargins && customMargins.right > 0) ? Math.round(customMargins.right) : bezelThickness;
             const bottomBezelH = (customMargins && customMargins.bottom > 0) ? Math.round(customMargins.bottom) : bezelThickness;
-            const contH = maximized ? headerH : bh;
+            const extLeft = !maximized && Boolean(customMargins && customMargins.left > bezelThickness);
+            const extRight = !maximized && Boolean(customMargins && customMargins.right > bezelThickness);
+            const extBottom = Boolean(customMargins && customMargins.bottom > bezelThickness);
+            const extMask = (extLeft ? 1 : 0) | (extRight ? 2 : 0) | (extBottom ? 4 : 0);
+            const contH = (maximized && !extBottom) ? headerH : bh;
             const cornerRad = maximized ? 0.0 : Math.max(4.0, Math.round(6.0 * metrics.stageScale * metrics.density));
             const focused = Boolean(win.appears_focused);
             const opacity = actor.opacity;
             const cfg = this._cfg;
             const isGrabbed = this._grabbedActors.has(actor);
             const wantBlur = cfg.blurRadius > 0;
-            // Keep live Shell.BlurEffect active during drag; suspend only during interactive resize grabs
-            const hasBlur = wantBlur && !isGrabbed;
-            const suspendBlurOnly = wantBlur && isGrabbed;
+            // Keep live Shell.BlurEffect active during interactive resize (frame-throttled below)
+            const hasBlur = wantBlur;
+            const suspendBlurOnly = false;
 
             const cfgChanged = entry.lastCfgVersion !== this._cfgVersion;
             const posChanged = bx !== entry.lastX || by !== entry.lastY;
-            const sizeChanged = bw !== entry.lastW || bh !== entry.lastH || headerH !== entry.lastHeaderH || bezelThickness !== entry.lastBezelW;
+            const sizeChanged =
+                bw !== entry.lastW ||
+                bh !== entry.lastH ||
+                headerH !== entry.lastHeaderH ||
+                bezelThickness !== entry.lastBezelW ||
+                leftBezelW !== entry.lastLeftBezelW ||
+                rightBezelW !== entry.lastRightBezelW ||
+                bottomBezelH !== entry.lastBottomBezelH ||
+                extMask !== entry.lastExtMask;
             const monChanged =
                 forceMonitorRefresh ||
                 monX !== entry.lastMonX ||
@@ -1418,19 +1584,22 @@ export class AeroWindowGlassManager {
             const maxChanged = maximized !== entry.lastMaximized;
             const focusChanged = focused !== entry.lastFocused;
             const grabChanged = isGrabbed !== entry.lastGrabbed;
-            const isScaled = Math.abs(sx - 1.0) > 0.0005 || Math.abs(sy - 1.0) > 0.0005;
-            const [pvX, pvY] = isScaled ? this._readPivotPoint(actor) : [0, 0];
+            const hasTransform =
+                Math.abs(sx - 1.0) > 0.0005 ||
+                Math.abs(sy - 1.0) > 0.0005 ||
+                Math.abs(rotX) > 0.005;
+            const [pvX, pvY] = hasTransform ? this._readPivotPoint(actor) : [0, 0];
             const transformChanged =
                 sx !== entry.lastScaleX ||
                 sy !== entry.lastScaleY ||
                 tx !== entry.lastTransX ||
                 ty !== entry.lastTransY ||
+                rotX !== entry.lastRotX ||
                 pvX !== entry.lastPvX ||
                 pvY !== entry.lastPvY;
             const becameVisible = !entry.lastVisible;
             const needsEffectRestore =
                 (hasBlur && (!entry.blurEffect || !entry.blurEffect.enabled)) ||
-                (suspendBlurOnly && entry.blurEffect && entry.blurEffect.enabled) ||
                 (shader && !entry.shaderAttached);
 
             if (
@@ -1448,6 +1617,37 @@ export class AeroWindowGlassManager {
             )
                 return;
 
+            // Lightweight frame-throttling during interactive resize grabs keeps Shell.BlurEffect live without stutter
+            if (
+                isGrabbed &&
+                !bypassThrottle &&
+                !becameVisible &&
+                !needsEffectRestore &&
+                !cfgChanged &&
+                !maxChanged &&
+                !focusChanged &&
+                (sizeChanged || posChanged)
+            ) {
+                const nowMs = GLib.get_monotonic_time() / 1000;
+                const elapsed = nowMs - (entry.lastResizeSyncMs || 0);
+                if (elapsed < RESIZE_SYNC_THROTTLE_MS) {
+                    if (!entry.resizeThrottleId) {
+                        const waitMs = Math.max(8, Math.ceil(RESIZE_SYNC_THROTTLE_MS - elapsed));
+                        entry.resizeThrottleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, waitMs, () => {
+                            entry.resizeThrottleId = 0;
+                            if (!entry.destroyed)
+                                this._syncEntry(entry, false, true);
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    }
+                    return;
+                }
+                entry.lastResizeSyncMs = nowMs;
+                this._clearResizeThrottle(entry);
+            } else if (isGrabbed) {
+                entry.lastResizeSyncMs = GLib.get_monotonic_time() / 1000;
+            }
+
             // Keep container reparented safely below actor if Mutter moved the window actor
             const actorParent = actor.get_parent?.();
             const contParent = container.get_parent?.();
@@ -1463,29 +1663,36 @@ export class AeroWindowGlassManager {
 
             if (posChanged || becameVisible)
                 container.set_position(bx, by);
+            const sideH = Math.max(0, bh - headerH);
+            const lW = maximized ? 0 : Math.min(leftBezelW, Math.floor(bw / 2));
+            const rW = maximized ? 0 : Math.min(rightBezelW, Math.floor(bw / 2));
+            const botH = Math.min(bottomBezelH, sideH);
+            const botX = extBottom ? (maximized ? 0 : lW) : lW;
+            const botW = Math.max(0, bw - (maximized ? 0 : (lW + rW)));
             if (sizeChanged || maxChanged || becameVisible) {
                 container.set_size(bw, contH);
                 headerLayer.set_position(0, 0);
                 headerLayer.set_size(bw, headerH);
 
                 if (!maximized && bh > headerH) {
-                    const sideH = bh - headerH;
-                    const lW = Math.min(leftBezelW, Math.floor(bw / 2));
-                    const rW = Math.min(rightBezelW, Math.floor(bw / 2));
-                    const botH = Math.min(bottomBezelH, sideH);
-                    const botW = Math.max(0, bw - lW - rW);
                     leftStrip.set_position(0, headerH);
                     leftStrip.set_size(lW, sideH);
                     rightStrip.set_position(bw - rW, headerH);
                     rightStrip.set_size(rW, sideH);
-                    bottomStrip.set_position(lW, bh - botH);
+                    bottomStrip.set_position(botX, bh - botH);
                     bottomStrip.set_size(botW, botH);
                     leftStrip.show();
                     rightStrip.show();
-                    if (botW > 0)
+                    if (botW > 0 && botH > 0)
                         bottomStrip.show();
                     else
                         bottomStrip.hide();
+                } else if (maximized && extBottom && bh > headerH && botH > 0) {
+                    leftStrip.hide();
+                    rightStrip.hide();
+                    bottomStrip.set_position(0, bh - botH);
+                    bottomStrip.set_size(bw, botH);
+                    bottomStrip.show();
                 } else {
                     leftStrip.hide();
                     rightStrip.hide();
@@ -1493,18 +1700,70 @@ export class AeroWindowGlassManager {
                 }
             }
 
+            const extNeedsUniform =
+                posChanged || sizeChanged || monChanged || maxChanged || focusChanged || grabChanged || cfgChanged || becameVisible || needsEffectRestore;
+            const sharedExtOpts = {
+                tintHex: cfg.tintHex,
+                opacity: cfg.opacity,
+                streakIntensity: cfg.streakIntensity,
+                focused,
+                maximized,
+                hasBlur,
+                opaqueMode: !cfg.transparent,
+                monX,
+                monY,
+                screenW,
+                screenH,
+                radius: 0.0,
+                topOnly: false,
+            };
+            const leftIsBlurred = this._syncExtendedStripGlass(
+                entry,
+                'left',
+                leftStrip,
+                extLeft && bh > headerH && lW > 0,
+                hasBlur,
+                cfg.blurRadius,
+                { ...sharedExtOpts, winX: bx, winY: by + headerH, winW: lW, winH: Math.max(1, sideH) },
+                extNeedsUniform
+            );
+            const rightIsBlurred = this._syncExtendedStripGlass(
+                entry,
+                'right',
+                rightStrip,
+                extRight && bh > headerH && rW > 0,
+                hasBlur,
+                cfg.blurRadius,
+                { ...sharedExtOpts, winX: bx + bw - rW, winY: by + headerH, winW: rW, winH: Math.max(1, sideH) },
+                extNeedsUniform
+            );
+            const bottomIsBlurred = this._syncExtendedStripGlass(
+                entry,
+                'bottom',
+                bottomStrip,
+                extBottom && bh > headerH && botW > 0 && botH > 0,
+                hasBlur,
+                cfg.blurRadius,
+                { ...sharedExtOpts, winX: bx + botX, winY: by + bh - botH, winW: Math.max(1, botW), winH: Math.max(1, botH) },
+                extNeedsUniform
+            );
+
             if (!maximized) {
                 const bg = focused ? cfg.bezelActiveCss : cfg.bezelInactiveCss;
-                if (bg !== entry.lastBezelBg) {
-                    leftStrip.style = `background-color: ${bg}; border-radius: 0 0 0 6px;`;
-                    rightStrip.style = `background-color: ${bg}; border-radius: 0 0 6px 0;`;
-                    bottomStrip.style = `background-color: ${bg};`;
-                    entry.lastBezelBg = bg;
+                const bezelStyleKey = `${bg}|${extMask}`;
+                if (bezelStyleKey !== entry.lastBezelBg) {
+                    if (!leftIsBlurred)
+                        leftStrip.style = `background-color: ${bg}; border-radius: 0 0 0 6px;`;
+                    if (!rightIsBlurred)
+                        rightStrip.style = `background-color: ${bg}; border-radius: 0 0 6px 0;`;
+                    if (!bottomIsBlurred)
+                        bottomStrip.style = `background-color: ${bg};`;
+                    entry.lastBezelBg = bezelStyleKey;
                 }
             }
 
             if (transformChanged || sizeChanged || maxChanged || becameVisible) {
-                if (isScaled) {
+                if (hasTransform) {
                     const adjPvY = contH > 0 && contH !== bh ? (pvY * bh) / contH : pvY;
                     container.set_pivot_point(pvX, adjPvY);
                 } else {
@@ -1514,6 +1773,7 @@ export class AeroWindowGlassManager {
                 container.scale_y = sy;
                 container.translation_x = tx;
                 container.translation_y = ty;
+                container.rotation_angle_x = rotX;
             }
 
             if (opacity !== entry.lastOpacity || becameVisible)
@@ -1563,6 +1823,7 @@ export class AeroWindowGlassManager {
             entry.lastScaleY = sy;
             entry.lastTransX = tx;
             entry.lastTransY = ty;
+            entry.lastRotX = rotX;
             entry.lastPvX = pvX;
             entry.lastPvY = pvY;
             entry.lastCfgVersion = this._cfgVersion;
@@ -1572,6 +1833,10 @@ export class AeroWindowGlassManager {
             entry.lastH = bh;
             entry.lastHeaderH = headerH;
             entry.lastBezelW = bezelThickness;
+            entry.lastLeftBezelW = leftBezelW;
+            entry.lastRightBezelW = rightBezelW;
+            entry.lastBottomBezelH = bottomBezelH;
+            entry.lastExtMask = extMask;
             entry.lastMonX = monX;
             entry.lastMonY = monY;
             entry.lastScreenW = screenW;
@@ -1655,7 +1920,16 @@ export class AeroWindowGlassManager {
         if (!item)
             return;
         this._closingContainers.delete(item);
-        const { container, headerLayer, blurEffect, shader } = item;
+        const { container, headerLayer, blurEffect, shader, stripSlots } = item;
+        if (Array.isArray(stripSlots)) {
+            for (const slot of stripSlots) {
+                this._detachStripSlot(slot, true);
+                try {
+                    if (slot.widget && !slot.widget.is_finalized?.())
+                        slot.widget.clear_effects?.();
+                } catch (_e) { /* ignore */ }
+            }
+        }
         if (blurEffect) {
             try {
                 blurEffect.enabled = false;
@@ -1692,6 +1966,7 @@ export class AeroWindowGlassManager {
         const entry = this._entries.get(actor);
         if (!entry)
             return;
+        this._clearResizeThrottle(entry);
         if (entry.win)
             this._customGlassMargins.delete(entry.win);
         entry.destroyed = true;
@@ -1707,6 +1982,10 @@ export class AeroWindowGlassManager {
             try { entry.actor?.disconnect?.(id); } catch (_e) { /* ignore */ }
         }
         entry.actorSignals.length = 0;
+
+        const activeStripSlots = entry.stripEffects
+            ? ['left', 'right', 'bottom'].map((k) => entry.stripEffects[k]).filter(Boolean)
+            : [];
 
         const canFadeOut =
             animateClose &&
@@ -1725,23 +2004,39 @@ export class AeroWindowGlassManager {
                 headerLayer: entry.headerLayer,
                 blurEffect: entry.blurEffect,
                 shader: entry.shader,
+                stripSlots: activeStripSlots,
             };
-            // Drop expensive live blur during the 155ms fade-out while keeping translucent glass synced
+            // Drop expensive live blur during the 155ms fade-out while keeping translucent glass tint synced
             if (closing.blurEffect) {
                 try { closing.blurEffect.enabled = false; } catch (_e) { /* ignore */ }
             }
             if (closing.shader) {
                 try { closing.shader.updateState({ hasBlur: false }); } catch (_e) { /* ignore */ }
             }
+            for (const slot of activeStripSlots) {
+                if (slot.blurEffect) {
+                    try { slot.blurEffect.enabled = false; } catch (_e) { /* ignore */ }
+                }
+                if (slot.shader) {
+                    try { slot.shader.updateState({ hasBlur: false }); } catch (_e) { /* ignore */ }
+                }
+            }
             this._closingContainers.add(closing);
             try {
-                const pvY = entry.lastMaximized && entry.lastHeaderH > 0 && entry.lastH > entry.lastHeaderH
-                    ? (0.5 * entry.lastH) / entry.lastHeaderH
-                    : 0.5;
-                closing.container.set_pivot_point(0.5, pvY);
+                // Strictly align with aeroEffects.js close curve: pivot (0.5, 1.0), scale 0.93, rotX -7.5 deg
+                const contH = entry.container.height || entry.lastH || 1;
+                const pvY = entry.lastMaximized && contH > 0 && entry.lastH > contH
+                    ? (1.0 * entry.lastH) / contH
+                    : 1.0;
+                const closePivot = new Graphene.Point({ x: 0.5, y: pvY });
+                if (typeof closing.container.set_pivot_point === 'function')
+                    closing.container.set_pivot_point(closePivot.x, closePivot.y);
+                else
+                    closing.container.pivot_point = closePivot;
                 closing.container.ease({
-                    scale_x: 0.94,
-                    scale_y: 0.94,
+                    scale_x: 0.93,
+                    scale_y: 0.93,
+                    rotation_angle_x: -7.5,
                     opacity: 0,
                     duration: 155,
                     mode: Clutter.AnimationMode.EASE_IN_CUBIC,
@@ -1752,6 +2047,13 @@ export class AeroWindowGlassManager {
             }
         } else {
             // Explicitly disable and detach Clutter effects before destroying the backdrop actor
+            for (const slot of activeStripSlots) {
+                this._detachStripSlot(slot, true);
+                try {
+                    if (slot.widget && !slot.widget.is_finalized?.())
+                        slot.widget.clear_effects?.();
+                } catch (_e) { /* ignore */ }
+            }
             if (entry.blurEffect) {
                 try {
                     entry.blurEffect.enabled = false;
@@ -1789,6 +2091,7 @@ export class AeroWindowGlassManager {
             }
         }
 
+        entry.stripEffects = null;
         entry.blurEffect = null;
         entry.shader = null;
         entry.shaderAttached = false;

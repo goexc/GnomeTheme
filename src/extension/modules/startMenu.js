@@ -37,10 +37,21 @@ import {
     resolveLocalizedAppName,
     unpinAppFromStartMenu,
 } from './shared/startMenuTree.js';
-import { setAppPinnedSilently } from './shared/taskbarJumpList.js';
+import {
+    deriveLabelFromUri,
+    getAppJumpListData,
+    launchDesktopAction,
+    makeDocumentGIcon,
+    openJumpListUri,
+    pinAppJumpListItem,
+    setAppPinnedSilently,
+    unpinAppJumpListItem,
+} from './shared/taskbarJumpList.js';
 
 const RECENT_APPS_DISPLAY_MAX = 5;
 const SEARCH_FILE_SCAN_LIMIT = 350;
+const WIN7_START_JUMPLIST_HOVER_MS = 380;
+const WIN7_START_JUMPLIST_LEAVE_MS = 260;
 
 const CONTROL_PANEL_SEARCH_PAGES = [
     {
@@ -229,6 +240,21 @@ export class AeroStartMenu {
         this._searchScanGen = 0;
         this._activatableRows = [];
         this._selectedRowIdx = -1;
+        this._focusRegion = 'search'; // search | left | allprog | right | power | powerArrow | jumplist
+        this._placeButtons = [];
+        this._selectedPlaceIdx = -1;
+        this._shutdownBtn = null;
+        this._rightPlacesBox = null;
+        this._inlineJumpListPanel = null;
+        this._inlineJumpListOpen = false;
+        this._inlineJumpListApp = null;
+        this._inlineJumpListSourceRow = null;
+        this._inlineJumpListButtons = [];
+        this._selectedJumpListIdx = -1;
+        this._jlHoverOpenTimer = 0;
+        this._jlHoverCloseTimer = 0;
+        this._jlPanelHovered = false;
+        this._xbelCache = { loadedAtUs: 0, entries: [] };
         this._monitorsChangedId = 0;
         this._pooledValid = false;
         this._pooledMonIndex = -1;
@@ -435,6 +461,16 @@ export class AeroStartMenu {
         this._appScroll = null;
         this._powerSplitCanvas = null;
         this._powerChevronBtn = null;
+        this._shutdownBtn = null;
+        this._placeButtons = [];
+        this._selectedPlaceIdx = -1;
+        this._rightPlacesBox = null;
+        this._inlineJumpListPanel = null;
+        this._inlineJumpListOpen = false;
+        this._inlineJumpListApp = null;
+        this._inlineJumpListSourceRow = null;
+        this._inlineJumpListButtons = [];
+        this._selectedJumpListIdx = -1;
         if (this._overlay) {
             try { this._overlay.destroy(); } catch (_e) { /* ignore */ }
             this._overlay = null;
@@ -547,6 +583,10 @@ export class AeroStartMenu {
         this._searchFileCache = null;
         this._activatableRows = [];
         this._selectedRowIdx = -1;
+        this._closeInlineJumpList(true);
+        this._clearJumpListTimers();
+        this._focusRegion = 'search';
+        this._selectedPlaceIdx = -1;
         this._clearPowerTimers();
         this._closePowerMenu();
         this._closeContextMenu();
@@ -1113,6 +1153,47 @@ export class AeroStartMenu {
         const avatarBottomInRightPane = Math.max(0, (avatarSize - avatarOverhang) - framePad);
         rightPane.add_child(new St.Widget({ height: avatarBottomInRightPane + Math.max(8, framePad), reactive: false }));
 
+        // Stacked right-pane body: Places list (default) + Win7 inline Jump List slide-over panel
+        const rightBodyStack = new St.Widget({
+            style_class: 'aero7-start-right-body-stack',
+            layout_manager: new Clutter.BinLayout(),
+            x_expand: true,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            clip_to_allocation: true,
+        });
+        const placesBox = new St.BoxLayout({
+            style_class: 'aero7-start-places-box',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        this._rightPlacesBox = placesBox;
+        this._placeButtons = [];
+
+        const inlineJlPanel = new St.BoxLayout({
+            style_class: 'aero7-start-inline-jumplist',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: true,
+            track_hover: true,
+            visible: false,
+        });
+        inlineJlPanel.connect('notify::hover', () => {
+            this._jlPanelHovered = inlineJlPanel.hover;
+            if (this._jlPanelHovered)
+                this._cancelJumpListClose();
+            else if (this._inlineJumpListOpen && this._focusRegion !== 'jumplist')
+                this._scheduleInlineJumpListClose(WIN7_START_JUMPLIST_LEAVE_MS);
+        });
+        this._inlineJumpListPanel = inlineJlPanel;
+        rightBodyStack.add_child(placesBox);
+        rightBodyStack.add_child(inlineJlPanel);
+        rightPane.add_child(rightBodyStack);
+
         const realName = GLib.get_real_name();
         const userName = (realName && realName !== 'Unknown') ? realName : GLib.get_user_name();
 
@@ -1180,7 +1261,7 @@ export class AeroStartMenu {
                     }
                     cr.$dispose();
                 });
-                rightPane.add_child(sep);
+                placesBox.add_child(sep);
                 continue;
             }
             const placeState = {
@@ -1288,7 +1369,7 @@ export class AeroStartMenu {
                 repaintPlace();
                 return Clutter.EVENT_PROPAGATE;
             });
-            btn.connect('clicked', () => {
+            const activatePlace = () => {
                 this.close();
                 if (item.uri) {
                     if (hasAeroExplorer && this._spawnArgv([aeroExplorerBin, item.uri]))
@@ -1306,11 +1387,14 @@ export class AeroStartMenu {
                     if (!this._spawnArgv(item.cmd))
                         this._spawnArgv(['gnome-terminal']);
                 }
-            });
-            rightPane.add_child(btn);
+            };
+            btn._aeroActivate = activatePlace;
+            btn.connect('clicked', activatePlace);
+            this._placeButtons.push(btn);
+            placesBox.add_child(btn);
         }
 
-        rightPane.add_child(new St.Widget({ y_expand: true }));
+        placesBox.add_child(new St.Widget({ y_expand: true }));
 
         // Bottom Authentic Windows 7 Aero Glass Shut Down Split Button
         // Single unified Cairo-sculpted glass capsule: clean text-only main button + slim 20px vector arrow wing
@@ -1402,6 +1486,7 @@ export class AeroStartMenu {
             y_align: Clutter.ActorAlign.CENTER,
             child: shutdownLabel,
         });
+        this._shutdownBtn = shutdownBtn;
 
         const chevronBtn = new St.Button({
             style_class: 'aero7-start-power-sub-btn',
@@ -1526,7 +1611,7 @@ export class AeroStartMenu {
         glassShell.connect('button-press-event', (_actor, event) => {
             if (!this._powerMenu)
                 return Clutter.EVENT_PROPAGATE;
-            const src = event.get_source();
+            const src = global.stage?.get_event_actor?.(event) ?? event.get_source?.();
             if (src && (src === chevronBtn || chevronBtn.contains(src)))
                 return Clutter.EVENT_PROPAGATE;
             this._closePowerMenu();
@@ -1713,6 +1798,8 @@ export class AeroStartMenu {
             return;
         }
 
+        this._focusRegion = 'search';
+        this._selectedPlaceIdx = -1;
         this._searchEntry?.grab_key_focus();
 
         // Capture pointer scroll, app drag-to-pin, context menu dismissal & scrollbar drag release
@@ -1755,7 +1842,7 @@ export class AeroStartMenu {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        // Use stage captured-event for Esc/Super, keyboard scrolling, and backup pointer capture
+        // Use stage captured-event for Esc/Super, 5-region keyboard focus machine, and backup pointer capture
         this._stageCaptureId = global.stage.connect('captured-event', (_actor, event) => {
             const evType = event.type();
             if (evType === Clutter.EventType.MOTION && this._dragState) {
@@ -1796,6 +1883,12 @@ export class AeroStartMenu {
                     }
                     if (this._powerMenu) {
                         this._closePowerMenu();
+                        this._setFocusRegion('powerArrow');
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (this._inlineJumpListOpen) {
+                        this._closeInlineJumpList();
+                        this._setFocusRegion('left');
                         return Clutter.EVENT_STOP;
                     }
                     this.close();
@@ -1807,51 +1900,8 @@ export class AeroStartMenu {
                 }
                 this._superDownAlone = false;
                 if (!this._powerMenu && !this._ctxMenu) {
-                    if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down) {
-                        if (this._activatableRows.length > 0) {
-                            this._moveSelectedRow(1);
-                            return Clutter.EVENT_STOP;
-                        }
-                    }
-                    if (sym === Clutter.KEY_Up || sym === Clutter.KEY_KP_Up) {
-                        if (this._activatableRows.length > 0) {
-                            this._moveSelectedRow(-1);
-                            return Clutter.EVENT_STOP;
-                        }
-                    }
-                    const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
-                    if (this._showAllPrograms && searchEmpty && this._selectedRowIdx >= 0) {
-                        const selRow = this._activatableRows[this._selectedRowIdx];
-                        const folderId = selRow?._aeroFolderId;
-                        if (folderId) {
-                            if (sym === Clutter.KEY_Right && !this._expandedFolders.has(folderId)) {
-                                this._toggleAllProgramsFolder(folderId);
-                                return Clutter.EVENT_STOP;
-                            }
-                            if (sym === Clutter.KEY_Left && this._expandedFolders.has(folderId)) {
-                                this._toggleAllProgramsFolder(folderId);
-                                return Clutter.EVENT_STOP;
-                            }
-                        }
-                    }
-                    if (this._isAppListScrollable()) {
-                        if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
-                            this._scrollAppsByPage(0.85);
-                            return Clutter.EVENT_STOP;
-                        }
-                        if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
-                            this._scrollAppsByPage(-0.85);
-                            return Clutter.EVENT_STOP;
-                        }
-                        if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
-                            this._scrollAppsToEdge(false);
-                            return Clutter.EVENT_STOP;
-                        }
-                        if (searchEmpty && (sym === Clutter.KEY_End || sym === Clutter.KEY_KP_End)) {
-                            this._scrollAppsToEdge(true);
-                            return Clutter.EVENT_STOP;
-                        }
-                    }
+                    if (this._handleStartMenuKeyNavigation(event, sym))
+                        return Clutter.EVENT_STOP;
                 }
                 return Clutter.EVENT_PROPAGATE;
             }
@@ -1865,6 +1915,647 @@ export class AeroStartMenu {
             }
             return Clutter.EVENT_PROPAGATE;
         });
+    }
+
+    _cancelJumpListOpen() {
+        if (this._jlHoverOpenTimer) {
+            try { GLib.Source.remove(this._jlHoverOpenTimer); } catch (_e) { /* ignore */ }
+            this._jlHoverOpenTimer = 0;
+        }
+    }
+
+    _cancelJumpListClose() {
+        if (this._jlHoverCloseTimer) {
+            try { GLib.Source.remove(this._jlHoverCloseTimer); } catch (_e) { /* ignore */ }
+            this._jlHoverCloseTimer = 0;
+        }
+    }
+
+    _clearJumpListTimers() {
+        this._cancelJumpListOpen();
+        this._cancelJumpListClose();
+    }
+
+    _scheduleInlineJumpListOpen(app, jlData, sourceRow, delayMs = WIN7_START_JUMPLIST_HOVER_MS) {
+        this._cancelJumpListOpen();
+        this._cancelJumpListClose();
+        this._jlHoverOpenTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._jlHoverOpenTimer = 0;
+            if (!this._destroyed && this._isOpen)
+                this._openInlineJumpList(app, jlData, sourceRow, false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _scheduleInlineJumpListClose(delayMs = WIN7_START_JUMPLIST_LEAVE_MS) {
+        this._cancelJumpListClose();
+        this._jlHoverCloseTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._jlHoverCloseTimer = 0;
+            if (!this._destroyed && this._isOpen && !this._jlPanelHovered && this._focusRegion !== 'jumplist')
+                this._closeInlineJumpList();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _openInlineJumpList(app, jlData, sourceRow = null, focusInto = false) {
+        if (!this._inlineJumpListPanel || !this._rightPlacesBox || !app)
+            return false;
+        const data = jlData || getAppJumpListData(app, this._xbelCache);
+        if (!data?.hasAny)
+            return false;
+
+        this._clearJumpListTimers();
+        if (this._inlineJumpListSourceRow && !this._inlineJumpListSourceRow.is_finalized?.())
+            this._inlineJumpListSourceRow.remove_style_class_name('aero7-start-row-jl-open');
+
+        this._inlineJumpListSourceRow = sourceRow || null;
+        if (this._inlineJumpListSourceRow && !this._inlineJumpListSourceRow.is_finalized?.())
+            this._inlineJumpListSourceRow.add_style_class_name('aero7-start-row-jl-open');
+
+        this._inlineJumpListApp = app;
+        this._inlineJumpListOpen = true;
+        this._inlineJumpListButtons = [];
+        this._selectedJumpListIdx = -1;
+
+        const panel = this._inlineJumpListPanel;
+        try { panel.destroy_all_children(); } catch (_e) { /* ignore */ }
+
+        // Top inline header showing app name + subtle back affordance
+        const headerBtn = new St.Button({
+            style_class: 'aero7-start-inline-jl-header',
+            x_expand: true,
+            child: new St.Label({
+                text: `◂  ${resolveLocalizedAppName(app, getThemeLang(this._settings)) || app.get_name?.() || ''}`,
+                x_align: Clutter.ActorAlign.START,
+            }),
+        });
+        headerBtn.connect('clicked', () => {
+            this._closeInlineJumpList();
+            this._setFocusRegion('left');
+        });
+        panel.add_child(headerBtn);
+
+        const scroll = new St.ScrollView({
+            style_class: 'aero7-start-inline-jl-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            x_expand: true,
+            y_expand: true,
+        });
+        const listBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        scroll.set_child(listBox);
+        panel.add_child(scroll);
+
+        const addSectionHeader = (title) => {
+            listBox.add_child(new St.Label({
+                style_class: 'aero7-start-inline-jl-section',
+                text: title,
+                x_align: Clutter.ActorAlign.START,
+            }));
+        };
+
+        const addDocEntry = (item, isPinned) => {
+            const rowBox = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 4px;',
+            });
+            const gicon = makeDocumentGIcon(item.icon);
+            const ico = new St.Icon(gicon
+                ? { gicon, icon_size: 16, y_align: Clutter.ActorAlign.CENTER }
+                : { icon_name: 'text-x-generic', icon_size: 16, y_align: Clutter.ActorAlign.CENTER }
+            );
+            const lbl = new St.Label({
+                style_class: 'aero7-start-inline-jl-label',
+                text: item.label || deriveLabelFromUri(item.uri),
+                x_expand: true,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            try { lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END; } catch (_e) { /* ignore */ }
+
+            const inner = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 6px;',
+            });
+            inner.add_child(ico);
+            inner.add_child(lbl);
+
+            const activate = () => {
+                this.close();
+                openJumpListUri(item.uri, app);
+            };
+            const btn = new St.Button({
+                style_class: 'aero7-start-inline-jl-item',
+                x_expand: true,
+                can_focus: true,
+                child: inner,
+            });
+            btn._aeroActivate = activate;
+            btn.connect('clicked', activate);
+            rowBox.add_child(btn);
+            this._inlineJumpListButtons.push(btn);
+
+            if (data.appId) {
+                const pinBtn = new St.Button({
+                    style_class: 'aero7-start-inline-jl-pin',
+                    accessible_name: isPinned ? this._t('jumplist.unpinItem') : this._t('jumplist.pinItem'),
+                    child: new St.Icon({
+                        icon_name: 'view-pin-symbolic',
+                        icon_size: 11,
+                    }),
+                });
+                pinBtn.connect('clicked', () => {
+                    if (isPinned)
+                        unpinAppJumpListItem(data.appId, item.uri);
+                    else
+                        pinAppJumpListItem(data.appId, item);
+                    const refreshed = getAppJumpListData(app, this._xbelCache);
+                    if (refreshed.hasAny)
+                        this._openInlineJumpList(app, refreshed, sourceRow, this._focusRegion === 'jumplist');
+                    else
+                        this._closeInlineJumpList();
+                });
+                rowBox.add_child(pinBtn);
+            }
+            listBox.add_child(rowBox);
+        };
+
+        if (data.pinned.length > 0) {
+            addSectionHeader(this._t('jumplist.pinned'));
+            for (const item of data.pinned)
+                addDocEntry(item, true);
+        }
+        if (data.recent.length > 0) {
+            addSectionHeader(this._t('jumplist.recent'));
+            for (const item of data.recent)
+                addDocEntry(item, false);
+        }
+        if (data.tasks.length > 0) {
+            addSectionHeader(this._t('jumplist.tasks'));
+            const appInfo = app.get_app_info?.() || null;
+            for (const task of data.tasks) {
+                const inner = new St.BoxLayout({
+                    orientation: Clutter.Orientation.HORIZONTAL,
+                    x_expand: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    style: 'spacing: 6px;',
+                });
+                inner.add_child(this._createAppIcon(app, 16));
+                const lbl = new St.Label({
+                    style_class: 'aero7-start-inline-jl-label',
+                    text: task.label,
+                    x_expand: true,
+                    x_align: Clutter.ActorAlign.START,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                try { lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END; } catch (_e) { /* ignore */ }
+                inner.add_child(lbl);
+                const activate = () => {
+                    this.close();
+                    launchDesktopAction(app, appInfo, task.id);
+                };
+                const btn = new St.Button({
+                    style_class: 'aero7-start-inline-jl-item',
+                    x_expand: true,
+                    can_focus: true,
+                    child: inner,
+                });
+                btn._aeroActivate = activate;
+                btn.connect('clicked', activate);
+                listBox.add_child(btn);
+                this._inlineJumpListButtons.push(btn);
+            }
+        }
+
+        this._rightPlacesBox.hide();
+        panel.remove_all_transitions();
+        panel.opacity = 0;
+        panel.translation_x = -16;
+        panel.show();
+        panel.ease({
+            opacity: 255,
+            translation_x: 0,
+            duration: 130,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+
+        if (focusInto && this._inlineJumpListButtons.length > 0)
+            this._setFocusRegion('jumplist', { index: 0 });
+        return true;
+    }
+
+    _closeInlineJumpList(immediate = false) {
+        this._clearJumpListTimers();
+        this._jlPanelHovered = false;
+        const wasOpen = this._inlineJumpListOpen;
+        this._inlineJumpListOpen = false;
+        this._inlineJumpListApp = null;
+        this._inlineJumpListButtons = [];
+        this._selectedJumpListIdx = -1;
+
+        if (this._inlineJumpListSourceRow && !this._inlineJumpListSourceRow.is_finalized?.())
+            this._inlineJumpListSourceRow.remove_style_class_name('aero7-start-row-jl-open');
+        this._inlineJumpListSourceRow = null;
+
+        if (this._inlineJumpListPanel && !this._inlineJumpListPanel.is_finalized?.()) {
+            try {
+                this._inlineJumpListPanel.remove_all_transitions();
+                this._inlineJumpListPanel.translation_x = 0;
+                this._inlineJumpListPanel.hide();
+            } catch (_e) { /* ignore */ }
+        }
+        if (this._rightPlacesBox && !this._rightPlacesBox.is_finalized?.()) {
+            try {
+                this._rightPlacesBox.show();
+                if (!immediate && wasOpen) {
+                    this._rightPlacesBox.opacity = 0;
+                    this._rightPlacesBox.ease({
+                        opacity: 255,
+                        duration: 100,
+                        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                } else {
+                    this._rightPlacesBox.opacity = 255;
+                }
+            } catch (_e) { /* ignore */ }
+        }
+        if (this._focusRegion === 'jumplist')
+            this._focusRegion = 'left';
+    }
+
+    _clearRegionFocusHighlights() {
+        try { this._allProgramsBtn?.remove_style_class_name?.('aero7-start-kbd-focus'); } catch (_e) { /* ignore */ }
+        try { this._shutdownBtn?.remove_style_class_name?.('aero7-start-kbd-focus'); } catch (_e) { /* ignore */ }
+        try { this._powerChevronBtn?.remove_style_class_name?.('aero7-start-kbd-focus'); } catch (_e) { /* ignore */ }
+        for (const p of this._placeButtons) {
+            try { p?.remove_style_class_name?.('aero7-start-kbd-focus'); } catch (_e) { /* ignore */ }
+        }
+        for (const jb of this._inlineJumpListButtons) {
+            try { jb?.remove_style_class_name?.('keyboard-selected'); } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _setSelectedPlace(idx) {
+        if (!Array.isArray(this._placeButtons) || this._placeButtons.length === 0) {
+            this._selectedPlaceIdx = -1;
+            return;
+        }
+        for (const p of this._placeButtons) {
+            try { p?.remove_style_class_name?.('aero7-start-kbd-focus'); } catch (_e) { /* ignore */ }
+        }
+        const count = this._placeButtons.length;
+        const nextIdx = Math.max(0, Math.min(count - 1, idx));
+        this._selectedPlaceIdx = nextIdx;
+        const btn = this._placeButtons[nextIdx];
+        if (btn && !btn.is_finalized?.()) {
+            btn.add_style_class_name('aero7-start-kbd-focus');
+            try { btn.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _setSelectedJumpListItem(idx) {
+        if (!Array.isArray(this._inlineJumpListButtons) || this._inlineJumpListButtons.length === 0) {
+            this._selectedJumpListIdx = -1;
+            return;
+        }
+        for (const b of this._inlineJumpListButtons) {
+            try { b?.remove_style_class_name?.('keyboard-selected'); } catch (_e) { /* ignore */ }
+        }
+        const count = this._inlineJumpListButtons.length;
+        const nextIdx = ((idx % count) + count) % count;
+        this._selectedJumpListIdx = nextIdx;
+        const btn = this._inlineJumpListButtons[nextIdx];
+        if (btn && !btn.is_finalized?.()) {
+            btn.add_style_class_name('keyboard-selected');
+            try { btn.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+        }
+    }
+
+    /**
+     * Explicit Win7 5-region Start Menu keyboard focus state machine:
+     *   `search | left | allprog | right | power | powerArrow | jumplist`
+     */
+    _setFocusRegion(region, opts = {}) {
+        this._clearRegionFocusHighlights();
+        if (region !== 'left' && region !== 'search' && region !== 'jumplist')
+            this._setSelectedRow(-1, false);
+
+        this._focusRegion = region;
+
+        if (region === 'search') {
+            try { this._searchEntry?.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+            return;
+        }
+        if (region === 'left') {
+            if (this._activatableRows.length === 0) {
+                this._setFocusRegion('allprog');
+                return;
+            }
+            const targetIdx = Number.isInteger(opts.index)
+                ? Math.max(0, Math.min(this._activatableRows.length - 1, opts.index))
+                : (this._selectedRowIdx >= 0 ? this._selectedRowIdx : 0);
+            this._setSelectedRow(targetIdx, true);
+            const row = this._activatableRows[this._selectedRowIdx];
+            try { row?.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+            return;
+        }
+        if (region === 'allprog') {
+            if (this._allProgramsBtn && !this._allProgramsBtn.is_finalized?.()) {
+                this._allProgramsBtn.add_style_class_name('aero7-start-kbd-focus');
+                try { this._allProgramsBtn.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+            }
+            return;
+        }
+        if (region === 'right') {
+            if (this._inlineJumpListOpen)
+                this._closeInlineJumpList();
+            if (this._placeButtons.length === 0) {
+                this._setFocusRegion('power');
+                return;
+            }
+            const idx = Number.isInteger(opts.index)
+                ? opts.index
+                : (this._selectedPlaceIdx >= 0 ? this._selectedPlaceIdx : 0);
+            this._setSelectedPlace(idx);
+            return;
+        }
+        if (region === 'power') {
+            if (this._shutdownBtn && !this._shutdownBtn.is_finalized?.()) {
+                this._shutdownBtn.add_style_class_name('aero7-start-kbd-focus');
+                try { this._shutdownBtn.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+            }
+            return;
+        }
+        if (region === 'powerArrow') {
+            if (this._powerChevronBtn && !this._powerChevronBtn.is_finalized?.()) {
+                this._powerChevronBtn.add_style_class_name('aero7-start-kbd-focus');
+                try { this._powerChevronBtn.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+            }
+            return;
+        }
+        if (region === 'jumplist') {
+            if (!this._inlineJumpListOpen || this._inlineJumpListButtons.length === 0) {
+                this._setFocusRegion('left');
+                return;
+            }
+            const idx = Number.isInteger(opts.index)
+                ? opts.index
+                : (this._selectedJumpListIdx >= 0 ? this._selectedJumpListIdx : 0);
+            this._setSelectedJumpListItem(idx);
+        }
+    }
+
+    _cycleFocusRegion(delta) {
+        const order = ['search'];
+        if (this._activatableRows.length > 0)
+            order.push('left');
+        order.push('allprog');
+        if (this._inlineJumpListOpen && this._inlineJumpListButtons.length > 0)
+            order.push('jumplist');
+        else if (this._placeButtons.length > 0)
+            order.push('right');
+        order.push('power', 'powerArrow');
+
+        const curIdx = order.indexOf(this._focusRegion);
+        const nextIdx = curIdx < 0
+            ? 0
+            : (((curIdx + delta) % order.length) + order.length) % order.length;
+        this._setFocusRegion(order[nextIdx]);
+    }
+
+    _handleStartMenuKeyNavigation(event, sym) {
+        const mods = event.get_state?.() ?? 0;
+        const shiftHeld = Boolean(mods & Clutter.ModifierType.SHIFT_MASK);
+        const ctrlOrAlt = Boolean(mods & (Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK));
+        const searchText = this._searchEntry?.get_text?.() || '';
+        const searchEmpty = searchText.length === 0;
+
+        if (sym === Clutter.KEY_Tab || sym === Clutter.KEY_ISO_Left_Tab) {
+            const dir = (sym === Clutter.KEY_ISO_Left_Tab || shiftHeld) ? -1 : 1;
+            this._cycleFocusRegion(dir);
+            return true;
+        }
+
+        if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down) {
+            if (this._focusRegion === 'search') {
+                if (this._activatableRows.length > 0)
+                    this._setFocusRegion('left', { index: 0 });
+                else
+                    this._setFocusRegion('allprog');
+                return true;
+            }
+            if (this._focusRegion === 'left') {
+                if (this._selectedRowIdx >= this._activatableRows.length - 1)
+                    this._setFocusRegion('allprog');
+                else {
+                    this._moveSelectedRow(1);
+                    try { this._activatableRows[this._selectedRowIdx]?.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+                }
+                return true;
+            }
+            if (this._focusRegion === 'allprog') {
+                this._setFocusRegion('search');
+                return true;
+            }
+            if (this._focusRegion === 'right') {
+                if (this._selectedPlaceIdx >= this._placeButtons.length - 1)
+                    this._setFocusRegion('power');
+                else
+                    this._setSelectedPlace(this._selectedPlaceIdx + 1);
+                return true;
+            }
+            if (this._focusRegion === 'power' || this._focusRegion === 'powerArrow') {
+                this._setFocusRegion('right', { index: 0 });
+                return true;
+            }
+            if (this._focusRegion === 'jumplist') {
+                this._setSelectedJumpListItem(this._selectedJumpListIdx + 1);
+                return true;
+            }
+        }
+
+        if (sym === Clutter.KEY_Up || sym === Clutter.KEY_KP_Up) {
+            if (this._focusRegion === 'search') {
+                this._setFocusRegion('allprog');
+                return true;
+            }
+            if (this._focusRegion === 'allprog') {
+                if (this._activatableRows.length > 0)
+                    this._setFocusRegion('left', { index: this._activatableRows.length - 1 });
+                else
+                    this._setFocusRegion('search');
+                return true;
+            }
+            if (this._focusRegion === 'left') {
+                if (this._selectedRowIdx <= 0)
+                    this._setFocusRegion('search');
+                else {
+                    this._moveSelectedRow(-1);
+                    try { this._activatableRows[this._selectedRowIdx]?.grab_key_focus?.(); } catch (_e) { /* ignore */ }
+                }
+                return true;
+            }
+            if (this._focusRegion === 'right') {
+                if (this._selectedPlaceIdx <= 0)
+                    this._setFocusRegion('power');
+                else
+                    this._setSelectedPlace(this._selectedPlaceIdx - 1);
+                return true;
+            }
+            if (this._focusRegion === 'power' || this._focusRegion === 'powerArrow') {
+                this._setFocusRegion('right', { index: Math.max(0, this._placeButtons.length - 1) });
+                return true;
+            }
+            if (this._focusRegion === 'jumplist') {
+                this._setSelectedJumpListItem(this._selectedJumpListIdx - 1);
+                return true;
+            }
+        }
+
+        if (sym === Clutter.KEY_Right || sym === Clutter.KEY_KP_Right) {
+            if (this._focusRegion === 'search') {
+                if (searchEmpty) {
+                    this._setFocusRegion('power');
+                    return true;
+                }
+                return false;
+            }
+            if (this._focusRegion === 'left') {
+                const selRow = this._activatableRows[this._selectedRowIdx];
+                const folderId = selRow?._aeroFolderId;
+                if (this._showAllPrograms && searchEmpty && folderId && !this._expandedFolders.has(folderId)) {
+                    this._toggleAllProgramsFolder(folderId);
+                    return true;
+                }
+                if (selRow?._aeroApp && selRow?._aeroJumpListData?.hasAny) {
+                    if (this._openInlineJumpList(selRow._aeroApp, selRow._aeroJumpListData, selRow, true))
+                        return true;
+                }
+                this._setFocusRegion('right');
+                return true;
+            }
+            if (this._focusRegion === 'allprog') {
+                this._setFocusRegion('power');
+                return true;
+            }
+            if (this._focusRegion === 'power') {
+                this._setFocusRegion('powerArrow');
+                return true;
+            }
+            if (this._focusRegion === 'powerArrow') {
+                if (this._powerChevronBtn)
+                    this._openPowerMenu(this._powerChevronBtn, false);
+                return true;
+            }
+        }
+
+        if (sym === Clutter.KEY_Left || sym === Clutter.KEY_KP_Left) {
+            if (this._focusRegion === 'search')
+                return false;
+            if (this._focusRegion === 'jumplist') {
+                this._closeInlineJumpList();
+                this._setFocusRegion('left');
+                return true;
+            }
+            if (this._focusRegion === 'right') {
+                this._setFocusRegion('left');
+                return true;
+            }
+            if (this._focusRegion === 'powerArrow') {
+                this._setFocusRegion('power');
+                return true;
+            }
+            if (this._focusRegion === 'power') {
+                this._setFocusRegion('search');
+                return true;
+            }
+            if (this._focusRegion === 'left') {
+                const selRow = this._activatableRows[this._selectedRowIdx];
+                const folderId = selRow?._aeroFolderId;
+                if (this._showAllPrograms && searchEmpty && folderId && this._expandedFolders.has(folderId)) {
+                    this._toggleAllProgramsFolder(folderId);
+                    return true;
+                }
+            }
+        }
+
+        if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+            if (this._focusRegion === 'search') {
+                this._activateSelectedOrFirstRow();
+                return true;
+            }
+            if (this._focusRegion === 'left') {
+                this._activateSelectedOrFirstRow();
+                return true;
+            }
+            if (this._focusRegion === 'allprog') {
+                this._allProgramsBtn?.emit?.('clicked', 1);
+                return true;
+            }
+            if (this._focusRegion === 'right') {
+                const btn = this._placeButtons[this._selectedPlaceIdx];
+                if (btn?._aeroActivate) {
+                    btn._aeroActivate();
+                    return true;
+                }
+            }
+            if (this._focusRegion === 'power') {
+                this.close();
+                const meta = this._getConfiguredPowerMeta?.();
+                if (meta)
+                    this._triggerPowerAction(meta.action, meta.fn);
+                return true;
+            }
+            if (this._focusRegion === 'powerArrow') {
+                if (this._powerChevronBtn)
+                    this._openPowerMenu(this._powerChevronBtn, false);
+                return true;
+            }
+            if (this._focusRegion === 'jumplist') {
+                const btn = this._inlineJumpListButtons[this._selectedJumpListIdx];
+                if (btn?._aeroActivate) {
+                    btn._aeroActivate();
+                    return true;
+                }
+            }
+        }
+
+        if (this._isAppListScrollable() && (this._focusRegion === 'left' || this._focusRegion === 'search')) {
+            if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
+                this._scrollAppsByPage(0.85);
+                return true;
+            }
+            if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
+                this._scrollAppsByPage(-0.85);
+                return true;
+            }
+            if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
+                this._scrollAppsToEdge(false);
+                return true;
+            }
+            if (searchEmpty && (sym === Clutter.KEY_End || sym === Clutter.KEY_KP_End)) {
+                this._scrollAppsToEdge(true);
+                return true;
+            }
+        }
+
+        // Win7 instant type-to-search: typing printable text from any non-search region jumps focus to search
+        if (this._focusRegion !== 'search' && !ctrlOrAlt) {
+            const uni = typeof event.get_key_unicode === 'function' ? event.get_key_unicode() : '';
+            if (uni && uni.length === 1 && uni.charCodeAt(0) >= 0x20 && sym !== Clutter.KEY_space) {
+                this._closeInlineJumpList(true);
+                this._setFocusRegion('search');
+                return false;
+            }
+        }
+        return false;
     }
 
     _paintPlaceBtnCanvas(area, state) {
@@ -3193,8 +3884,36 @@ export class AeroStartMenu {
         }
         row.add_child(label);
 
+        // Win7 Start Menu Left-Pane Pinned/MFU inline Jump List chevron ('▸')
+        let jlData = null;
+        let chevronBtn = null;
+        if (!compact && !highlightQuery) {
+            try {
+                const probed = getAppJumpListData(app, this._xbelCache);
+                if (probed?.hasAny)
+                    jlData = probed;
+            } catch (_e) {
+                jlData = null;
+            }
+        }
+        if (jlData) {
+            chevronBtn = new St.Button({
+                style_class: 'aero7-start-jl-chevron',
+                reactive: true,
+                track_hover: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                child: new St.Label({
+                    text: '▸',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }),
+            });
+            row.add_child(chevronBtn);
+        }
+
         const activate = () => {
             if (this._dragState?.active)
+                return;
+            if (chevronBtn && (chevronBtn.hover || chevronBtn.has_style_pseudo_class?.('active')))
                 return;
             this.close();
             this._launchApp(app);
@@ -3208,11 +3927,45 @@ export class AeroStartMenu {
         const btn = new St.Button({
             style_class: styleClasses.join(' '),
             x_expand: true,
+            can_focus: true,
             child: row,
         });
         btn._aeroApp = app;
+        btn._aeroJumpListData = jlData;
         btn._aeroActivate = activate;
+
+        if (chevronBtn && jlData) {
+            chevronBtn.connect('notify::hover', () => {
+                if (chevronBtn.hover) {
+                    this._scheduleInlineJumpListOpen(app, jlData, btn, WIN7_START_JUMPLIST_HOVER_MS);
+                } else {
+                    this._cancelJumpListOpen();
+                    if (this._inlineJumpListOpen && !this._jlPanelHovered && this._focusRegion !== 'jumplist')
+                        this._scheduleInlineJumpListClose(WIN7_START_JUMPLIST_LEAVE_MS);
+                }
+            });
+            chevronBtn.connect('button-press-event', (_c, ev) => {
+                if (ev.get_button() === 1) {
+                    if (this._inlineJumpListOpen && this._inlineJumpListApp === app)
+                        this._closeInlineJumpList();
+                    else
+                        this._openInlineJumpList(app, jlData, btn, false);
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+            chevronBtn.connect('clicked', () => {
+                if (this._inlineJumpListOpen && this._inlineJumpListApp === app)
+                    this._closeInlineJumpList();
+                else
+                    this._openInlineJumpList(app, jlData, btn, false);
+            });
+        }
+
         btn.connect('button-press-event', (_actor, event) => {
+            const src = global.stage?.get_event_actor?.(event) ?? event.get_source?.();
+            if (chevronBtn && (chevronBtn.hover || (src && (src === chevronBtn || chevronBtn.contains?.(src)))))
+                return Clutter.EVENT_PROPAGATE;
             const button = event.get_button();
             if (button === 3) {
                 this._openAppContextMenu(app, btn, event);
@@ -4182,6 +4935,8 @@ export class AeroStartMenu {
 
     destroy() {
         this._destroyed = true;
+        this._clearJumpListTimers();
+        this._closeInlineJumpList(true);
         this._clearSearchDebounce();
         this._cancelSearchFileScan();
         this._closeContextMenu();

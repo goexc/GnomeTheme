@@ -23,11 +23,13 @@ export class AeroEffectsManager {
         this._shakePollId = 0;
         this._shakenWin = null;
         this._shakeMinimized = [];
+        this._animState.clear();
         this._origTileShow = null;
         this._rippleActors = new Set();
         this._idleSourceIds = new Set();
         this._lastResizeEdgeClick = null;
         this._unmaximizeBound = false;
+        this._animState = new Map(); // actor -> { gen: number, origPivot: [number, number] }
         this._destroyed = false;
     }
 
@@ -492,20 +494,59 @@ export class AeroEffectsManager {
         return null;
     }
 
-    _captureRestorePivot(actor) {
-        const prevPivot = actor.get_pivot_point?.();
-        return () => {
-            try {
-                if (actor && !actor.is_finalized?.()) {
-                    if (Array.isArray(prevPivot) && prevPivot.length >= 2)
-                        actor.set_pivot_point(prevPivot[0], prevPivot[1]);
-                    else if (prevPivot && typeof prevPivot.x === 'number' && typeof prevPivot.y === 'number')
-                        actor.set_pivot_point(prevPivot.x, prevPivot.y);
-                    else
-                        actor.set_pivot_point(0, 0);
-                }
-            } catch (_e) { /* ignore */ }
-        };
+    _readActorPivot(actor) {
+        try {
+            const prevPivot = actor?.get_pivot_point?.();
+            if (Array.isArray(prevPivot) && prevPivot.length >= 2)
+                return [Number(prevPivot[0]) || 0, Number(prevPivot[1]) || 0];
+            if (prevPivot && typeof prevPivot.x === 'number' && typeof prevPivot.y === 'number')
+                return [prevPivot.x, prevPivot.y];
+        } catch (_e) {
+            // Ignore
+        }
+        return [0, 0];
+    }
+
+    _beginActorAnimation(actor) {
+        const existing = this._animState.get(actor);
+        const wasInFlight = Boolean(existing);
+        let entry;
+        if (existing) {
+            existing.gen += 1;
+            entry = existing;
+        } else {
+            entry = {
+                gen: 1,
+                origPivot: this._readActorPivot(actor),
+            };
+            this._animState.set(actor, entry);
+        }
+        try {
+            actor.remove_all_transitions?.();
+        } catch (_e) {
+            // Actor may not support remove_all_transitions
+        }
+        return { myGen: entry.gen, entry, wasInFlight };
+    }
+
+    _finishActorAnimation(actor, myGen, resetRotation = false) {
+        const entry = this._animState.get(actor);
+        if (!entry || entry.gen !== myGen)
+            return;
+        this._animState.delete(actor);
+        try {
+            if (actor && !actor.is_finalized?.()) {
+                if (resetRotation)
+                    actor.rotation_angle_x = 0.0;
+                const [px, py] = entry.origPivot;
+                if (typeof actor.set_pivot_point === 'function')
+                    actor.set_pivot_point(px, py);
+                else
+                    actor.pivot_point = new Graphene.Point({ x: px, y: py });
+            }
+        } catch (_e) {
+            // Ignore if actor finalized during transition
+        }
     }
 
     _isAnimatableWindow(win) {
@@ -516,26 +557,29 @@ export class AeroEffectsManager {
     }
 
     _hookWindowAnimations() {
-        // M16.3: Unified Win7 DWM window open / close / minimize / unminimize easing curves,
-        // coordinated with AeroWindowGlassManager so frosted glass scales & fades in lockstep.
+        // M16.3 + Interruptible Generation-Token State Machine:
+        // Unified Win7 DWM window open / close / minimize / unminimize / size-change easing curves
+        // with per-actor generation tokens preserving true pre-animation pivots across rapid interruptions.
         const mapId = global.window_manager.connect('map', (_wm, actor) => {
             if (!this._settings.get_boolean('enable-window-animations'))
                 return;
             const win = actor?.meta_window;
-            if (!this._isAnimatableWindow(win))
+            if (!actor || actor.is_finalized?.() || !this._isAnimatableWindow(win))
                 return;
 
             try {
-                const restorePivot = this._captureRestorePivot(actor);
+                const { myGen, wasInFlight } = this._beginActorAnimation(actor);
                 const openPivot = new Graphene.Point({ x: 0.5, y: 1.0 });
                 if (typeof actor.set_pivot_point === 'function')
                     actor.set_pivot_point(openPivot.x, openPivot.y);
                 else
                     actor.pivot_point = openPivot;
-                actor.scale_x = 0.94;
-                actor.scale_y = 0.94;
-                actor.rotation_angle_x = 6.0;
-                actor.opacity = 12;
+                if (!wasInFlight) {
+                    actor.scale_x = 0.94;
+                    actor.scale_y = 0.94;
+                    actor.rotation_angle_x = 6.0;
+                    actor.opacity = 12;
+                }
                 actor.ease({
                     scale_x: 1.0,
                     scale_y: 1.0,
@@ -543,13 +587,7 @@ export class AeroEffectsManager {
                     opacity: 255,
                     duration: 190,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                    onStopped: () => {
-                        try {
-                            if (actor && !actor.is_finalized?.())
-                                actor.rotation_angle_x = 0.0;
-                        } catch (_e) { /* ignore */ }
-                        restorePivot();
-                    },
+                    onStopped: () => this._finishActorAnimation(actor, myGen, true),
                 });
             } catch (_e) {
                 // Keep window animation strictly fail-safe
@@ -561,11 +599,11 @@ export class AeroEffectsManager {
             if (!this._settings.get_boolean('enable-window-animations'))
                 return;
             const win = actor?.meta_window;
-            if (!this._isAnimatableWindow(win))
+            if (!actor || actor.is_finalized?.() || !this._isAnimatableWindow(win))
                 return;
 
             try {
-                const restorePivot = this._captureRestorePivot(actor);
+                const { myGen } = this._beginActorAnimation(actor);
                 const closePivot = new Graphene.Point({ x: 0.5, y: 1.0 });
                 if (typeof actor.set_pivot_point === 'function')
                     actor.set_pivot_point(closePivot.x, closePivot.y);
@@ -578,13 +616,7 @@ export class AeroEffectsManager {
                     opacity: 0,
                     duration: 155,
                     mode: Clutter.AnimationMode.EASE_IN_CUBIC,
-                    onStopped: () => {
-                        try {
-                            if (actor && !actor.is_finalized?.())
-                                actor.rotation_angle_x = 0.0;
-                        } catch (_e) { /* ignore */ }
-                        restorePivot();
-                    },
+                    onStopped: () => this._finishActorAnimation(actor, myGen, true),
                 });
             } catch (_e) {
                 // Keep close animation strictly fail-safe
@@ -596,17 +628,20 @@ export class AeroEffectsManager {
             if (!this._settings.get_boolean('enable-window-animations'))
                 return;
             const win = actor?.meta_window;
-            if (!this._isAnimatableWindow(win))
+            if (!actor || actor.is_finalized?.() || !this._isAnimatableWindow(win))
                 return;
 
             try {
+                const { myGen } = this._beginActorAnimation(actor);
                 const geom = this._resolveIconGeometry(win);
                 const easeParams = {
                     scale_x: 0.14,
                     scale_y: 0.14,
+                    rotation_angle_x: 0.0,
                     opacity: 0,
                     duration: 195,
                     mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+                    onStopped: () => this._finishActorAnimation(actor, myGen, true),
                 };
                 if (geom) {
                     easeParams.x = Math.round(geom.x + geom.width * 0.15);
@@ -623,17 +658,20 @@ export class AeroEffectsManager {
             if (!this._settings.get_boolean('enable-window-animations'))
                 return;
             const win = actor?.meta_window;
-            if (!this._isAnimatableWindow(win))
+            if (!actor || actor.is_finalized?.() || !this._isAnimatableWindow(win))
                 return;
 
             try {
+                const { myGen } = this._beginActorAnimation(actor);
                 const frameRect = win.get_frame_rect?.();
                 const easeParams = {
                     scale_x: 1.0,
                     scale_y: 1.0,
+                    rotation_angle_x: 0.0,
                     opacity: 255,
                     duration: 215,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onStopped: () => this._finishActorAnimation(actor, myGen, true),
                 };
                 if (frameRect && frameRect.width > 0 && frameRect.height > 0) {
                     easeParams.x = frameRect.x;
@@ -665,25 +703,28 @@ export class AeroEffectsManager {
                     return;
 
                 try {
-                    const restorePivot = this._captureRestorePivot(actor);
+                    const { myGen, wasInFlight } = this._beginActorAnimation(actor);
                     const centerPivot = new Graphene.Point({ x: 0.5, y: 0.5 });
                     if (typeof actor.set_pivot_point === 'function')
                         actor.set_pivot_point(centerPivot.x, centerPivot.y);
                     else
                         actor.pivot_point = centerPivot;
 
-                    const startScale = isMaximize ? 0.96 : 1.03;
-                    const startOpacity = isMaximize ? 218 : 224;
-                    actor.scale_x = startScale;
-                    actor.scale_y = startScale;
-                    actor.opacity = startOpacity;
+                    if (!wasInFlight) {
+                        const startScale = isMaximize ? 0.96 : 1.03;
+                        const startOpacity = isMaximize ? 218 : 224;
+                        actor.scale_x = startScale;
+                        actor.scale_y = startScale;
+                        actor.opacity = startOpacity;
+                    }
                     actor.ease({
                         scale_x: 1.0,
                         scale_y: 1.0,
+                        rotation_angle_x: 0.0,
                         opacity: 255,
                         duration: 175,
                         mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                        onStopped: restorePivot,
+                        onStopped: () => this._finishActorAnimation(actor, myGen, true),
                     });
                 } catch (_e) {
                     // Keep maximize/unmaximize transition strictly fail-safe
@@ -701,6 +742,7 @@ export class AeroEffectsManager {
         this._restoreUnmaximizeBinding();
         this._shakenWin = null;
         this._shakeMinimized = [];
+        this._animState.clear();
 
         for (const [obj, id] of this._signals) {
             try {

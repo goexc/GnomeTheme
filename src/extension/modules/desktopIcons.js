@@ -10,6 +10,8 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -58,6 +60,52 @@ const PAD_X = 12;
 const PAD_Y = 12;
 const DRAG_THRESHOLD_PX = 6;
 const DOUBLE_CLICK_MS = 450;
+const TYPEAHEAD_RESET_MS = 900;
+const ICON_SIZE_CYCLE = ['small', 'medium', 'large'];
+
+let _MultiMimeSelectionSource = null;
+function _createMultiMimeSelectionSource(mimePayloads) {
+    try {
+        if (!_MultiMimeSelectionSource && Meta?.SelectionSource) {
+            _MultiMimeSelectionSource = GObject.registerClass(
+                class Aero7MultiMimeSelectionSource extends Meta.SelectionSource {
+                    _init(payloads) {
+                        super._init();
+                        this._payloads = payloads;
+                        this._mimetypes = [...payloads.keys()];
+                    }
+
+                    vfunc_get_mimetypes() {
+                        return this._mimetypes;
+                    }
+
+                    vfunc_read_async(mimetype, cancellable, callback) {
+                        const task = Gio.Task.new(this, cancellable, callback);
+                        const bytes = this._payloads.get(mimetype) || null;
+                        if (bytes) {
+                            task.return_pointer(Gio.MemoryInputStream.new_from_bytes(bytes));
+                        } else {
+                            task.return_new_error_literal(
+                                Gio.IOErrorEnum,
+                                Gio.IOErrorEnum.NOT_SUPPORTED,
+                                `Unsupported clipboard mimetype: ${mimetype}`
+                            );
+                        }
+                    }
+
+                    vfunc_read_finish(result) {
+                        return result.propagate_pointer();
+                    }
+                }
+            );
+        }
+        if (_MultiMimeSelectionSource)
+            return new _MultiMimeSelectionSource(mimePayloads);
+    } catch (_e) {
+        // Fallback to St.Clipboard single-MIME write
+    }
+    return null;
+}
 
 export class AeroDesktopIcons {
     constructor(settings, extensionPath = null) {
@@ -84,7 +132,12 @@ export class AeroDesktopIcons {
         this._tileMap = new Map();  // id -> { actor, icon, label, item }
         this._positions = {};       // id -> { col, row, x, y }
         this._selectedIds = new Set();
+        this._cutIds = new Set();
         this._focusItemId = null;
+        this._selectionAnchorId = null;
+        this._typeAheadBuffer = '';
+        this._typeAheadResetTimer = 0;
+        this._lastSizeScrollUs = 0;
 
         this._desktopDirPath = this._resolveDesktopDir();
         this._stateFilePath = GLib.build_filenamev([
@@ -115,12 +168,14 @@ export class AeroDesktopIcons {
         this._lastClickY = 0;
         this._lastLang = null;
 
-        // Context menu & rename dialog state
+        // Context menu, rename & confirm delete dialog state
         this._ctxLayer = null;
         this._ctxSubMenu = null;
         this._ctxKeyId = 0;
         this._renameLayer = null;
         this._renameGrab = null;
+        this._confirmLayer = null;
+        this._confirmGrab = null;
         this._slideshowManager = null;
     }
 
@@ -245,6 +300,7 @@ export class AeroDesktopIcons {
 
         this._layer.connect('button-press-event', (_actor, event) => this._onDesktopPress(event));
         this._layer.connect('key-press-event', (_actor, event) => this._onDesktopKeyPress(event));
+        this._layer.connect('scroll-event', (_actor, event) => this._onDesktopScroll(event));
 
         const bg = Main.layoutManager._backgroundGroup;
         if (bg && bg.get_parent() === global.window_group)
@@ -974,10 +1030,14 @@ export class AeroDesktopIcons {
         for (const item of this._items)
             this._itemMap.set(item.id, item);
 
-        // Prune stale selections
+        // Prune stale selections & cut items
         for (const id of [...this._selectedIds]) {
             if (!this._itemMap.has(id))
                 this._selectedIds.delete(id);
+        }
+        for (const id of [...this._cutIds]) {
+            if (!this._itemMap.has(id))
+                this._cutIds.delete(id);
         }
 
         // Rebuild tile actors cleanly
@@ -992,6 +1052,7 @@ export class AeroDesktopIcons {
 
         this._ensurePositionsAssigned();
         this._layoutAllTiles(false);
+        this._syncSelectionStyles();
         this._ensureZOrder();
     }
 
@@ -1264,7 +1325,153 @@ export class AeroDesktopIcons {
                 tileObj.actor.add_style_class_name('selected');
             else
                 tileObj.actor.remove_style_class_name('selected');
+
+            if (this._cutIds.has(id)) {
+                tileObj.actor.add_style_class_name('aero7-desktop-tile-cut');
+                tileObj.actor.opacity = 128;
+            } else {
+                tileObj.actor.remove_style_class_name('aero7-desktop-tile-cut');
+                tileObj.actor.opacity = 255;
+            }
         }
+    }
+
+    _clearCutState() {
+        if (this._cutIds.size === 0)
+            return;
+        this._cutIds.clear();
+        this._syncSelectionStyles();
+    }
+
+    _selectRangeTo(targetId, keepExisting = false) {
+        const coords = this._getOrderedItemCoords();
+        if (coords.length === 0)
+            return;
+        const anchorId = (this._selectionAnchorId && this._itemMap.has(this._selectionAnchorId))
+            ? this._selectionAnchorId
+            : ((this._focusItemId && this._itemMap.has(this._focusItemId)) ? this._focusItemId : targetId);
+        const idxA = coords.findIndex(c => c.id === anchorId);
+        const idxB = coords.findIndex(c => c.id === targetId);
+        if (idxA < 0 || idxB < 0) {
+            if (!keepExisting)
+                this._selectedIds.clear();
+            this._selectedIds.add(targetId);
+            this._selectionAnchorId = anchorId;
+            this._focusItemId = targetId;
+            return;
+        }
+        const start = Math.min(idxA, idxB);
+        const end = Math.max(idxA, idxB);
+        if (!keepExisting)
+            this._selectedIds.clear();
+        for (let i = start; i <= end; i++)
+            this._selectedIds.add(coords[i].id);
+        this._selectionAnchorId = anchorId;
+        this._focusItemId = targetId;
+    }
+
+    _resetTypeAhead() {
+        this._typeAheadBuffer = '';
+        if (this._typeAheadResetTimer) {
+            try { GLib.Source.remove(this._typeAheadResetTimer); } catch (_e) { /* ignore */ }
+            this._typeAheadResetTimer = 0;
+        }
+    }
+
+    _handleTypeAheadKey(event) {
+        const ch = typeof event.get_key_unicode === 'function' ? event.get_key_unicode() : '';
+        if (!ch || ch.length !== 1 || ch.charCodeAt(0) < 0x20)
+            return false;
+        if (ch === ' ' && this._typeAheadBuffer.length === 0)
+            return false;
+
+        const lowerCh = ch.toLowerCase();
+        const prevBuf = this._typeAheadBuffer;
+        this._typeAheadBuffer = prevBuf + lowerCh;
+
+        if (this._typeAheadResetTimer) {
+            try { GLib.Source.remove(this._typeAheadResetTimer); } catch (_e) { /* ignore */ }
+            this._typeAheadResetTimer = 0;
+        }
+        this._typeAheadResetTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TYPEAHEAD_RESET_MS, () => {
+            this._typeAheadResetTimer = 0;
+            this._typeAheadBuffer = '';
+            return GLib.SOURCE_REMOVE;
+        });
+
+        const coords = this._getOrderedItemCoords();
+        if (coords.length === 0)
+            return false;
+
+        const labelFor = (id) => {
+            const it = this._itemMap.get(id);
+            return String(it?.label || it?.rawName || '').trim().toLowerCase();
+        };
+
+        const curIdx = this._focusItemId ? coords.findIndex(c => c.id === this._focusItemId) : -1;
+        const findPrefix = (prefix, startAfterCurrent = false) => {
+            const total = coords.length;
+            const start = startAfterCurrent && curIdx >= 0 ? (curIdx + 1) % total : 0;
+            for (let step = 0; step < total; step++) {
+                const cand = coords[(start + step) % total];
+                if (labelFor(cand.id).startsWith(prefix))
+                    return cand.id;
+            }
+            return null;
+        };
+
+        let matchedId = findPrefix(this._typeAheadBuffer, false);
+        // Win7 DefView behavior: pressing the same starting letter repeatedly cycles matching icons
+        if (!matchedId && this._typeAheadBuffer.length > 1 && [...this._typeAheadBuffer].every(c => c === lowerCh)) {
+            this._typeAheadBuffer = lowerCh;
+            matchedId = findPrefix(lowerCh, true);
+        }
+        if (!matchedId)
+            return false;
+
+        this._selectedIds.clear();
+        this._selectedIds.add(matchedId);
+        this._focusItemId = matchedId;
+        this._selectionAnchorId = matchedId;
+        this._syncSelectionStyles();
+        return true;
+    }
+
+    _onDesktopScroll(event) {
+        if (this._destroyed || !this._settings.get_boolean('enable-desktop-icons'))
+            return Clutter.EVENT_PROPAGATE;
+        const mods = event.get_state?.() ?? 0;
+        if (!(mods & Clutter.ModifierType.CONTROL_MASK))
+            return Clutter.EVENT_PROPAGATE;
+
+        let step = 0;
+        const dir = event.get_scroll_direction?.();
+        if (dir === Clutter.ScrollDirection.UP) {
+            step = 1;
+        } else if (dir === Clutter.ScrollDirection.DOWN) {
+            step = -1;
+        } else if (dir === Clutter.ScrollDirection.SMOOTH) {
+            const [, dy] = event.get_scroll_delta?.() || [0, 0];
+            if (dy < -0.05)
+                step = 1;
+            else if (dy > 0.05)
+                step = -1;
+        }
+        if (step === 0)
+            return Clutter.EVENT_STOP;
+
+        const nowUs = GLib.get_monotonic_time();
+        if ((nowUs - this._lastSizeScrollUs) < 140000)
+            return Clutter.EVENT_STOP;
+        this._lastSizeScrollUs = nowUs;
+
+        const curSize = this._settings.get_string('desktop-icon-size') || 'medium';
+        const curIdx = ICON_SIZE_CYCLE.indexOf(curSize);
+        const safeIdx = curIdx >= 0 ? curIdx : 1;
+        const nextIdx = Math.max(0, Math.min(ICON_SIZE_CYCLE.length - 1, safeIdx + step));
+        if (nextIdx !== safeIdx)
+            this._settings.set_string('desktop-icon-size', ICON_SIZE_CYCLE[nextIdx]);
+        return Clutter.EVENT_STOP;
     }
 
     _clearSelection() {
@@ -1292,12 +1499,15 @@ export class AeroDesktopIcons {
         const button = event.get_button();
         const state = event.get_state();
         const ctrl = Boolean(state & Clutter.ModifierType.CONTROL_MASK);
+        const shift = Boolean(state & Clutter.ModifierType.SHIFT_MASK);
         const [sx, sy] = event.get_coords();
 
         if (button === 3) {
             if (!this._selectedIds.has(item.id)) {
                 this._selectedIds.clear();
                 this._selectedIds.add(item.id);
+                this._focusItemId = item.id;
+                this._selectionAnchorId = item.id;
                 this._syncSelectionStyles();
             }
             this._openIconContextMenu(item, sx, sy);
@@ -1314,7 +1524,7 @@ export class AeroDesktopIcons {
         // Double-click detection (Clutter 17 removed event.get_click_count(); use monotonic timer + distance)
         const now = GLib.get_monotonic_time() / 1000;
         const clickCount = typeof event.get_click_count === 'function' ? event.get_click_count() : 1;
-        const isDouble = !ctrl && (
+        const isDouble = !ctrl && !shift && (
             clickCount >= 2 ||
             (this._lastClickId === item.id &&
                 (now - this._lastClickTime) <= DOUBLE_CLICK_MS &&
@@ -1331,20 +1541,28 @@ export class AeroDesktopIcons {
             this._lastClickTime = 0;
             this._selectedIds.clear();
             this._selectedIds.add(item.id);
+            this._selectionAnchorId = item.id;
             this._syncSelectionStyles();
             this._activateItem(item);
             return Clutter.EVENT_STOP;
         }
 
         const wasSelected = this._selectedIds.has(item.id);
-        if (ctrl) {
-            if (wasSelected)
+        if (shift) {
+            this._selectRangeTo(item.id, ctrl);
+        } else if (ctrl) {
+            if (wasSelected) {
                 this._selectedIds.delete(item.id);
-            else
+            } else {
                 this._selectedIds.add(item.id);
+                this._selectionAnchorId = item.id;
+            }
         } else if (!wasSelected) {
             this._selectedIds.clear();
             this._selectedIds.add(item.id);
+            this._selectionAnchorId = item.id;
+        } else {
+            this._selectionAnchorId = item.id;
         }
         this._syncSelectionStyles();
         this._focusDesktop();
@@ -1902,6 +2120,26 @@ export class AeroDesktopIcons {
             return Clutter.EVENT_STOP;
         }
 
+        // Win7 DefView Alt+Enter -> Properties for selected item(s)
+        if (alt && !ctrl && !shift && !superMod && (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter)) {
+            this._openPropertiesForSelected();
+            return Clutter.EVENT_STOP;
+        }
+
+        // Win7 DefView Clipboard shortcuts: Ctrl+X (Cut), Ctrl+C (Copy), Ctrl+V (Paste), Ctrl+A (Select All)
+        if (ctrl && !alt && !superMod && (sym === Clutter.KEY_x || sym === Clutter.KEY_X)) {
+            this._cutSelectedFiles();
+            return Clutter.EVENT_STOP;
+        }
+        if (ctrl && !alt && !superMod && (sym === Clutter.KEY_c || sym === Clutter.KEY_C)) {
+            this._copySelectedFiles();
+            return Clutter.EVENT_STOP;
+        }
+        if (ctrl && !alt && !superMod && (sym === Clutter.KEY_v || sym === Clutter.KEY_V)) {
+            const [px, py] = global.get_pointer?.() || [this._workArea.x + 64, this._workArea.y + 64];
+            this._pasteFromClipboard(px, py);
+            return Clutter.EVENT_STOP;
+        }
         if (ctrl && (sym === Clutter.KEY_a || sym === Clutter.KEY_A)) {
             this._selectedIds = new Set(this._items.map(it => it.id));
             this._syncSelectionStyles();
@@ -1912,6 +2150,8 @@ export class AeroDesktopIcons {
             return Clutter.EVENT_STOP;
         }
         if (sym === Clutter.KEY_Escape) {
+            this._resetTypeAhead();
+            this._clearCutState();
             this._clearSelection();
             return Clutter.EVENT_STOP;
         }
@@ -1924,7 +2164,10 @@ export class AeroDesktopIcons {
             return Clutter.EVENT_STOP;
         }
         if (sym === Clutter.KEY_Delete) {
-            this._deleteSelectedFiles();
+            if (shift)
+                this._confirmPermanentDeleteSelected();
+            else
+                this._deleteSelectedFiles();
             return Clutter.EVENT_STOP;
         }
         if (sym === Clutter.KEY_F2 && this._selectedIds.size === 1) {
@@ -1942,7 +2185,13 @@ export class AeroDesktopIcons {
             sym === Clutter.KEY_Home ||
             sym === Clutter.KEY_End
         ) {
+            this._resetTypeAhead();
             if (this._navigateDesktopByKey(sym, shift))
+                return Clutter.EVENT_STOP;
+        }
+        // Win7 DefView 900ms incremental type-ahead prefix jump
+        if (!ctrl && !alt && !superMod) {
+            if (this._handleTypeAheadKey(event))
                 return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_PROPAGATE;
@@ -2123,6 +2372,270 @@ export class AeroDesktopIcons {
             return;
 
         this._moveToTrash(real);
+    }
+
+    _writeFilesToClipboard(mode = 'copy', items = null) {
+        const targets = Array.isArray(items)
+            ? items.filter(it => it && it.kind === 'file' && it.path)
+            : [...this._selectedIds]
+                .map(id => this._itemMap.get(id))
+                .filter(it => it && it.kind === 'file' && it.path);
+        if (targets.length === 0)
+            return false;
+
+        const uris = targets.map(it => this._toFileUri(it.path));
+        const gnomeText = `${mode}\n${uris.join('\n')}`;
+        const uriListText = `${uris.join('\r\n')}\r\n`;
+        const enc = new TextEncoder();
+        const gnomeBytes = new GLib.Bytes(enc.encode(gnomeText));
+        const uriBytes = new GLib.Bytes(enc.encode(uriListText));
+
+        let wroteMulti = false;
+        try {
+            const selection = global.display?.get_selection?.();
+            if (selection && typeof selection.set_owner === 'function' && Meta?.SelectionType?.SELECTION_CLIPBOARD !== undefined) {
+                const payloadMap = new Map([
+                    ['x-special/gnome-copied-files', gnomeBytes],
+                    ['text/uri-list', uriBytes],
+                    ['text/plain;charset=utf-8', uriBytes],
+                ]);
+                const src = _createMultiMimeSelectionSource(payloadMap);
+                if (src) {
+                    selection.set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, src);
+                    wroteMulti = true;
+                }
+            }
+        } catch (_e) {
+            wroteMulti = false;
+        }
+
+        if (!wroteMulti) {
+            try {
+                const clipboard = St.Clipboard.get_default();
+                if (clipboard && typeof clipboard.set_content === 'function') {
+                    clipboard.set_content(St.ClipboardType.CLIPBOARD, 'x-special/gnome-copied-files', gnomeBytes);
+                }
+            } catch (_e) {
+                try {
+                    const clipboard = St.Clipboard.get_default();
+                    clipboard?.set_content?.(St.ClipboardType.CLIPBOARD, 'text/uri-list', uriBytes);
+                } catch (_e2) { /* ignore */ }
+            }
+        }
+
+        this._cutIds.clear();
+        if (mode === 'cut') {
+            for (const it of targets)
+                this._cutIds.add(it.id);
+        }
+        this._syncSelectionStyles();
+        return true;
+    }
+
+    _copySelectedFiles() {
+        return this._writeFilesToClipboard('copy');
+    }
+
+    _cutSelectedFiles() {
+        return this._writeFilesToClipboard('cut');
+    }
+
+    _openPropertiesForSelected(explicitItem = null) {
+        let item = explicitItem;
+        if (!item) {
+            const targetId = (this._focusItemId && this._selectedIds.has(this._focusItemId))
+                ? this._focusItemId
+                : [...this._selectedIds][0];
+            item = targetId ? this._itemMap.get(targetId) : null;
+        }
+        if (!item)
+            return false;
+
+        if (item.id === 'sys:computer') {
+            this._launchLocalBin('aero7-control-panel', ['--page', 'system'], ['gnome-control-center', 'system']);
+            return true;
+        }
+        if (item.id === 'sys:network') {
+            this._launchLocalBin('aero7-control-panel', ['--page', 'network'], ['gnome-control-center', 'network']);
+            return true;
+        }
+        if (item.id === 'sys:home') {
+            const home = GLib.get_home_dir();
+            this._launchLocalBin('aero7-explorer', ['--properties', home], ['nautilus', this._toFileUri(home)]);
+            return true;
+        }
+        if (item.kind === 'file' && item.path) {
+            this._launchLocalBin('aero7-explorer', ['--properties', item.path], ['nautilus', this._toFileUri(item.path)]);
+            return true;
+        }
+        return false;
+    }
+
+    async _deleteRecursiveAsync(file, cancellable) {
+        try {
+            const info = await this._queryFileInfoAsync(file, 'standard::type', cancellable);
+            if (info?.get_file_type?.() === Gio.FileType.DIRECTORY) {
+                const enumerator = await this._enumerateChildrenAsync(file, 'standard::name,standard::type', cancellable);
+                try {
+                    while (!this._destroyed && !cancellable?.is_cancelled?.()) {
+                        const batch = await this._nextFilesAsync(enumerator, 32, cancellable);
+                        if (!batch || batch.length === 0)
+                            break;
+                        for (const childInfo of batch) {
+                            const child = file.get_child(childInfo.get_name());
+                            await this._deleteRecursiveAsync(child, cancellable);
+                        }
+                    }
+                } finally {
+                    await this._closeEnumeratorAsync(enumerator);
+                }
+            }
+        } catch (_e) {
+            // Fall through to direct delete
+        }
+        await this._deleteFileAsync(file, cancellable);
+    }
+
+    _closeConfirmDialog() {
+        if (this._confirmGrab) {
+            try { Main.popModal(this._confirmGrab); } catch (_e) { /* ignore */ }
+            this._confirmGrab = null;
+        }
+        if (this._confirmLayer) {
+            try { this._confirmLayer.destroy(); } catch (_e) { /* ignore */ }
+            this._confirmLayer = null;
+        }
+    }
+
+    _confirmPermanentDeleteSelected() {
+        const real = [...this._selectedIds]
+            .map(id => this._itemMap.get(id))
+            .filter(it => it && it.kind === 'file' && it.path);
+        if (real.length === 0)
+            return;
+
+        this._closeConfirmDialog();
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return;
+
+        this._confirmLayer = new St.Widget({
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+        });
+
+        const overlay = new St.Widget({
+            x: 0,
+            y: 0,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+            style: 'background-color: rgba(0, 14, 32, 0.24);',
+        });
+        overlay.connect('button-press-event', () => {
+            this._closeConfirmDialog();
+            return Clutter.EVENT_STOP;
+        });
+        this._confirmLayer.add_child(overlay);
+
+        const card = new St.BoxLayout({
+            style_class: 'aero7-rename-card',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+        });
+        card.add_child(new St.Label({
+            style_class: 'aero7-rename-title',
+            text: this._t('desktop.permDeleteTitle'),
+        }));
+
+        const msgText = real.length === 1
+            ? this._t('desktop.permDeleteConfirm', { name: real[0].label || real[0].rawName })
+            : this._t('desktop.permDeleteMultiConfirm', { count: String(real.length) });
+        const msgLbl = new St.Label({
+            style_class: 'aero7-confirm-body',
+            text: msgText,
+        });
+        try { msgLbl.clutter_text.line_wrap = true; } catch (_e) { /* ignore */ }
+        card.add_child(msgLbl);
+
+        const commitPermanentDelete = () => {
+            this._closeConfirmDialog();
+            const cancellable = this._ioCancellable;
+            (async () => {
+                for (const it of real) {
+                    if (this._destroyed || cancellable?.is_cancelled?.())
+                        return;
+                    try {
+                        await this._deleteRecursiveAsync(Gio.File.new_for_path(it.path), cancellable);
+                        delete this._positions[it.id];
+                        this._cutIds.delete(it.id);
+                    } catch (e) {
+                        if (!this._isCancelledError(e))
+                            logError(e, `[Aero7-Glass] Permanent delete failed for ${it.path}`);
+                    }
+                }
+                if (!this._destroyed) {
+                    this._selectedIds.clear();
+                    this._savePositions();
+                    this.refresh();
+                }
+            })().catch(() => {});
+        };
+
+        const btnRow = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_align: Clutter.ActorAlign.END,
+            style: 'spacing: 8px;',
+        });
+        const delBtn = new St.Button({
+            style_class: 'aero7-rename-btn',
+            label: this._t('desktop.permDeleteBtn'),
+            can_focus: true,
+        });
+        delBtn.connect('clicked', commitPermanentDelete);
+        const cancelBtn = new St.Button({
+            style_class: 'aero7-rename-btn',
+            label: this._t('desktop.cancel'),
+            can_focus: true,
+        });
+        cancelBtn.connect('clicked', () => this._closeConfirmDialog());
+        btnRow.add_child(delBtn);
+        btnRow.add_child(cancelBtn);
+        card.add_child(btnRow);
+
+        card.connect('key-press-event', (_a, ev) => {
+            const s = ev.get_key_symbol();
+            if (s === Clutter.KEY_Escape) {
+                this._closeConfirmDialog();
+                return Clutter.EVENT_STOP;
+            }
+            if (s === Clutter.KEY_Return || s === Clutter.KEY_KP_Enter) {
+                commitPermanentDelete();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._confirmLayer.add_child(card);
+        Main.uiGroup.add_child(this._confirmLayer);
+
+        const wa = getMonitorWorkArea(monitor, this._settings);
+        const [, natW] = card.get_preferred_width(-1);
+        const [, natH] = card.get_preferred_height(-1);
+        card.set_position(
+            Math.round((wa.x - monitor.x) + (wa.width - Math.max(340, natW)) / 2),
+            Math.round((wa.y - monitor.y) + (wa.height - Math.max(130, natH)) / 2)
+        );
+
+        try {
+            this._confirmGrab = Main.pushModal(this._confirmLayer, { actionMode: Shell.ActionMode.POPUP });
+        } catch (_e) {
+            this._confirmGrab = null;
+        }
+        delBtn.grab_key_focus();
     }
 
     _emptyTrash() {
@@ -2473,6 +2986,8 @@ export class AeroDesktopIcons {
             }
 
             if (pastedIds.length > 0 && !this._destroyed) {
+                if (parsed.mode === 'cut')
+                    this._cutIds.clear();
                 this._savePositions();
                 this._selectedIds.clear();
                 for (const id of pastedIds)
@@ -2878,6 +3393,15 @@ export class AeroDesktopIcons {
         } else if (item.kind === 'file') {
             entries.push({ sep: true });
             entries.push({
+                label: this._t('desktop.cut'),
+                onClick: () => this._cutSelectedFiles(),
+            });
+            entries.push({
+                label: this._t('desktop.copy'),
+                onClick: () => this._copySelectedFiles(),
+            });
+            entries.push({ sep: true });
+            entries.push({
                 label: this._t('desktop.rename'),
                 onClick: () => this._openRenameDialog(item),
             });
@@ -2889,6 +3413,10 @@ export class AeroDesktopIcons {
             entries.push({
                 label: this._t('desktop.openLocation'),
                 onClick: () => this._launchLocalBin('aero7-explorer', [this._desktopDirPath], ['nautilus', this._toFileUri(this._desktopDirPath)]),
+            });
+            entries.push({
+                label: this._t('desktop.properties'),
+                onClick: () => this._openPropertiesForSelected(item),
             });
         }
 
@@ -3028,8 +3556,10 @@ export class AeroDesktopIcons {
         this._destroyed = true;
         this._scanGen += 1;
         this._cancelActivePointerOp();
+        this._resetTypeAhead();
         this._closeContextMenu();
         this._closeRenameDialog();
+        this._closeConfirmDialog();
 
         if (this._refreshTimerId) {
             GLib.Source.remove(this._refreshTimerId);
@@ -3066,6 +3596,7 @@ export class AeroDesktopIcons {
         this._tileMap.clear();
         this._itemMap.clear();
         this._selectedIds.clear();
+        this._cutIds.clear();
         this._slideshowManager = null;
     }
 }
