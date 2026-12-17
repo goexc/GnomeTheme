@@ -42,6 +42,7 @@ from ..core.media_types import (
     VideoAdjustments,
     format_timecode,
 )
+from ..core.mpris_service import MprisService
 from ..core.playlist import (
     PlaylistItem,
     PlaylistManager,
@@ -197,11 +198,27 @@ class PotPlayerMainWindow(FramelessPotWindow):
         self._storyboardFramesReady.connect(self._on_storyboard_frames_ready, Qt.ConnectionType.QueuedConnection)
         self._coverArtReady.connect(self._on_cover_art_ready)
 
+        # Optional standard Freedesktop MPRIS2 D-Bus media integration
+        self._mpris = MprisService(
+            on_play=self._mpris_play,
+            on_pause=self._mpris_pause,
+            on_play_pause=self.toggle_play_pause,
+            on_stop=self.stop_playback,
+            on_next=self.play_next,
+            on_previous=self.play_previous,
+            on_seek_us=lambda offset_us: self.seek_relative(float(offset_us) / 1_000_000.0),
+            on_raise=self.restore_from_boss_or_tray,
+            on_quit=self.close,
+            on_set_volume=lambda vol: self.set_volume(int(round(vol * 100.0))),
+        )
+        self._mpris.start()
+
         # Apply saved theme, geometry & audio/sub defaults
         self._apply_live_preferences(initial=True)
         self._restore_window_geometry()
         self.control_bar.set_repeat_mode(self.playlist.repeat_mode)
         self._update_window_title()
+        self._sync_mpris_state()
         self.video_area.set_hud_visible(True)
 
     # ------------------------------------------------------------------
@@ -364,9 +381,51 @@ class PotPlayerMainWindow(FramelessPotWindow):
     # ------------------------------------------------------------------
     # Backend Event Handlers
     # ------------------------------------------------------------------
+    def _mpris_play(self) -> None:
+        if self.backend.is_idle():
+            self.toggle_play_pause()
+        elif self.backend.is_paused():
+            self.backend.play()
+
+    def _mpris_pause(self) -> None:
+        if not self.backend.is_idle() and not self.backend.is_paused():
+            self.backend.pause()
+
+    def _sync_mpris_state(self) -> None:
+        if not hasattr(self, "_mpris"):
+            return
+        if self.backend.is_idle():
+            status = "Stopped"
+        elif self.backend.is_paused():
+            status = "Paused"
+        else:
+            status = "Playing"
+        item = self._current_item
+        title = item.title if item is not None else (
+            Path(self._current_path).stem if self._current_path else ""
+        )
+        artist = item.artist if item is not None else ""
+        album = item.album if item is not None else ""
+        pl = self.playlist.active_album
+        has_many = len(pl.items) > 1
+        self._mpris.update_state(
+            playback_status=status,
+            title=title,
+            artist=artist,
+            album=album,
+            media_path=self._current_path,
+            duration_sec=self._duration,
+            position_sec=self._position,
+            volume=(0.0 if self._audio_state.muted else self._audio_state.volume / 100.0),
+            can_go_next=has_many,
+            can_go_previous=has_many,
+        )
+
     def _on_position_changed(self, pos: float) -> None:
         self._position = pos
         self.control_bar.set_time(self._position, self._duration)
+        if hasattr(self, "_mpris"):
+            self._mpris.update_state(position_sec=pos)
 
     def _on_duration_changed(self, dur: float) -> None:
         self._duration = dur
@@ -375,15 +434,19 @@ class PotPlayerMainWindow(FramelessPotWindow):
             cur.duration = dur
             self.playlist_panel.refresh()
         self.control_bar.set_time(self._position, self._duration)
+        self._sync_mpris_state()
 
     def _on_paused_changed(self, paused: bool) -> None:
         self._session.on_paused_changed(paused)
+        self._sync_mpris_state()
 
     def _on_idle_changed(self, idle: bool) -> None:
         self._session.on_idle_changed(idle)
+        self._sync_mpris_state()
 
     def _on_file_loaded(self, path: str) -> None:
         self._session.on_file_loaded(path)
+        self._sync_mpris_state()
 
     def _on_eof_reached(self, reason: str) -> None:
         self._session.handle_eof_reached(reason)
@@ -516,12 +579,14 @@ class PotPlayerMainWindow(FramelessPotWindow):
     # ------------------------------------------------------------------
     def set_volume(self, vol: int) -> None:
         self._session.set_volume(vol)
+        self._sync_mpris_state()
 
     def adjust_volume(self, delta: int) -> None:
         self.set_volume(self._audio_state.volume + delta)
 
     def toggle_mute(self) -> None:
         self._session.toggle_mute()
+        self._sync_mpris_state()
 
     def apply_audio_state(self, state: AudioState, osd_msg: str = "") -> None:
         self._session.apply_audio_state(state, osd_msg=osd_msg)
@@ -1134,6 +1199,8 @@ class PotPlayerMainWindow(FramelessPotWindow):
         if self.tray_icon is not None:
             self.tray_icon.hide()
 
+        if hasattr(self, "_mpris"):
+            self._mpris.stop()
         self._preview_popup.hide()
         self._thumb_worker.shutdown()
         self.backend.shutdown()

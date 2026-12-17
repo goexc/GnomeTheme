@@ -29,9 +29,9 @@ class WindowSizingTests(unittest.TestCase):
         )
 
     def test_usable_screen_size_wayland_vs_x11(self) -> None:
-        # Wayland: availableGeometry == geometry -> conservative taskbar reserve applied
-        self.assertEqual(compute_usable_screen_size(2560, 1440, 2560, 1440), (2560, 1396))
-        self.assertEqual(compute_usable_screen_size(1920, 1080, 1920, 1080), (1920, 1036))
+        # Wayland: availableGeometry == geometry -> conservative 50px taskbar reserve applied
+        self.assertEqual(compute_usable_screen_size(2560, 1440, 2560, 1440), (2560, 1390))
+        self.assertEqual(compute_usable_screen_size(1920, 1080, 1920, 1080), (1920, 1030))
         # X11 / Windows: availableGeometry already excludes taskbar -> untouched
         self.assertEqual(compute_usable_screen_size(1920, 1080, 1920, 1040), (1920, 1040))
 
