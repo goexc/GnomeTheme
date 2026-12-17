@@ -180,6 +180,24 @@ window.aero7-cp-window .aero7-address-icon {
   -gtk-icon-style: regular;
 }
 
+window.aero7-cp-window entry.aero7-path-entry {
+  min-height: 22px;
+  padding: 0 5px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+  color: #101e2e;
+  font-size: 9pt;
+}
+
+window.aero7-cp-window entry.aero7-path-entry:focus-within {
+  outline: none;
+  box-shadow: none;
+}
+
 window.aero7-cp-window button.aero7-crumb-btn,
 window.aero7-cp-window button.aero7-crumb-chev {
   min-height: 22px;

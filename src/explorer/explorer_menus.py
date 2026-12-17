@@ -57,6 +57,13 @@ from aero7_window import (  # noqa: E402
     show_aero7_prompt_dialog,
 )
 
+try:
+    import aero7_window as _a7w_menus  # noqa: E402
+
+    Win32MenuBarController = getattr(_a7w_menus, "Win32MenuBarController", None)
+except Exception:
+    Win32MenuBarController = None  # type: ignore[assignment,misc]
+
 _open_with = importlib.import_module("open_with_dialog")
 
 
@@ -78,10 +85,22 @@ _M22_STRINGS: dict[str, dict[str, str]] = {
         "cmd.redo_action": "Redo {action}",
         "undo.rename": "Rename",
         "undo.move": "Move",
+        "undo.copy": "Copy",
         "undo.new_folder": "New Folder",
         "undo.trash": "Delete",
         "undo.error_title": "Undo / Redo Error",
         "search.scanning": "Searching... ({n} found)",
+        "search.add_filter": "Add a search filter",
+        "search.filter_date": "Date modified:",
+        "search.filter_size": "Size:",
+        "search.filter_kind": "Kind:",
+        "search.filter_ext": "File extension:",
+        "search.filter_content": "Content:",
+        "search.date_today": "Today",
+        "search.date_week": "This week",
+        "search.date_month": "This month",
+        "search.date_year": "This year",
+        "tip.stop": "Stop (Esc)",
     },
     "zh-CN": {
         "cmd.open_with": "打开方式",
@@ -99,10 +118,22 @@ _M22_STRINGS: dict[str, dict[str, str]] = {
         "cmd.redo_action": "重做 {action}",
         "undo.rename": "重命名",
         "undo.move": "移动",
+        "undo.copy": "复制",
         "undo.new_folder": "新建文件夹",
         "undo.trash": "删除",
         "undo.error_title": "撤销 / 重做失败",
         "search.scanning": "正在搜索... (已找到 {n} 项)",
+        "search.add_filter": "添加搜索筛选器",
+        "search.filter_date": "修改日期:",
+        "search.filter_size": "大小:",
+        "search.filter_kind": "类型:",
+        "search.filter_ext": "扩展名:",
+        "search.filter_content": "内容:",
+        "search.date_today": "今天",
+        "search.date_week": "本周",
+        "search.date_month": "本月",
+        "search.date_year": "今年",
+        "tip.stop": "停止 (Esc)",
     },
     "zh-TW": {
         "cmd.open_with": "開啟檔案",
@@ -120,10 +151,22 @@ _M22_STRINGS: dict[str, dict[str, str]] = {
         "cmd.redo_action": "重做 {action}",
         "undo.rename": "重新命名",
         "undo.move": "移動",
+        "undo.copy": "複製",
         "undo.new_folder": "新增資料夾",
         "undo.trash": "刪除",
         "undo.error_title": "復原 / 重做失敗",
         "search.scanning": "正在搜尋... (已找到 {n} 個項目)",
+        "search.add_filter": "新增搜尋篩選",
+        "search.filter_date": "修改日期:",
+        "search.filter_size": "大小:",
+        "search.filter_kind": "種類:",
+        "search.filter_ext": "副檔名:",
+        "search.filter_content": "內容:",
+        "search.date_today": "今天",
+        "search.date_week": "本週",
+        "search.date_month": "本月",
+        "search.date_year": "今年",
+        "tip.stop": "停止 (Esc)",
     },
     "ja": {
         "cmd.open_with": "プログラムから開く",
@@ -141,10 +184,22 @@ _M22_STRINGS: dict[str, dict[str, str]] = {
         "cmd.redo_action": "やり直し ({action})",
         "undo.rename": "名前の変更",
         "undo.move": "移動",
+        "undo.copy": "コピー",
         "undo.new_folder": "新しいフォルダー",
         "undo.trash": "削除",
         "undo.error_title": "元に戻す / やり直しエラー",
         "search.scanning": "検索中... ({n} 件一致)",
+        "search.add_filter": "検索フィルターの追加",
+        "search.filter_date": "更新日時:",
+        "search.filter_size": "サイズ:",
+        "search.filter_kind": "種類:",
+        "search.filter_ext": "拡張子:",
+        "search.filter_content": "内容:",
+        "search.date_today": "今日",
+        "search.date_week": "今週",
+        "search.date_month": "今月",
+        "search.date_year": "今年",
+        "tip.stop": "中止 (Esc)",
     },
     "ko": {
         "cmd.open_with": "연결 프로그램",
@@ -162,10 +217,22 @@ _M22_STRINGS: dict[str, dict[str, str]] = {
         "cmd.redo_action": "다시 실행 ({action})",
         "undo.rename": "이름 바꾸기",
         "undo.move": "이동",
+        "undo.copy": "복사",
         "undo.new_folder": "새 폴더",
         "undo.trash": "삭제",
         "undo.error_title": "실행 취소 / 다시 실행 오류",
         "search.scanning": "검색 중... ({n}개 찾음)",
+        "search.add_filter": "검색 필터 추가",
+        "search.filter_date": "수정한 날짜:",
+        "search.filter_size": "크기:",
+        "search.filter_kind": "종류:",
+        "search.filter_ext": "확장명:",
+        "search.filter_content": "내용:",
+        "search.date_today": "오늘",
+        "search.date_week": "이번 주",
+        "search.date_month": "이번 달",
+        "search.date_year": "올해",
+        "tip.stop": "중지 (Esc)",
     },
 }
 
@@ -320,22 +387,35 @@ def _add_slider_mode_row(
 # ------------------------------------------------------------------
 
 def rebuild_menu_bar(win: Any) -> None:
+    prev_ctrl = getattr(win, "_menubar_ctrl", None)
+    if prev_ctrl is not None:
+        try:
+            prev_ctrl.destroy()
+        except Exception:
+            pass
+        win._menubar_ctrl = None
+
     while child := win.menu_bar.get_first_child():
         win.menu_bar.remove(child)
     t = win.i18n.t
     menus = [
-        ("file", t("menu.file"), lambda b: show_menubar_file(win, b)),
-        ("edit", t("menu.edit"), lambda b: show_menubar_edit(win, b)),
-        ("view", t("menu.view"), lambda b: show_menubar_view(win, b)),
-        ("tools", t("menu.tools"), lambda b: show_menubar_tools(win, b)),
-        ("help", t("menu.help"), lambda b: show_menubar_help(win, b)),
+        ("file", t("menu.file"), lambda b: _build_menubar_file_popover(win, b)),
+        ("edit", t("menu.edit"), lambda b: _build_menubar_edit_popover(win, b)),
+        ("view", t("menu.view"), lambda b: _build_menubar_view_popover(win, b)),
+        ("tools", t("menu.tools"), lambda b: _build_menubar_tools_popover(win, b)),
+        ("help", t("menu.help"), lambda b: _build_menubar_help_popover(win, b)),
     ]
-    for _mid, label, handler in menus:
+    ctrl = Win32MenuBarController(menubar=win.menu_bar, wire_clicks=True) if Win32MenuBarController is not None else None
+    win._menubar_ctrl = ctrl
+    for _mid, label, factory in menus:
         btn = Gtk.Button(label=label)
         btn.add_css_class("aero7-menubar-btn")
         btn.set_focus_on_click(False)
-        btn.connect("clicked", handler)
         win.menu_bar.append(btn)
+        if ctrl is not None:
+            ctrl.register(btn, factory)
+        else:
+            btn.connect("clicked", lambda b, f=factory: f(b).popup_at())
 
 
 def make_cmd_btn(label: str, callback: Callable[[Gtk.Button], None], *, dropdown: bool = False) -> Gtk.Button:
@@ -471,12 +551,14 @@ def show_root_crumb_dropdown(win: Any, anchor: Gtk.Widget) -> None:
     roots = [
         (t("place.desktop"), "user-desktop", xdg["desktop"].as_uri()),
         (t("place.home"), "user-home", xdg["home"].as_uri()),
+        (t("nav.libraries"), "aero7-libraries", fs.LIBRARIES_URI),
         (t("place.documents"), "aero7-lib-documents", xdg["documents"].as_uri()),
         (t("place.pictures"), "aero7-lib-pictures", xdg["pictures"].as_uri()),
         (t("place.music"), "aero7-lib-music", xdg["music"].as_uri()),
         (t("place.videos"), "aero7-lib-videos", xdg["videos"].as_uri()),
         (t("nav.computer"), "computer", fs.COMPUTER_URI),
         (t("nav.network"), "network-workgroup", fs.NETWORK_URI),
+        (t("cmd.control_panel"), "preferences-system", fs.CONTROL_PANEL_URI),
         (t("nav.trash"), trash_icon, fs.TRASH_URI),
     ]
     pop = new_win32_menu(win, anchor, min_width=190)
@@ -514,6 +596,9 @@ def show_crumb_dropdown(
         hard, rem = fs.list_computer_drives(win.i18n.t("place.root"))
         for d in hard + rem:
             items.append((d.name, d.icon_name, d.uri))
+    elif uri == fs.LIBRARIES_URI:
+        for lib_entry in fs.list_libraries(win.xdg):
+            items.append((lib_entry.display_name, lib_entry.icon_name, lib_entry.uri))
     elif local_path:
         for name, sub_uri in fs.list_subdirectories(local_path, limit=24, show_hidden=win.show_hidden):
             items.append((name, "folder", sub_uri))
@@ -850,13 +935,14 @@ def show_share_popover(win: Any, anchor: Gtk.Widget) -> None:
     pop.popup_at()
 
 
-def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
+def _build_menubar_file_popover(win: Any, anchor: Gtk.Widget) -> Win32MenuPopover:
     t = win.i18n.t
     cur_p = win._current_local_path()
     has_sel = bool(win.selected_entries)
     can_rename = len(win.selected_entries) == 1 and win.current_uri != fs.TRASH_URI
     can_props = bool(win.selected_entries)
-    pop = new_win32_menu(win, anchor, min_width=206)
+    pop = Win32MenuPopover(anchor, min_width=206)
+    pop.set_position(Gtk.PositionType.BOTTOM)
     pop.add_item(t("cmd.open"), lambda: (win._dismiss_temp_menu_bar(), win._open_selected()), sensitive=has_sel, bold=has_sel)
     pop.add_item(t("cmd.open_new_win"), lambda: (win._dismiss_temp_menu_bar(), win._open_in_new_window()), icon_name="folder", shortcut="Ctrl+N")
     if cur_p:
@@ -889,12 +975,17 @@ def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
     )
     pop.add_separator()
     pop.add_item(t("cmd.close"), win.close, shortcut="Ctrl+W")
+    return pop
+
+
+def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
+    pop = _build_menubar_file_popover(win, anchor)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
 
 
-def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
+def _build_menubar_edit_popover(win: Any, anchor: Gtk.Widget) -> Win32MenuPopover:
     t = win.i18n.t
     has_sel = bool(win.selected_entries)
     can_edit = has_sel and win.current_uri != fs.TRASH_URI
@@ -903,7 +994,8 @@ def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
     stack = getattr(win, "undo_stack", None)
     can_undo = bool(stack is not None and stack.can_undo)
     can_redo = bool(stack is not None and stack.can_redo)
-    pop = new_win32_menu(win, anchor, min_width=206)
+    pop = Win32MenuPopover(anchor, min_width=206)
+    pop.set_position(Gtk.PositionType.BOTTOM)
     pop.add_item(
         _undo_menu_label(win),
         lambda: (win._dismiss_temp_menu_bar(), win._undo_action()),
@@ -924,14 +1016,20 @@ def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
     pop.add_separator()
     pop.add_item(t("cmd.select_all"), lambda: (win._dismiss_temp_menu_bar(), win._select_all()), shortcut="Ctrl+A", sensitive=can_select)
     pop.add_item(t("cmd.invert_selection"), lambda: (win._dismiss_temp_menu_bar(), win._invert_selection()), sensitive=can_select)
+    return pop
+
+
+def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
+    pop = _build_menubar_edit_popover(win, anchor)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
 
 
-def show_menubar_view(win: Any, anchor: Gtk.Widget) -> None:
+def _build_menubar_view_popover(win: Any, anchor: Gtk.Widget) -> Win32MenuPopover:
     t = win.i18n.t
-    pop = new_win32_menu(win, anchor, min_width=212)
+    pop = Win32MenuPopover(anchor, min_width=212)
+    pop.set_position(Gtk.PositionType.BOTTOM)
     pop.add_item(t("cmd.show_status_bar"), lambda: (win._dismiss_temp_menu_bar(), win._toggle_status_bar()), checked=win.show_status_bar)
     pop.add_submenu(t("cmd.layout"), lambda sub: populate_layout_submenu(win, sub), icon_name="aero7-cmd-layout")
     pop.add_separator()
@@ -950,33 +1048,125 @@ def show_menubar_view(win: Any, anchor: Gtk.Widget) -> None:
     pop.add_separator()
     pop.add_item(t("cmd.menu_go_up"), lambda: (win._dismiss_temp_menu_bar(), win.go_up()), shortcut="Alt+Up")
     pop.add_item(t("tip.refresh"), lambda: (win._dismiss_temp_menu_bar(), win.reload()), icon_name="aero7-addr-refresh", shortcut="F5")
+    return pop
+
+
+def show_menubar_view(win: Any, anchor: Gtk.Widget) -> None:
+    pop = _build_menubar_view_popover(win, anchor)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
 
 
-def show_menubar_tools(win: Any, anchor: Gtk.Widget) -> None:
+def _build_menubar_tools_popover(win: Any, anchor: Gtk.Widget) -> Win32MenuPopover:
     t = win.i18n.t
     cur_p = win._current_local_path()
-    pop = new_win32_menu(win, anchor, min_width=216)
+    pop = Win32MenuPopover(anchor, min_width=216)
+    pop.set_position(Gtk.PositionType.BOTTOM)
     pop.add_item(t("cmd.map_drive"), lambda: (win._dismiss_temp_menu_bar(), win._prompt_map_network_drive()), icon_name="network-workgroup")
     pop.add_item(t("cmd.control_panel"), lambda: (win._dismiss_temp_menu_bar(), fs.open_control_panel()), icon_name="preferences-system")
     if cur_p:
         pop.add_item(t("cmd.open_terminal"), lambda p=cur_p: (win._dismiss_temp_menu_bar(), fs.open_terminal_in(p)), icon_name="utilities-terminal")
     pop.add_separator()
     pop.add_item(t("cmd.folder_options"), lambda: (win._dismiss_temp_menu_bar(), win._show_folder_options_dialog()), icon_name="folder")
+    return pop
+
+
+def show_menubar_tools(win: Any, anchor: Gtk.Widget) -> None:
+    pop = _build_menubar_tools_popover(win, anchor)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
+
+
+def _build_menubar_help_popover(win: Any, anchor: Gtk.Widget) -> Win32MenuPopover:
+    t = win.i18n.t
+    pop = Win32MenuPopover(anchor, min_width=196)
+    pop.set_position(Gtk.PositionType.BOTTOM)
+    pop.add_item(t("tip.help"), lambda: (win._dismiss_temp_menu_bar(), win._show_about_dialog()), icon_name="aero7-help-orb")
+    return pop
 
 
 def show_menubar_help(win: Any, anchor: Gtk.Widget) -> None:
-    t = win.i18n.t
-    pop = new_win32_menu(win, anchor, min_width=196)
-    pop.add_item(t("tip.help"), lambda: (win._dismiss_temp_menu_bar(), win._show_about_dialog()), icon_name="aero7-help-orb")
+    pop = _build_menubar_help_popover(win, anchor)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
+
+
+def show_search_filter_popover(win: Any, anchor: Gtk.Widget) -> Gtk.Popover:
+    """
+    Authentic Windows 7 Explorer focus-triggered 'Add a search filter' popover
+    inserting `datemodified:`, `size:`, `kind:`, `ext:`, or `content:` tokens.
+    """
+    prev = getattr(win, "_search_filter_popover", None)
+    if prev is not None:
+        try:
+            prev.popdown()
+            prev.unparent()
+        except Exception:
+            pass
+        win._search_filter_popover = None
+
+    pop = Gtk.Popover()
+    pop.add_css_class("aero7-popover")
+    pop.add_css_class("aero7-search-filter-popover")
+    pop.set_has_arrow(False)
+    pop.set_autohide(False)
+    pop.set_position(Gtk.PositionType.BOTTOM)
+    pop.set_halign(Gtk.Align.START)
+    pop.set_parent(anchor)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    box.add_css_class("aero7-search-filter-box")
+
+    hdr = Gtk.Label(label=_tr(win.i18n, "search.add_filter"), xalign=0.0)
+    hdr.add_css_class("aero7-search-filter-hdr")
+    box.append(hdr)
+
+    def _insert_token(token: str) -> None:
+        cur = win.search_entry.get_text().strip()
+        new_text = f"{cur} {token}" if cur else token
+        win.search_entry.set_text(new_text)
+        win.search_entry.grab_focus()
+        win.search_entry.set_position(-1)
+        try:
+            pop.popdown()
+        except Exception:
+            pass
+
+    chips = [
+        (_tr(win.i18n, "search.filter_date") + " " + _tr(win.i18n, "search.date_today"), "datemodified:today"),
+        (_tr(win.i18n, "search.filter_date") + " " + _tr(win.i18n, "search.date_week"), "datemodified:thisweek"),
+        (_tr(win.i18n, "search.filter_date") + " " + _tr(win.i18n, "search.date_month"), "datemodified:thismonth"),
+        (_tr(win.i18n, "search.filter_size") + " >1MB", "size:>1mb"),
+        (_tr(win.i18n, "search.filter_kind") + " picture", "kind:picture"),
+        (_tr(win.i18n, "search.filter_ext") + " .pdf", "ext:pdf"),
+        (_tr(win.i18n, "search.filter_content"), "content:"),
+    ]
+    for lbl, tok in chips:
+        btn = Gtk.Button(label=lbl)
+        btn.add_css_class("aero7-search-filter-item")
+        btn.set_halign(Gtk.Align.FILL)
+        btn.set_focus_on_click(False)
+        btn.connect("clicked", lambda _b, tk=tok: _insert_token(tk))
+        box.append(btn)
+
+    pop.set_child(box)
+    win._search_filter_popover = pop
+
+    def _on_closed(_p: Gtk.Popover) -> None:
+        if getattr(win, "_search_filter_popover", None) is pop:
+            win._search_filter_popover = None
+        try:
+            if pop.get_parent() is not None:
+                pop.unparent()
+        except Exception:
+            pass
+
+    pop.connect("closed", _on_closed)
+    pop.popup()
+    return pop
 
 
 def show_organize_popover(win: Any, anchor: Gtk.Widget) -> None:

@@ -28,6 +28,8 @@ from gi.repository import Gio, GLib
 COMPUTER_URI = "aero7://computer"
 RECENT_URI = "aero7://recent"
 NETWORK_URI = "aero7://network"
+LIBRARIES_URI = "aero7://libraries"
+CONTROL_PANEL_URI = "aero7://controlpanel"
 TRASH_URI = "trash:///"
 
 ARCHIVE_EXTS = {
@@ -326,6 +328,8 @@ def list_directory(uri: str, show_hidden: bool = False) -> list[FileEntry]:
         return list_recent_files(xdg)
     if uri == NETWORK_URI:
         return list_network_mounts()
+    if uri == LIBRARIES_URI:
+        return list_libraries(xdg)
 
     gfile = Gio.File.new_for_uri(uri)
     attrs = (
@@ -437,6 +441,46 @@ def list_recent_files(xdg: dict[str, Path]) -> list[FileEntry]:
         )
         if len(entries) >= 40:
             break
+    return entries
+
+
+def list_libraries(xdg: dict[str, Path]) -> list[FileEntry]:
+    """Return the 4 classic Windows 7 Libraries (Documents, Music, Pictures, Videos)."""
+    specs = (
+        ("documents", "Documents", "aero7-lib-documents"),
+        ("music", "Music", "aero7-lib-music"),
+        ("pictures", "Pictures", "aero7-lib-pictures"),
+        ("videos", "Videos", "aero7-lib-videos"),
+    )
+    entries: list[FileEntry] = []
+    for key, fallback_name, icon_name in specs:
+        target = xdg.get(key)
+        if target is None:
+            continue
+        try:
+            st = target.stat() if target.exists() else None
+            mtime = float(st.st_mtime) if st is not None else 0.0
+        except OSError:
+            mtime = 0.0
+        try:
+            uri = target.as_uri()
+        except ValueError:
+            uri = f"file://{target}"
+        entries.append(
+            FileEntry(
+                name=target.name or fallback_name,
+                display_name=target.name or fallback_name,
+                uri=uri,
+                path=str(target),
+                is_dir=True,
+                is_hidden=False,
+                size=0,
+                mtime=mtime,
+                content_type="inode/directory",
+                icon_name=icon_name,
+                type_key="type.folder",
+            )
+        )
     return entries
 
 

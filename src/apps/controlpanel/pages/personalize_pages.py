@@ -30,6 +30,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_file_dialog import select_folder_dialog  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Win32MenuPopover,
     make_color_icon,
@@ -51,9 +52,9 @@ from ..backend.personalize_backend import (  # noqa: E402
     _describe_desktop_background_summary,
     _find_matching_win7_swatch_hex,
     _find_win7_swatch_name,
-    _hex_to_hsv,
+    _hex_to_hsl,
     _hex_to_rgb,
-    _hsv_to_hex,
+    _hsl_to_hex,
     _load_cached_thumb_pixbuf,
     _load_gsettings,
     _make_bg_position_preview,
@@ -81,6 +82,7 @@ from ..backend.personalize_backend import (  # noqa: E402
     load_active_theme_state,
     load_custom_themes,
     load_slideshow_config,
+    mirror_colorization_to_dwm_config_toml,
     pick_next_wallpaper,
     probe_slideshow_timer_status_async,
     resolve_theme_wallpapers,
@@ -1339,30 +1341,25 @@ def rebuild_desktop_background_page(win: Any) -> None:
         loc_holder.append(dd)
 
     def _on_browse_folder(_btn: Gtk.Button) -> None:
-        fd = Gtk.FileDialog()
-        fd.set_title(t("pers.slide_folder_dlg"))
-        fd.set_modal(True)
-        try:
-            if pics_dir and _safe_is_dir(Path(pics_dir)):
-                fd.set_initial_folder(Gio.File.new_for_path(pics_dir))
-        except Exception:
-            pass
+        init_dir = pics_dir if (pics_dir and _safe_is_dir(Path(pics_dir))) else str(Path.home())
 
-        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.select_folder_finish(res)
-            except (GLib.Error, Exception):
+        def _done(chosen_path: str | None) -> None:
+            if not chosen_path:
                 return
-            if gf is None or not gf.get_path():
-                return
-            chosen_dir = str(Path(gf.get_path()))
+            chosen_dir = str(Path(chosen_path))
             if chosen_dir not in state["custom_folders"]:
                 state["custom_folders"].append(chosen_dir)
             state["loc_id"] = f"folder:{chosen_dir}"
             _rebuild_location_dropdown()
             _render_gallery()
 
-        fd.select_folder(win, None, _done)
+        select_folder_dialog(
+            win,
+            title=t("pers.slide_folder_dlg"),
+            initial_dir=init_dir,
+            callback=_done,
+            i18n=win.i18n,
+        )
 
     def _on_select_all(_btn: Gtk.Button) -> None:
         if state["loc_id"] == "solid" or not state["visible_paths"]:
@@ -1542,13 +1539,14 @@ def rebuild_window_color_page(win: Any) -> None:
             pass
     init_trans = _read_transparency_enabled(gs)
     init_intensity = _clamp_float((init_gop - 0.12) / (0.85 - 0.12), 0.0, 1.0, 0.30)
-    ih, isat, iv = _hex_to_hsv(init_hex)
+    ih, isat, ilum = _hex_to_hsl(init_hex)
 
     wc_state: dict[str, Any] = {
         "hex": init_hex,
         "h": ih,
         "s": isat,
-        "v": iv,
+        "l": ilum,
+        "v": ilum,
         "transparency": init_trans,
         "intensity": init_intensity,
         "saved_blur": (max(6, init_blur[0]), max(4, init_blur[1])),
@@ -1595,35 +1593,53 @@ def rebuild_window_color_page(win: Any) -> None:
             else:
                 btn.remove_css_class("selected")
         if update_sliders:
-            nh, ns, nv = _hex_to_hsv(norm)
+            nh, ns, nl = _hex_to_hsl(norm)
             if ns < 0.5:
                 nh = wc_state["h"]
-            wc_state["h"], wc_state["s"], wc_state["v"] = nh, ns, nv
+            wc_state["h"], wc_state["s"], wc_state["l"], wc_state["v"] = nh, ns, nl, nl
             prev = wc_state["syncing"]
             wc_state["syncing"] = True
             try:
                 sc_h.set_value(nh)
                 sc_s.set_value(ns)
-                sc_v.set_value(nv)
+                sc_v.set_value(nl)
                 lbl_h.set_text(f"{int(round(nh))}°")
                 lbl_s.set_text(f"{int(round(ns))}%")
-                lbl_v.set_text(f"{int(round(nv))}%")
+                lbl_v.set_text(f"{int(round(nl))}%")
             finally:
                 wc_state["syncing"] = prev
         bar_s.queue_draw()
         bar_v.queue_draw()
 
-    def _write_tint_live(hex_val: str) -> None:
-        if gs is None or not _schema_has_key(gs, "glass-tint-color"):
+    def _broadcast_colorization_live() -> None:
+        params = mirror_colorization_to_dwm_config_toml(
+            wc_state["hex"],
+            wc_state["intensity"] * 100.0,
+            wc_state["transparency"],
+        )
+        if gs is None:
             return
         prev = win._syncing
         win._syncing = True
         try:
-            gs.set_string("glass-tint-color", hex_val.upper())
+            if _schema_has_key(gs, "glass-tint-color"):
+                gs.set_string("glass-tint-color", params["hex"])
+            if _schema_has_key(gs, "enable-glass-transparency"):
+                gs.set_boolean("enable-glass-transparency", bool(params["transparent"]))
+            if _schema_has_key(gs, "glass-opacity"):
+                gs.set_double("glass-opacity", _clamp_float(params["glass_opacity"], 0.12, 0.85, 0.34))
+            if _schema_has_key(gs, "window-glass-opacity"):
+                gs.set_double("window-glass-opacity", _clamp_float(params["window_glass_opacity"], 0.10, 0.75, 0.26))
+            if _schema_has_key(gs, "streak-intensity"):
+                gs.set_double("streak-intensity", _clamp_float(params["streak_intensity"], 0.0, 1.0, 0.28))
         except Exception:
             pass
         finally:
             win._syncing = prev
+
+    def _write_tint_live(hex_val: str) -> None:
+        wc_state["hex"] = hex_val.strip().upper()
+        _broadcast_colorization_live()
 
     def _on_swatch_clicked(_btn: Gtk.Button, sw_hex: str) -> None:
         _update_ui_for_color(sw_hex, update_sliders=True)
@@ -1768,7 +1784,7 @@ def rebuild_window_color_page(win: Any) -> None:
 
     sc_h, lbl_h, bar_h = _make_hsv_row(t("wc.hue"), "h", 0.0, 360.0, ih, "°")
     sc_s, lbl_s, bar_s = _make_hsv_row(t("wc.saturation"), "s", 0.0, 100.0, isat, "%")
-    sc_v, lbl_v, bar_v = _make_hsv_row(t("wc.brightness"), "v", 0.0, 100.0, iv, "%")
+    sc_v, lbl_v, bar_v = _make_hsv_row(t("wc.brightness"), "l", 0.0, 100.0, ilum, "%")
     _ = bar_h
 
     def _on_toggle_mixer(_btn: Gtk.Button) -> None:
@@ -1785,12 +1801,12 @@ def rebuild_window_color_page(win: Any) -> None:
             return
         nh = sc_h.get_value()
         ns = sc_s.get_value()
-        nv = sc_v.get_value()
-        wc_state["h"], wc_state["s"], wc_state["v"] = nh, ns, nv
+        nl = sc_v.get_value()
+        wc_state["h"], wc_state["s"], wc_state["l"], wc_state["v"] = nh, ns, nl, nl
         lbl_h.set_text(f"{int(round(nh))}°")
         lbl_s.set_text(f"{int(round(ns))}%")
-        lbl_v.set_text(f"{int(round(nv))}%")
-        new_hex = _hsv_to_hex(nh, ns, nv)
+        lbl_v.set_text(f"{int(round(nl))}%")
+        new_hex = _hsl_to_hex(nh, ns, nl)
         _update_ui_for_color(new_hex, update_sliders=False)
         _write_tint_live(new_hex)
 
@@ -1799,44 +1815,34 @@ def rebuild_window_color_page(win: Any) -> None:
     sc_v.connect("value-changed", _on_hsv_changed)
 
     def _on_transparency_toggled(cb: Gtk.CheckButton) -> None:
-        if wc_state["syncing"] or gs is None:
+        if wc_state["syncing"]:
             return
         enabled = bool(cb.get_active())
         wc_state["transparency"] = enabled
-        prev = win._syncing
-        win._syncing = True
-        try:
-            _write_transparency_enabled(
-                gs,
-                enabled,
-                fallback_intensity=wc_state["intensity"],
-                fallback_blur=wc_state["saved_blur"],
-            )
-        finally:
-            win._syncing = prev
+        if gs is not None:
+            prev = win._syncing
+            win._syncing = True
+            try:
+                _write_transparency_enabled(
+                    gs,
+                    enabled,
+                    fallback_intensity=wc_state["intensity"],
+                    fallback_blur=wc_state["saved_blur"],
+                )
+            finally:
+                win._syncing = prev
+        _broadcast_colorization_live()
 
     def _on_intensity_changed(sc: Gtk.Scale) -> None:
         val = _clamp_float(sc.get_value(), 0.0, 1.0, 0.30)
         lbl_intensity.set_text(f"{int(round(val * 100))}%")
-        if wc_state["syncing"] or gs is None:
+        if wc_state["syncing"]:
             return
         wc_state["intensity"] = val
-        g_op = round(0.12 + val * (0.85 - 0.12), 2)
-        w_op = round(0.10 + val * (0.75 - 0.10), 2)
         # On legacy schema without enable-glass-transparency, keep opaque mode undisturbed until re-enabled
-        if not wc_state["transparency"] and not _schema_has_key(gs, "enable-glass-transparency"):
+        if gs is not None and not wc_state["transparency"] and not _schema_has_key(gs, "enable-glass-transparency"):
             return
-        prev = win._syncing
-        win._syncing = True
-        try:
-            if _schema_has_key(gs, "glass-opacity"):
-                gs.set_double("glass-opacity", _clamp_float(g_op, 0.12, 0.85, 0.34))
-            if _schema_has_key(gs, "window-glass-opacity"):
-                gs.set_double("window-glass-opacity", _clamp_float(w_op, 0.10, 0.75, 0.26))
-        except Exception:
-            pass
-        finally:
-            win._syncing = prev
+        _broadcast_colorization_live()
 
     chk_trans.connect("toggled", _on_transparency_toggled)
     sc_intensity.connect("value-changed", _on_intensity_changed)
@@ -1873,6 +1879,7 @@ def rebuild_window_color_page(win: Any) -> None:
     act_footer.append(act_spacer)
 
     def _on_save_wc(_btn: Gtk.Button) -> None:
+        _broadcast_colorization_live()
         win._wc_sync_fn = None
         win._show_notice(t("wc.saved_notice"))
         win.navigate("personalization", record_history=True)
@@ -1899,6 +1906,7 @@ def rebuild_window_color_page(win: Any) -> None:
                         pass
             finally:
                 win._syncing = prev
+        mirror_colorization_to_dwm_config_toml(init_hex, init_intensity * 100.0, init_trans)
         win._show_notice(t("wc.reverted_notice"))
         win.navigate("personalization", record_history=True)
 

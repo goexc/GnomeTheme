@@ -11,7 +11,7 @@ Features:
     inline dropdown popover, Up/Down arrow history cycling, Tab completion), and
     subtle inline error banner for unknown commands
   - Classic #f0f0f0 gray dialog footer with right-aligned OK / Cancel / Browse...
-    pushbuttons (Gtk.FileDialog for Browse...)
+    pushbuttons (Aero7FileDialog for Browse...)
   - Smart Windows 7 -> AlmaLinux 10 command resolver (aliases with/without .exe,
     shell: URIs, local folders -> aero7-explorer, URLs & files -> default handler,
     and full Linux CLI command execution)
@@ -20,7 +20,7 @@ Features:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import json
 import math
 import os
@@ -49,8 +49,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     BaseI18n,
+    Win32ComboBox,
     Win32MenuPopover,
+    open_file_dialog,
 )
+try:
+    from common.aero7_dialogs import find_common_ui_asset as _find_common_ui_asset  # noqa: E402
+except Exception:
+    _find_common_ui_asset = None
 
 
 APP_ID = "org.aero7.Run"
@@ -842,6 +848,118 @@ def _longest_common_prefix(items: list[str]) -> str:
     return first[:end]
 
 
+def suggest_run_completions(
+    prefix: str,
+    history: Sequence[str] = (),
+    *,
+    path_commands: Sequence[str] | None = None,
+    aliases: Sequence[str] = _COMPLETION_ALIASES,
+    limit: int = 12,
+    include_filesystem: bool = True,
+) -> list[str]:
+    """
+    Pure Windows 7 `SHAutoComplete` completion engine for the Run dialog.
+
+    Ranks case-insensitive prefix matches across:
+      1. Filesystem paths (when `prefix` or its trailing token looks like a path)
+      2. Persistent MRU Run history
+      3. Built-in Windows 7 command aliases (`_COMPLETION_ALIASES`)
+      4. `$PATH` executables (`path_commands`)
+    """
+    if not prefix or not prefix.strip():
+        return []
+    cap = max(1, int(limit))
+    seen: set[str] = set()
+    results: list[str] = []
+
+    def _add(cand: str) -> bool:
+        key = cand.lower()
+        if key not in seen:
+            seen.add(key)
+            results.append(cand)
+        return len(results) >= cap
+
+    if include_filesystem and (
+        _looks_like_path(prefix)
+        or (" " in prefix and _looks_like_path(prefix.rsplit(" ", 1)[-1]))
+    ):
+        for fs_match in _complete_filesystem_path(prefix):
+            if _add(fs_match):
+                return results
+
+    low = prefix.lower()
+    for item in history:
+        if item.lower().startswith(low):
+            if _add(item):
+                return results
+
+    for alias in aliases:
+        if alias.lower().startswith(low):
+            if _add(alias):
+                return results
+
+    if " " not in prefix and path_commands:
+        for cmd in path_commands:
+            if cmd.lower().startswith(low):
+                if _add(cmd):
+                    return results
+
+    return results
+
+
+def find_run_ui_asset(filename: str) -> Path | None:
+    """Locate authentic BYOA `run-icon.png` / `uac-shield.png` in apps/common/assets/controlpanel/."""
+    if _find_common_ui_asset is not None:
+        found = _find_common_ui_asset("controlpanel", filename)
+        if found is not None:
+            return found
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parent.parent / "common" / "assets" / "controlpanel" / filename,
+        Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / "controlpanel" / filename,
+    ]
+    for up in (2, 3):
+        if len(here.parents) > up:
+            candidates.append(here.parents[up] / "local-assets" / "ui" / "controlpanel" / filename)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _load_png_surface(path: Path | None) -> cairo.ImageSurface | None:
+    if path is None or not path.is_file():
+        return None
+    try:
+        return cairo.ImageSurface.create_from_png(str(path))
+    except Exception:
+        return None
+
+
+def _draw_surface_fit(cr: cairo.Context, surf: cairo.ImageSurface, width: int, height: int) -> bool:
+    sw = float(surf.get_width())
+    sh = float(surf.get_height())
+    if sw <= 0 or sh <= 0 or width <= 0 or height <= 0:
+        return False
+    scale = min(float(width) / sw, float(height) / sh)
+    dw = sw * scale
+    dh = sh * scale
+    ox = (float(width) - dw) * 0.5
+    oy = (float(height) - dh) * 0.5
+    cr.save()
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+    cr.set_source_surface(surf, 0.0, 0.0)
+    if hasattr(cairo, "FILTER_BEST"):
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+    cr.paint()
+    cr.restore()
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Clean-Room Cairo Artwork: Classic Win7 32x32 Run Icon & 16x16 UAC Shield
 # ---------------------------------------------------------------------------
@@ -1085,11 +1203,13 @@ class Aero7RunWindow(Aero7AppWindow):
         self._last_error: tuple[str, dict[str, str]] | None = None
         self._history_pop: Win32MenuPopover | None = None
 
-        # Tab-completion state (populated asynchronously off the GTK main thread)
+        # Tab-completion & live SHAutoComplete state
         self._path_commands_cache: list[str] | None = None
         self._path_scan_started: bool = False
         self._tab_matches: list[str] = []
         self._tab_index: int = -1
+        self._hero_icon_surface: cairo.ImageSurface | None = _load_png_surface(find_run_ui_asset("run-icon.png"))
+        self._uac_shield_surface: cairo.ImageSurface | None = _load_png_surface(find_run_ui_asset("uac-shield.png"))
 
         self._build_ui()
         self._install_controllers()
@@ -1120,7 +1240,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.hero_icon.set_content_width(40)
         self.hero_icon.set_content_height(40)
         self.hero_icon.set_valign(Gtk.Align.START)
-        self.hero_icon.set_draw_func(lambda _a, cr, w, h: _draw_run_hero_icon(cr, w, h))
+        self.hero_icon.set_draw_func(self._draw_hero_icon)
         top_row.append(self.hero_icon)
 
         self.desc_label = Gtk.Label(xalign=0.0, yalign=0.0)
@@ -1147,25 +1267,31 @@ class Aero7RunWindow(Aero7AppWindow):
         label_col_group.add_widget(self.open_label)
         input_row.append(self.open_label)
 
-        self.combo_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.combo_box.add_css_class("aero7-run-combo")
+        # Authentic Win7 CBS_DROPDOWN gutterless white ComboBox with live SHAutoComplete
+        self.combo_box = Win32ComboBox(
+            items=[(cmd, cmd) for cmd in self.history[:12]],
+            editable=True,
+            completions=list(_COMPLETION_ALIASES),
+            on_activate=lambda _txt: self._on_ok_clicked(),
+            min_width=260,
+            extra_class="aero7-run-combo",
+        )
         self.combo_box.set_hexpand(True)
         self.combo_box.set_valign(Gtk.Align.CENTER)
 
-        self.entry = Gtk.Entry()
+        assert self.combo_box.entry is not None
+        self.entry = self.combo_box.entry
         self.entry.add_css_class("aero7-run-entry")
-        self.entry.set_hexpand(True)
         self.entry.connect("changed", self._on_entry_changed)
-        self.entry.connect("activate", lambda _e: self._on_ok_clicked())
         self.entry.connect("notify::has-focus", self._sync_combo_focus)
-        self.combo_box.append(self.entry)
 
-        self.drop_btn = Gtk.Button()
+        self.drop_btn = self.combo_box.button
         self.drop_btn.add_css_class("aero7-run-drop-btn")
-        self.drop_btn.set_focusable(False)
-        self.drop_btn.set_child(Gtk.Label(label="▾"))
-        self.drop_btn.connect("clicked", self._on_drop_clicked)
-        self.combo_box.append(self.drop_btn)
+
+        # Optional Win32MenuPopover context menu on dropdown button right-click to clear MRU history
+        drop_rclick = Gtk.GestureClick(button=3)
+        drop_rclick.connect("pressed", self._on_combo_context_menu)
+        self.combo_box.add_controller(drop_rclick)
 
         self.open_label.set_mnemonic_widget(self.entry)
         input_row.append(self.combo_box)
@@ -1192,7 +1318,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.shield_area.set_content_width(16)
         self.shield_area.set_content_height(16)
         self.shield_area.set_valign(Gtk.Align.CENTER)
-        self.shield_area.set_draw_func(lambda _a, cr, w, h: _draw_uac_shield(cr, w, h))
+        self.shield_area.set_draw_func(self._draw_shield_icon)
         admin_content.append(self.shield_area)
 
         self.admin_label = Gtk.Label(xalign=0.0)
@@ -1299,8 +1425,22 @@ class Aero7RunWindow(Aero7AppWindow):
         self.i18n.refresh()
         self._apply_language()
 
+    def _draw_hero_icon(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if self._hero_icon_surface is not None and _draw_surface_fit(cr, self._hero_icon_surface, w, h):
+            return
+        _draw_run_hero_icon(cr, w, h)
+
+    def _draw_shield_icon(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if self._uac_shield_surface is not None and _draw_surface_fit(cr, self._uac_shield_surface, w, h):
+            return
+        _draw_uac_shield(cr, w, h)
+
+    def _sync_history_combo(self) -> None:
+        self.combo_box.set_items([(cmd, cmd) for cmd in self.history[:12]], emit=False)
+
     def apply_prefill(self, prefill: str | None) -> None:
         self.history = load_history()
+        self._sync_history_combo()
         self._hist_index = -1
         self._draft_text = ""
         self._reset_tab_state()
@@ -1331,8 +1471,9 @@ class Aero7RunWindow(Aero7AppWindow):
     def _set_entry_programmatic(self, text: str) -> None:
         self._suppress_change = True
         try:
-            self.entry.set_text(text)
+            self.combo_box.set_text(text, emit=False)
             self.entry.set_position(-1)
+            self.combo_box.close_completions_popup()
         finally:
             self._suppress_change = False
         self._sync_ok_sensitivity()
@@ -1342,11 +1483,15 @@ class Aero7RunWindow(Aero7AppWindow):
         self.ok_btn.set_sensitive(has_text)
 
     def _sync_combo_focus(self, *_args: Any) -> None:
-        pop_open = self._history_pop is not None and self._history_pop.is_visible()
+        pop_open = (
+            (self._history_pop is not None and self._history_pop.is_visible())
+            or (self.combo_box._active_popover is not None and self.combo_box._active_popover.get_visible())
+        )
         if self.entry.has_focus() or pop_open:
             self.combo_box.add_css_class("focused")
         else:
             self.combo_box.remove_css_class("focused")
+            self.combo_box.close_completions_popup()
 
     def _on_entry_changed(self, *_args: Any) -> None:
         self._sync_ok_sensitivity()
@@ -1355,6 +1500,21 @@ class Aero7RunWindow(Aero7AppWindow):
         self._hist_index = -1
         self._reset_tab_state()
         self._hide_error()
+        # Live SHAutoComplete dropdown (MRU history + Win7 aliases + $PATH + filesystem paths)
+        cur = self.entry.get_text()
+        if cur.strip():
+            matches = suggest_run_completions(
+                cur,
+                self.history,
+                path_commands=self._path_commands_cache,
+                limit=10,
+            )
+            if matches and not (len(matches) == 1 and matches[0].lower() == cur.strip().lower()):
+                self.combo_box._show_completions_popup(matches)
+            else:
+                self.combo_box.close_completions_popup()
+        else:
+            self.combo_box.close_completions_popup()
 
     def _show_error(self, key: str, **kwargs: str) -> None:
         self._last_error = (key, kwargs)
@@ -1382,65 +1542,30 @@ class Aero7RunWindow(Aero7AppWindow):
             except Exception:
                 pass
 
-    def _toggle_history_popover(self) -> None:
-        if self._history_pop is not None and self._history_pop.is_visible():
-            self._history_pop.popdown()
-            return
-
+    def _on_combo_context_menu(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
         self._dispose_history_popover()
-        self.history = load_history()
-
-        width = self.combo_box.get_width()
-        pop_w = max(width, 260) if width > 40 else 360
-        pop = Win32MenuPopover(
-            self.combo_box,
-            extra_class="aero7-run-history-pop",
-            min_width=pop_w,
+        pop = Win32MenuPopover(self.combo_box, extra_class="aero7-run-history-pop", min_width=180)
+        pop.add_item(
+            self.i18n.t("history.clear"),
+            self._on_clear_history,
+            icon_name="edit-clear-symbolic",
+            sensitive=bool(self.history),
         )
-        pop.set_position(Gtk.PositionType.BOTTOM)
-        pop.set_autohide(True)
-        pop.connect("closed", self._on_history_pop_closed)
-
-        if not self.history:
-            pop.add_item(
-                self.i18n.t("history.empty"),
-                None,
-                sensitive=False,
-            )
-        else:
-            shown = self.history[:12]
-            for idx, cmd in enumerate(shown):
-                btn = pop.add_item(
-                    cmd,
-                    lambda i=idx, c=cmd: self._on_history_item_picked(i, c),
-                    icon_name="system-run",
-                    bold=(idx == self._hist_index),
-                )
-                row = btn.get_child()
-                if row is not None:
-                    child = row.get_first_child()
-                    while child is not None:
-                        if isinstance(child, Gtk.Label) and child.has_css_class("aero7-menu-label"):
-                            child.set_ellipsize(Pango.EllipsizeMode.END)
-                            child.set_max_width_chars(44)
-                            break
-                        child = child.get_next_sibling()
-            pop.add_separator()
-            pop.add_item(
-                self.i18n.t("history.clear"),
-                self._on_clear_history,
-                icon_name="edit-clear-symbolic",
-            )
-
         self._history_pop = pop
-        self.drop_btn.add_css_class("open")
-        pop.popup()
+        pop.popup_at(x, y)
+
+    def _toggle_history_popover(self) -> None:
+        self.history = load_history()
+        self._sync_history_combo()
+        self.combo_box.close_completions_popup()
+        self.combo_box.toggle_popup(focus_selected=True)
         self._sync_combo_focus()
 
     def _on_clear_history(self) -> None:
         self.history = []
         self._hist_index = -1
         save_history([])
+        self._sync_history_combo()
         self._reset_tab_state()
         self.entry.grab_focus()
 
@@ -1493,6 +1618,14 @@ class Aero7RunWindow(Aero7AppWindow):
             self._execute_current_command(force_admin=True)
             return True
         if keyval == Gdk.KEY_Escape:
+            if self.combo_box._completion_popover is not None and self.combo_box._completion_popover.get_visible():
+                self.combo_box.close_completions_popup()
+                self.entry.grab_focus()
+                return True
+            if self.combo_box._active_popover is not None and self.combo_box._active_popover.get_visible():
+                self.combo_box.close_popup()
+                self.entry.grab_focus()
+                return True
             if self._history_pop is not None and self._history_pop.is_visible():
                 self._history_pop.popdown()
                 self.entry.grab_focus()
@@ -1573,6 +1706,11 @@ class Aero7RunWindow(Aero7AppWindow):
             except Exception:
                 cmds = []
             self._path_commands_cache = cmds
+            pool = list(_COMPLETION_ALIASES) + list(cmds)
+            try:
+                GLib.idle_add(lambda p=pool: (self.combo_box.set_completions(p), False)[1])
+            except Exception:
+                pass
 
         threading.Thread(
             target=_worker,
@@ -1587,42 +1725,14 @@ class Aero7RunWindow(Aero7AppWindow):
     def _collect_completions(self, text: str) -> list[str]:
         if not text.strip():
             return []
-
-        # Path completion when input (or trailing arg) looks like a path
-        if _looks_like_path(text) or (" " in text and _looks_like_path(text.rsplit(" ", 1)[-1])):
-            return _complete_filesystem_path(text)
-
-        # Single-token command completion: history -> Win7 aliases -> $PATH executables
-        low = text.lower()
-        seen: set[str] = set()
-        results: list[str] = []
-
-        def _add(cand: str) -> None:
-            key = cand.lower()
-            if key not in seen:
-                seen.add(key)
-                results.append(cand)
-
-        for item in self.history:
-            if item.lower().startswith(low):
-                _add(item)
-
-        for alias in _COMPLETION_ALIASES:
-            if alias.lower().startswith(low):
-                _add(alias)
-
-        if " " not in text:
-            cached = self._path_commands_cache
-            if cached is None:
-                self._start_path_scan_async()
-                cached = ()
-            for cmd in cached:
-                if cmd.lower().startswith(low):
-                    _add(cmd)
-                    if len(results) >= 60:
-                        break
-
-        return results
+        if self._path_commands_cache is None and " " not in text and not _looks_like_path(text):
+            self._start_path_scan_async()
+        return suggest_run_completions(
+            text,
+            self.history,
+            path_commands=self._path_commands_cache,
+            limit=60,
+        )
 
     def _handle_tab_complete(self) -> bool:
         cur = self.entry.get_text()
@@ -1692,57 +1802,35 @@ class Aero7RunWindow(Aero7AppWindow):
         self._execute_current_command(force_admin=False)
 
     def _on_browse_clicked(self, *_args: Any) -> None:
-        dialog = Gtk.FileDialog()
-        dialog.set_title(self.i18n.t("browse.title"))
-        dialog.set_modal(True)
-
+        self.combo_box.close_completions_popup()
+        self.combo_box.close_popup()
+        init_dir: Path = Path.home()
         cur = _strip_matching_quotes(expand_win7_env_vars(self.entry.get_text().strip()))
         if cur:
             try:
                 p = Path(os.path.expanduser(cur))
-                init_dir = p if p.is_dir() else p.parent
-                if init_dir.is_dir():
-                    dialog.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+                cand = p if p.is_dir() else p.parent
+                if cand.is_dir():
+                    init_dir = cand
             except Exception:
                 pass
 
-        filters = Gio.ListStore.new(Gtk.FileFilter)
+        open_file_dialog(
+            self,
+            title=self.i18n.t("browse.title"),
+            initial_dir=init_dir,
+            filters=[
+                (self.i18n.t("browse.filter.all"), ["*"]),
+                (self.i18n.t("browse.filter.programs"), ["*.sh", "*.py", "*.desktop", "*.AppImage"]),
+            ],
+            on_select=self._on_browse_selected,
+            i18n=self.i18n,
+        )
 
-        f_all = Gtk.FileFilter()
-        f_all.set_name(self.i18n.t("browse.filter.all"))
-        f_all.add_pattern("*")
-        filters.append(f_all)
-
-        f_prog = Gtk.FileFilter()
-        f_prog.set_name(self.i18n.t("browse.filter.programs"))
-        f_prog.add_mime_type("application/x-executable")
-        f_prog.add_mime_type("application/x-sharedlib")
-        f_prog.add_mime_type("application/x-shellscript")
-        f_prog.add_mime_type("application/x-desktop")
-        f_prog.add_pattern("*.sh")
-        f_prog.add_pattern("*.py")
-        f_prog.add_pattern("*.desktop")
-        f_prog.add_pattern("*.AppImage")
-        filters.append(f_prog)
-
-        dialog.set_filters(filters)
-        dialog.set_default_filter(f_all)
-        dialog.open(self, None, self._on_browse_finished)
-
-    def _on_browse_finished(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
-        try:
-            gfile = dialog.open_finish(result)
-        except GLib.Error:
+    def _on_browse_selected(self, path: str) -> None:
+        if not path:
             return
-        if gfile is None:
-            return
-        path = gfile.get_path()
-        if path:
-            formatted = f'"{path}"' if any(ch.isspace() for ch in path) else path
-        else:
-            formatted = gfile.get_uri() or ""
-        if not formatted:
-            return
+        formatted = f'"{path}"' if any(ch.isspace() for ch in path) else path
         self._hist_index = -1
         self._reset_tab_state()
         self._hide_error()
@@ -1762,6 +1850,9 @@ class Aero7RunWindow(Aero7AppWindow):
                 pass
             self._gsettings_handler_id = 0
         self._dispose_history_popover()
+        if hasattr(self, "combo_box"):
+            self.combo_box.close_completions_popup()
+            self.combo_box.close_popup()
 
     def _on_close_request(self, *_args: Any) -> bool:
         self._cleanup_resources()

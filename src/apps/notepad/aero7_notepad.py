@@ -36,12 +36,17 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
+    Aero7AboutWindowsDialog,
     Aero7AppWindow,
     Aero7DialogWindow,
     BaseI18n,
     DYNAMIC_GLASS_CSS_PRIORITY,
+    Win32MenuBarController,
     Win32MenuPopover,
     make_color_icon,
+    open_file_dialog,
+    save_file_dialog,
+    show_about_windows_dialog,
 )
 
 APP_ID = "org.aero7.Notepad"
@@ -69,7 +74,13 @@ LARGE_FILE_THRESHOLD = 2 * 1024 * 1024  # 2 MiB
 INSERT_CHUNK_CHARS = 40_000
 CJK_SCORE_SAMPLE_CHARS = 65_536
 
-STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "GBK", "Shift-JIS", "Latin-1"]
+STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "UTF-16 LE", "GBK", "Shift-JIS", "Latin-1"]
+DIALOG_ENCODING_OPTIONS: list[tuple[str, str]] = [
+    ("UTF-8", "UTF-8"),
+    ("UTF-8-BOM", "UTF-8 with BOM"),
+    ("UTF-16 LE", "UTF-16 LE"),
+    ("Latin-1", "ANSI / Latin-1"),
+]
 _WIN_COUNTER = 0
 
 STRINGS: dict[str, dict[str, str]] = {
@@ -843,6 +854,80 @@ def detect_and_decode(raw: bytes, prefer_ja: bool = False) -> tuple[str, str]:
             return gbk_text, "GBK"
 
     return raw.decode("latin-1"), "Latin-1"
+
+
+def decode_with_encoding(raw: bytes, encoding_label: str) -> tuple[str, str]:
+    """Decode raw bytes using an explicitly selected Win7 Open dialog encoding."""
+    if encoding_label == "UTF-8-BOM":
+        return raw.decode("utf-8-sig", errors="replace"), "UTF-8-BOM"
+    if encoding_label == "UTF-16 LE":
+        data = raw[2:] if raw.startswith(b"\xff\xfe") else raw
+        return data.decode("utf-16-le", errors="replace"), "UTF-16 LE"
+    if encoding_label == "UTF-16 BE":
+        data = raw[2:] if raw.startswith(b"\xfe\xff") else raw
+        return data.decode("utf-16-be", errors="replace"), "UTF-16 BE"
+    if encoding_label == "Latin-1":
+        return raw.decode("latin-1"), "Latin-1"
+    if encoding_label == "GBK":
+        return raw.decode("gbk", errors="replace"), "GBK"
+    if encoding_label == "Shift-JIS":
+        return raw.decode("cp932", errors="replace"), "Shift-JIS"
+    return raw.decode("utf-8", errors="replace"), "UTF-8"
+
+
+def parse_print_header_footer_zones(
+    template: str,
+    *,
+    doc_name: str,
+    page_num: int,
+    now: datetime,
+) -> tuple[str, str, str]:
+    """
+    Single-pass Windows 7 Notepad header/footer parser splitting `&l` (left),
+    `&c` (center), and `&r` (right) zones while expanding `&f`, `&p`, `&d`,
+    `&t`, and `&&` without re-expanding substitutions embedded in `doc_name`.
+
+    Per Windows Notepad specification, text before any `&l`/`&c`/`&r` directive
+    belongs to the center zone.
+    """
+    date_str = now.strftime("%Y-%m-%d")
+    time_str = now.strftime("%H:%M")
+    zones: dict[str, list[str]] = {"l": [], "c": [], "r": []}
+    cur = "c"
+    i = 0
+    n = len(template)
+    while i < n:
+        ch = template[i]
+        if ch == "&" and i + 1 < n:
+            code = template[i + 1]
+            low = code.lower()
+            if low in ("l", "c", "r"):
+                cur = low
+                i += 2
+                continue
+            if code == "&":
+                zones[cur].append("&")
+                i += 2
+                continue
+            if low == "f":
+                zones[cur].append(doc_name)
+                i += 2
+                continue
+            if low == "p":
+                zones[cur].append(str(page_num))
+                i += 2
+                continue
+            if low == "d":
+                zones[cur].append(date_str)
+                i += 2
+                continue
+            if low == "t":
+                zones[cur].append(time_str)
+                i += 2
+                continue
+        zones[cur].append(ch)
+        i += 1
+    return ("".join(zones["l"]), "".join(zones["c"]), "".join(zones["r"]))
 
 
 def detect_line_ending(text: str) -> str:
@@ -2246,34 +2331,39 @@ class Aero7SaveAsDialog(Aero7DialogWindow):
         ])
 
     def _browse_target(self) -> None:
-        dlg = Gtk.FileDialog()
-        dlg.set_title(self.editor.i18n.t("dlg.save_title"))
-        dlg.set_modal(True)
-        filters, default_filter = self.editor._make_file_filters()
-        dlg.set_filters(filters)
-        dlg.set_default_filter(default_filter)
+        i18n = self.editor.i18n
         cur_dir = Path(self.ent_dir.get_text().strip() or str(Path.home())).expanduser()
-        if cur_dir.is_dir():
-            dlg.set_initial_folder(Gio.File.new_for_path(str(cur_dir)))
+        if not cur_dir.is_dir():
+            cur_dir = Path.home()
         cur_name = self.ent_name.get_text().strip()
-        if cur_name:
-            dlg.set_initial_name(cur_name)
+        enc_idx = int(self.dd_enc.get_selected())
+        cur_enc = STATUS_ENCODINGS[enc_idx] if 0 <= enc_idx < len(STATUS_ENCODINGS) else "UTF-8"
+        extra_default = 0
+        for idx, (eid, _lbl) in enumerate(DIALOG_ENCODING_OPTIONS):
+            if eid == cur_enc:
+                extra_default = idx
+                break
 
-        def _done(source: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gfile = source.save_finish(res)
-            except GLib.Error:
-                return
-            if gfile is None:
-                return
-            local_path = gfile.get_path()
-            if not local_path:
-                return
-            p = Path(local_path)
+        def _on_selected(path_str: str, chosen_enc: str | None = None) -> None:
+            p = Path(path_str)
             self.ent_dir.set_text(str(p.parent))
             self.ent_name.set_text(p.name)
+            if chosen_enc and chosen_enc in STATUS_ENCODINGS:
+                self.dd_enc.set_selected(STATUS_ENCODINGS.index(chosen_enc))
 
-        dlg.save(self, None, _done)
+        save_file_dialog(
+            self,
+            title=i18n.t("dlg.save_title"),
+            initial_dir=cur_dir,
+            initial_name=cur_name,
+            filters=self.editor._file_dialog_filters(),
+            extra_label=i18n.t("save_as.encoding"),
+            extra_options=DIALOG_ENCODING_OPTIONS,
+            extra_default=extra_default,
+            on_select=_on_selected,
+            confirm_overwrite=False,
+            i18n=i18n,
+        )
 
     def _do_save(self) -> None:
         folder_txt = self.ent_dir.get_text().strip()
@@ -2511,19 +2601,20 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.menubar.add_css_class("notepad-menubar")
 
         self._menu_btns: dict[str, Gtk.Button] = {}
+        self.menu_bar_ctrl = Win32MenuBarController(menubar=self.menubar, window=self)
         menu_specs = [
-            ("file", "menu.file", self._open_file_menu),
-            ("edit", "menu.edit", self._open_edit_menu),
-            ("format", "menu.format", self._open_format_menu),
-            ("view", "menu.view", self._open_view_menu),
-            ("help", "menu.help", self._open_help_menu),
+            ("file", "menu.file", self._build_file_menu),
+            ("edit", "menu.edit", self._build_edit_menu),
+            ("format", "menu.format", self._build_format_menu),
+            ("view", "menu.view", self._build_view_menu),
+            ("help", "menu.help", self._build_help_menu),
         ]
-        for key, i18n_key, handler in menu_specs:
+        for key, i18n_key, builder in menu_specs:
             btn = Gtk.Button(label=self.i18n.t(i18n_key))
             btn.add_css_class("aero7-menu-btn")
-            btn.connect("clicked", lambda b, fn=handler: fn(b))
             self.menubar.append(btn)
             self._menu_btns[key] = btn
+            self.menu_bar_ctrl.register(btn, builder)
 
         self.client_box.append(self.menubar)
 
@@ -2733,8 +2824,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
             pop.connect("closed", _on_closed)
         return pop
 
-    def _open_file_menu(self, anchor: Gtk.Widget) -> None:
-        pop = self._begin_menu(anchor, min_width=220)
+    def _build_file_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=220)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         t = self.i18n.t
         can_save = (not self._loading_active) and (not self._read_only)
         can_act = not self._loading_active
@@ -2748,10 +2841,15 @@ class Aero7NotepadWindow(Aero7AppWindow):
         pop.add_item(t("file.print"), self.action_print, shortcut="Ctrl+P", sensitive=can_act)
         pop.add_separator()
         pop.add_item(t("file.exit"), self.close, shortcut="Ctrl+Q")
-        pop.popup()
+        return pop
 
-    def _open_edit_menu(self, anchor: Gtk.Widget) -> None:
-        pop = self._begin_menu(anchor, min_width=216)
+    def _open_file_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.menu_bar_ctrl.open_index(0, focus_first=False)
+
+    def _build_edit_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=216)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         t = self.i18n.t
         editable = (not self._loading_active) and (not self._read_only)
         can_undo = editable and self.buffer.get_can_undo()
@@ -2774,17 +2872,27 @@ class Aero7NotepadWindow(Aero7AppWindow):
         pop.add_separator()
         pop.add_item(t("edit.select_all"), self.action_select_all, shortcut="Ctrl+A", sensitive=(not self._loading_active))
         pop.add_item(t("edit.time_date"), self.action_time_date, shortcut="F5", sensitive=editable)
-        pop.popup()
+        return pop
 
-    def _open_format_menu(self, anchor: Gtk.Widget) -> None:
-        pop = self._begin_menu(anchor, min_width=184)
+    def _open_edit_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.menu_bar_ctrl.open_index(1, focus_first=False)
+
+    def _build_format_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=184)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         t = self.i18n.t
         pop.add_item(t("format.word_wrap"), self.action_toggle_word_wrap, checked=self.word_wrap)
         pop.add_item(t("format.font"), self.action_font)
-        pop.popup()
+        return pop
 
-    def _open_view_menu(self, anchor: Gtk.Widget) -> None:
-        pop = self._begin_menu(anchor, min_width=192)
+    def _open_format_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.menu_bar_ctrl.open_index(2, focus_first=False)
+
+    def _build_view_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=192)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         t = self.i18n.t
 
         def _build_zoom(sub: Win32MenuPopover) -> None:
@@ -2810,14 +2918,22 @@ class Aero7NotepadWindow(Aero7AppWindow):
         pop.add_submenu(t("view.zoom"), _build_zoom)
         pop.add_separator()
         pop.add_item(t("view.status_bar"), self.action_toggle_statusbar, checked=self.show_statusbar)
-        pop.popup()
+        return pop
 
-    def _open_help_menu(self, anchor: Gtk.Widget) -> None:
-        pop = self._begin_menu(anchor, min_width=196)
+    def _open_view_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.menu_bar_ctrl.open_index(3, focus_first=False)
+
+    def _build_help_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=196)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(self.i18n.t("help.view_help"), self.action_view_help, shortcut="F1")
         pop.add_separator()
         pop.add_item(self.i18n.t("help.about"), self.action_about)
-        pop.popup()
+        return pop
+
+    def _open_help_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.menu_bar_ctrl.open_index(4, focus_first=False)
 
     def _open_editor_context_menu(self, x: float | None = None, y: float | None = None) -> None:
         """Open authentic Windows 7 Win32MenuPopover right-click menu for the text editor."""
@@ -3156,33 +3272,62 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
         return store, f_all
 
+    def _file_dialog_filters(self) -> list[tuple[str, list[str]]]:
+        t = self.i18n.t
+        return [
+            (
+                t("filter.text"),
+                [
+                    "*.txt",
+                    "*.log",
+                    "*.md",
+                    "*.ini",
+                    "*.cfg",
+                    "*.conf",
+                    "*.json",
+                    "*.py",
+                    "*.sh",
+                    "*.xml",
+                    "*.yaml",
+                    "*.yml",
+                    "*.csv",
+                ],
+            ),
+            (t("filter.all"), ["*"]),
+        ]
+
     def action_open(self) -> None:
         self._confirm_unsaved(self._open_file_dialog)
 
     def _open_file_dialog(self) -> None:
-        dlg = Gtk.FileDialog()
-        dlg.set_title(self.i18n.t("dlg.open_title"))
-        dlg.set_modal(True)
-        filters, default_filter = self._make_file_filters()
-        dlg.set_filters(filters)
-        dlg.set_default_filter(default_filter)
-        if self.current_path is not None and self.current_path.parent.is_dir():
-            dlg.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
+        init_dir = (
+            self.current_path.parent
+            if (self.current_path is not None and self.current_path.parent.is_dir())
+            else Path.home()
+        )
+        default_idx = 0
+        for idx, (eid, _lbl) in enumerate(DIALOG_ENCODING_OPTIONS):
+            if eid == self.encoding:
+                default_idx = idx
+                break
 
-        def _done(source: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gfile = source.open_finish(res)
-            except GLib.Error:
-                return
-            if gfile is None:
-                return
-            local_path = gfile.get_path()
-            if local_path:
-                self.load_file(Path(local_path))
+        def _on_selected(path_str: str, chosen_enc: str | None = None) -> None:
+            forced = chosen_enc if (chosen_enc and chosen_enc != "UTF-8") else None
+            self.load_file(Path(path_str), forced_encoding=forced)
 
-        dlg.open(self, None, _done)
+        open_file_dialog(
+            self,
+            title=self.i18n.t("dlg.open_title"),
+            initial_dir=init_dir,
+            filters=self._file_dialog_filters(),
+            extra_label=self.i18n.t("save_as.encoding"),
+            extra_options=DIALOG_ENCODING_OPTIONS,
+            extra_default=default_idx,
+            on_select=_on_selected,
+            i18n=self.i18n,
+        )
 
-    def load_file(self, path: Path) -> None:
+    def load_file(self, path: Path, *, forced_encoding: str | None = None) -> None:
         try:
             st = path.stat()
         except OSError as exc:
@@ -3212,7 +3357,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
             )
             return
 
-        text, encoding = detect_and_decode(raw, prefer_ja=(self.i18n.lang == "ja"))
+        if forced_encoding:
+            text, encoding = decode_with_encoding(raw, forced_encoding)
+        else:
+            text, encoding = detect_and_decode(raw, prefer_ja=(self.i18n.lang == "ja"))
         eol = detect_line_ending(text)
         normalized = normalize_to_lf(text)
         normalized, dot_log_applied = apply_dot_log_if_needed(normalized, lang=self.i18n.lang)
@@ -3431,6 +3579,22 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return desc
 
     @staticmethod
+    def _parse_print_zones(
+        template: str,
+        *,
+        doc_name: str,
+        page_num: int,
+        now: datetime,
+    ) -> tuple[str, str, str]:
+        """Parse `&l` (left), `&c` (center), `&r` (right) header/footer zones in one pass."""
+        return parse_print_header_footer_zones(
+            template,
+            doc_name=doc_name,
+            page_num=page_num,
+            now=now,
+        )
+
+    @staticmethod
     def _expand_print_tokens(
         template: str,
         *,
@@ -3439,24 +3603,14 @@ class Aero7NotepadWindow(Aero7AppWindow):
         now: datetime,
     ) -> str:
         """Single-pass Windows Notepad print header/footer token substitution."""
-        date_str = now.strftime("%Y-%m-%d")
-        time_str = now.strftime("%H:%M")
-
-        def _replace(match: re.Match[str]) -> str:
-            tok = match.group(1).lower()
-            if tok == "&":
-                return "&"
-            if tok == "f":
-                return doc_name
-            if tok == "p":
-                return str(page_num)
-            if tok == "d":
-                return date_str
-            if tok == "t":
-                return time_str
-            return match.group(0)
-
-        return re.sub(r"&([fFpPdDtT&])", _replace, template)
+        left, center, right = parse_print_header_footer_zones(
+            template,
+            doc_name=doc_name,
+            page_num=page_num,
+            now=now,
+        )
+        parts = [p for p in (left, center, right) if p]
+        return " ".join(parts) if len(parts) > 1 else (parts[0] if parts else "")
 
     def action_print(self) -> None:
         if self._loading_active:
@@ -3564,23 +3718,38 @@ class Aero7NotepadWindow(Aero7AppWindow):
             footer_h: float = state["footer_h"]
             body_top: float = state["body_top"]
 
-            # 1. Classic top filename/template header + hairline divider
+            def _draw_aligned_zones(
+                zones: tuple[str, str, str],
+                y_pos: float,
+                ellipsize_center: bool = False,
+            ) -> None:
+                cr.set_source_rgb(0.22, 0.26, 0.32)
+                for text_val, align in (
+                    (zones[0], Pango.Alignment.LEFT),
+                    (zones[1], Pango.Alignment.CENTER),
+                    (zones[2], Pango.Alignment.RIGHT),
+                ):
+                    if not text_val:
+                        continue
+                    lay = context.create_pango_layout()
+                    lay.set_font_description(hf_font)
+                    lay.set_width(int(max(36.0, page_w) * Pango.SCALE))
+                    if ellipsize_center and align == Pango.Alignment.CENTER:
+                        lay.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                    lay.set_alignment(align)
+                    lay.set_text(text_val, -1)
+                    cr.move_to(0.0, y_pos)
+                    PangoCairo.show_layout(cr, lay)
+
+            # 1. Classic top 3-zone (&l / &c / &r) header + hairline divider
             hdr_tpl = self._page_header if self._page_header is not None else "&f"
-            hdr_text = self._expand_print_tokens(
+            hdr_zones = self._parse_print_zones(
                 hdr_tpl,
                 doc_name=doc_name,
                 page_num=page_nr + 1,
                 now=print_now,
             )
-            hdr_layout = context.create_pango_layout()
-            hdr_layout.set_font_description(hf_font)
-            hdr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
-            hdr_layout.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            hdr_layout.set_alignment(Pango.Alignment.CENTER)
-            hdr_layout.set_text(hdr_text, -1)
-            cr.set_source_rgb(0.22, 0.26, 0.32)
-            cr.move_to(0.0, 0.0)
-            PangoCairo.show_layout(cr, hdr_layout)
+            _draw_aligned_zones(hdr_zones, 0.0, ellipsize_center=True)
 
             cr.set_source_rgb(0.72, 0.77, 0.82)
             cr.set_line_width(0.5)
@@ -3601,7 +3770,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
                     PangoCairo.show_layout(cr, body_layout)
                 y += lh
 
-            # 3. Classic bottom page-number footer + hairline divider
+            # 3. Classic bottom 3-zone (&l / &c / &r) footer + hairline divider
             ftr_rule_y = page_h - footer_h - 5.0
             cr.set_source_rgb(0.72, 0.77, 0.82)
             cr.set_line_width(0.5)
@@ -3610,22 +3779,15 @@ class Aero7NotepadWindow(Aero7AppWindow):
             cr.stroke()
 
             if self._page_footer is not None:
-                ftr_text = self._expand_print_tokens(
+                ftr_zones = self._parse_print_zones(
                     self._page_footer,
                     doc_name=doc_name,
                     page_num=page_nr + 1,
                     now=print_now,
                 )
             else:
-                ftr_text = self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages))
-            ftr_layout = context.create_pango_layout()
-            ftr_layout.set_font_description(hf_font)
-            ftr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
-            ftr_layout.set_alignment(Pango.Alignment.CENTER)
-            ftr_layout.set_text(ftr_text, -1)
-            cr.set_source_rgb(0.22, 0.26, 0.32)
-            cr.move_to(0.0, page_h - footer_h)
-            PangoCairo.show_layout(cr, ftr_layout)
+                ftr_zones = ("", self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages)), "")
+            _draw_aligned_zones(ftr_zones, page_h - footer_h)
 
         op.connect("begin-print", _on_begin_print)
         op.connect("draw-page", _on_draw_page)
@@ -3671,7 +3833,38 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def action_save_as(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._loading_active:
             return
-        Aero7SaveAsDialog(self, on_saved=on_saved)
+        init_dir = (
+            self.current_path.parent
+            if (self.current_path is not None and self.current_path.parent.is_dir())
+            else Path.home()
+        )
+        init_name = (
+            self.current_path.name
+            if self.current_path is not None
+            else f"{self.i18n.t('doc.untitled')}.txt"
+        )
+        default_idx = 0
+        for idx, (eid, _lbl) in enumerate(DIALOG_ENCODING_OPTIONS):
+            if eid == self.encoding:
+                default_idx = idx
+                break
+
+        def _on_selected(path_str: str, chosen_enc: str | None = None) -> None:
+            enc = chosen_enc or self.encoding
+            self._write_to_path(Path(path_str), encoding=enc, on_saved=on_saved)
+
+        save_file_dialog(
+            self,
+            title=self.i18n.t("dlg.save_title"),
+            initial_dir=init_dir,
+            initial_name=init_name,
+            filters=self._file_dialog_filters(),
+            extra_label=self.i18n.t("save_as.encoding"),
+            extra_options=DIALOG_ENCODING_OPTIONS,
+            extra_default=default_idx,
+            on_select=_on_selected,
+            i18n=self.i18n,
+        )
 
     def _write_to_path(
         self,
@@ -3754,6 +3947,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
     def _on_window_destroy(self, _win: Gtk.Widget) -> None:
         self._close_active_win32_menu()
+        if hasattr(self, "menu_bar_ctrl"):
+            self.menu_bar_ctrl.close_all()
         self._cancel_active_load(restore_empty=False)
 
         display = Gdk.Display.get_default()
@@ -4049,7 +4244,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
         )
 
     def action_about(self) -> None:
-        Aero7AboutDialog(self)
+        show_about_windows_dialog(self, i18n=self.i18n)
 
     def _set_line_ending(self, eol: str) -> None:
         if self.line_ending != eol:

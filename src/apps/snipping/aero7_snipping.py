@@ -35,10 +35,13 @@ import json
 import math
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -60,8 +63,12 @@ from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     Aero7PropertySheetDialog,
     BaseI18n,
+    Win32MenuBarController,
     Win32MenuPopover,
+    Win32SplitButton,
     make_color_icon,
+    open_file_dialog,
+    save_file_dialog,
     snap_logical_dimension,
 )
 
@@ -1243,6 +1250,235 @@ def get_session_bus(app: Gtk.Application | None) -> Gio.DBusConnection:
         if conn is not None:
             return conn
     return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+
+# ---------------------------------------------------------------------------
+# Authentic 125% DPI SnippingTool.exe Toolbar Sprite Loader + Cairo Fallback
+# ---------------------------------------------------------------------------
+
+SNIP_SPRITE_FILES: dict[str, str] = {
+    "new": "snip-new.png",
+    "new_ed": "snip-new-ed.png",
+    "cancel": "snip-cancel.png",
+    "options": "snip-options.png",
+    "save": "snip-save.png",
+    "copy": "snip-copy.png",
+    "send_email": "snip-email.png",
+    "email": "snip-email.png",
+    "pen": "snip-pen.png",
+    "highlighter": "snip-highlighter.png",
+    "eraser": "snip-eraser.png",
+}
+
+_SNIP_SPRITE_CACHE: dict[str, cairo.ImageSurface | None] = {}
+
+
+def find_snip_sprite(kind: str) -> Path | None:
+    """Locate an optional local BYOA 125% DPI `SnippingTool.exe` PNG sprite."""
+    fname = SNIP_SPRITE_FILES.get(kind, kind if kind.endswith(".png") else "")
+    if not fname:
+        return None
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parent / "assets" / fname,
+        Path.home() / ".local" / "share" / "aero7-apps" / "snipping" / "assets" / fname,
+    ]
+    for up in (2, 3):
+        if len(here.parents) > up:
+            candidates.append(here.parents[up] / "local-assets" / "ui" / "snipping" / fname)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _load_snip_sprite_surface(kind: str) -> cairo.ImageSurface | None:
+    if kind in _SNIP_SPRITE_CACHE:
+        return _SNIP_SPRITE_CACHE[kind]
+    path = find_snip_sprite(kind)
+    surf: cairo.ImageSurface | None = None
+    if path is not None:
+        try:
+            surf = cairo.ImageSurface.create_from_png(str(path))
+        except Exception:
+            surf = None
+    _SNIP_SPRITE_CACHE[kind] = surf
+    return surf
+
+
+def make_snip_toolbar_icon(
+    kind: str,
+    width: int = 16,
+    height: int = 16,
+    color_cb: Callable[[], tuple[float, float, float]] | None = None,
+) -> Gtk.DrawingArea:
+    """
+    Build a Snipping Tool toolbar icon using authentic extracted `SnippingTool.exe`
+    125% DPI sprites (`assets/snip-*.png`) when present locally, falling back cleanly
+    to clean-room Cairo vector artwork (`make_snip_glyph()`) when absent.
+    """
+    surf = _load_snip_sprite_surface(kind)
+    if surf is None and kind == "new_ed":
+        surf = _load_snip_sprite_surface("new")
+    if surf is None:
+        fallback_kind = "new" if kind == "new_ed" else kind
+        return make_snip_glyph(fallback_kind, width, height, color_cb=color_cb)
+
+    area = Gtk.DrawingArea()
+    area.add_css_class("sn-sprite-icon")
+    area.set_content_width(width)
+    area.set_content_height(height)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        sw = float(surf.get_width())
+        sh = float(surf.get_height())
+        if sw <= 0 or sh <= 0 or w <= 0 or h <= 0:
+            return
+        scale = min(float(w) / sw, float(h) / sh)
+        dw = sw * scale
+        dh = sh * scale
+        ox = (float(w) - dw) * 0.5
+        oy = (float(h) - dh) * 0.5
+        cr.save()
+        cr.translate(ox, oy)
+        cr.scale(scale, scale)
+        cr.set_source_surface(surf, 0.0, 0.0)
+        if hasattr(cairo, "FILTER_BEST"):
+            cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+        # Show active pen color indicator bar beneath the sprite when color_cb is provided
+        if color_cb is not None:
+            r, g, b = color_cb()
+            cr.save()
+            cr.set_source_rgb(r, g, b)
+            cr.rectangle(1.0, max(0.0, float(h) - 2.5), max(2.0, float(w) - 2.0), 2.5)
+            cr.fill()
+            cr.restore()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+# ---------------------------------------------------------------------------
+# aero7-dwm Portal IPC Screen Capture Helper (`aero7-dwm-portal.sock`)
+# ---------------------------------------------------------------------------
+
+
+def default_dwm_portal_socket(env: Mapping[str, str] | None = None) -> Path:
+    """Return `$XDG_RUNTIME_DIR/aero7-dwm-portal.sock` (falling back to `/tmp`)."""
+    src = env if env is not None else os.environ
+    rt = (src.get("XDG_RUNTIME_DIR") or "").strip() or "/tmp"
+    return Path(rt) / "aero7-dwm-portal.sock"
+
+
+def is_aero7_dwm_session(
+    env: Mapping[str, str] | None = None,
+    socket_path: Path | None = None,
+) -> bool:
+    """Return True when running under the standalone `aero7-dwm` compositor."""
+    src = env if env is not None else os.environ
+    desktop = (src.get("XDG_CURRENT_DESKTOP") or "").lower()
+    session = (src.get("DESKTOP_SESSION") or "").lower()
+    if "aero7dwm" in desktop or "aero7-dwm" in desktop or "aero7-dwm" in session:
+        return True
+    sock = socket_path if socket_path is not None else default_dwm_portal_socket(src)
+    try:
+        return sock.exists()
+    except OSError:
+        return False
+
+
+def resolve_capture_strategy(capture_mode: str, *, dwm_active: bool) -> dict[str, Any]:
+    """
+    Pure capture policy resolving backend & overlay mode:
+      - Under `aero7-dwm`: captures lossless full frame via `aero7-dwm-portal.sock`
+        (`capture_frame` IPC) with non-interactive portal fallback, and ALWAYS presents
+        the authentic Win7 frosted red-bordered overlay for Rect, Free-form, and Window snips
+        (never breaking out into GNOME dark Portal UI).
+      - Under GNOME: uses non-interactive portal + Win7 frosted red-bordered overlay for
+        Rect/Free-form/Full-screen, and falls back to non-interactive + Win7 overlay if
+        Window interactive portal is unavailable.
+    """
+    if dwm_active:
+        use_overlay = capture_mode in (MODE_RECT, MODE_FREEFORM, MODE_WINDOW)
+        overlay_mode = MODE_FREEFORM if capture_mode == MODE_FREEFORM else MODE_RECT
+        return {
+            "backend": "aero7_dwm_ipc",
+            "portal_interactive": False,
+            "use_win7_overlay": use_overlay,
+            "overlay_mode": overlay_mode,
+        }
+    return {
+        "backend": "xdg_portal",
+        "portal_interactive": capture_mode == MODE_WINDOW,
+        "use_win7_overlay": capture_mode in (MODE_RECT, MODE_FREEFORM),
+        "overlay_mode": MODE_FREEFORM if capture_mode == MODE_FREEFORM else MODE_RECT,
+    }
+
+
+def capture_frame_via_dwm_portal(
+    socket_path: Path | None = None,
+    *,
+    timeout_sec: float = 4.0,
+) -> tuple[int, int, int, bytes] | None:
+    """
+    Request an on-demand lossless RGBA frame from `aero7-dwm` over Unix socket IPC
+    (`{"id":1,"cmd":"capture_frame","out_path":"..."}`). Returns `(width, height, stride, rgba)`
+    or `None` cleanly if unavailable or timed out.
+    """
+    if not hasattr(socket, "AF_UNIX"):
+        return None
+    sock_path = socket_path if socket_path is not None else default_dwm_portal_socket()
+    if not sock_path.exists():
+        return None
+
+    fd, tmp_name = tempfile.mkstemp(prefix="aero7-snip-frame-", suffix=".rgba")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        req_line = json.dumps({"id": 1, "cmd": "capture_frame", "out_path": str(tmp_path)}) + "\n"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+            cli.settimeout(max(0.5, float(timeout_sec)))
+            cli.connect(str(sock_path))
+            cli.sendall(req_line.encode("utf-8"))
+            chunks: list[bytes] = []
+            while True:
+                data = cli.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+        raw_reply = b"".join(chunks).decode("utf-8", errors="replace").splitlines()
+        if not raw_reply:
+            return None
+        reply = json.loads(raw_reply[0])
+        if not reply.get("ok"):
+            return None
+        width = int(reply.get("width", 0))
+        height = int(reply.get("height", 0))
+        stride = int(reply.get("stride", width * 4))
+        out_path = Path(str(reply.get("path") or tmp_path))
+        if width <= 0 or height <= 0 or stride < width * 4 or not out_path.is_file():
+            return None
+        rgba = out_path.read_bytes()
+        if len(rgba) < stride * height:
+            return None
+        return (width, height, stride, rgba[: stride * height])
+    except Exception:
+        return None
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -2529,30 +2765,31 @@ class Aero7SnippingWindow(Aero7AppWindow):
         tb.add_css_class("sn-toolbar")
         tb.add_css_class("sn-toolbar-compact")
 
-        # Split Button: [✂ New(N)] | [▾]
-        new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        new_group.add_css_class("sn-split-group")
-
-        self.btn_compact_new = Gtk.Button()
+        # Split Button via shared Win32SplitButton: [✂ New(N)] | [▾]
+        self.split_compact_new = Win32SplitButton(
+            label="",
+            on_clicked=self.start_capture,
+            menu_builder=self._populate_mode_menu,
+            menu_min_width=192,
+            extra_class="sn-split-group",
+            button_style="flat",
+        )
+        self.btn_compact_new = self.split_compact_new.main_button
         self.btn_compact_new.add_css_class("sn-tb-btn")
         self.btn_compact_new.add_css_class("sn-split-main")
         self.btn_compact_new.set_focus_on_click(False)
         new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        new_inner.append(make_snip_glyph("new", 16, 16))
+        new_inner.append(make_snip_toolbar_icon("new", 16, 16))
         self.lbl_compact_new = Gtk.Label()
         new_inner.append(self.lbl_compact_new)
         self.btn_compact_new.set_child(new_inner)
-        self.btn_compact_new.connect("clicked", lambda _b: self.start_capture())
-        new_group.append(self.btn_compact_new)
 
-        self.btn_compact_new_arrow = Gtk.Button()
+        self.btn_compact_new_arrow = self.split_compact_new.drop_button
         self.btn_compact_new_arrow.add_css_class("sn-tb-btn")
         self.btn_compact_new_arrow.add_css_class("sn-split-arrow")
         self.btn_compact_new_arrow.set_focus_on_click(False)
         self.btn_compact_new_arrow.set_child(make_snip_glyph("chevron", 7, 11))
-        self.btn_compact_new_arrow.connect("clicked", self._show_mode_popover)
-        new_group.append(self.btn_compact_new_arrow)
-        tb.append(new_group)
+        tb.append(self.split_compact_new)
 
         # Delay dropdown button: [⏱ Delay ▾]
         self.btn_compact_delay = Gtk.Button()
@@ -2572,7 +2809,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_compact_cancel.add_css_class("sn-tb-btn")
         self.btn_compact_cancel.set_focus_on_click(False)
         cancel_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        cancel_inner.append(make_snip_glyph("cancel", 15, 15))
+        cancel_inner.append(make_snip_toolbar_icon("cancel", 15, 15))
         self.lbl_compact_cancel = Gtk.Label()
         cancel_inner.append(self.lbl_compact_cancel)
         self.btn_compact_cancel.set_child(cancel_inner)
@@ -2584,7 +2821,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_compact_options.add_css_class("sn-tb-btn")
         self.btn_compact_options.set_focus_on_click(False)
         opt_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        opt_inner.append(make_snip_glyph("options", 15, 15))
+        opt_inner.append(make_snip_toolbar_icon("options", 15, 15))
         self.lbl_compact_options = Gtk.Label()
         opt_inner.append(self.lbl_compact_options)
         self.btn_compact_options.set_child(opt_inner)
@@ -2632,30 +2869,32 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.editor_view.set_hexpand(True)
         self.editor_view.set_vexpand(True)
 
-        # 1. Authentic Win7 Menubar (.aero7-menubar + compact 22px sn-menubar)
+        # 1. Authentic Win7 Menubar (.aero7-menubar + Win32MenuBarController)
         menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         menubar.add_css_class("aero7-menubar")
         menubar.add_css_class("sn-menubar")
 
         self.mb_file = Gtk.Button()
         self.mb_file.add_css_class("aero7-menu-btn")
-        self.mb_file.connect("clicked", self._show_file_menu)
         menubar.append(self.mb_file)
 
         self.mb_edit = Gtk.Button()
         self.mb_edit.add_css_class("aero7-menu-btn")
-        self.mb_edit.connect("clicked", self._show_edit_menu)
         menubar.append(self.mb_edit)
 
         self.mb_tools = Gtk.Button()
         self.mb_tools.add_css_class("aero7-menu-btn")
-        self.mb_tools.connect("clicked", self._show_tools_menu)
         menubar.append(self.mb_tools)
 
         self.mb_help = Gtk.Button()
         self.mb_help.add_css_class("aero7-menu-btn")
-        self.mb_help.connect("clicked", self._show_help_menu)
         menubar.append(self.mb_help)
+
+        self.editor_menu_ctrl = Win32MenuBarController(menubar=menubar, window=self)
+        self.editor_menu_ctrl.register(self.mb_file, self._build_file_menu)
+        self.editor_menu_ctrl.register(self.mb_edit, self._build_edit_menu)
+        self.editor_menu_ctrl.register(self.mb_tools, self._build_tools_menu)
+        self.editor_menu_ctrl.register(self.mb_help, self._build_help_menu)
 
         self.editor_view.append(menubar)
 
@@ -2664,34 +2903,35 @@ class Aero7SnippingWindow(Aero7AppWindow):
         etb.add_css_class("sn-toolbar")
         etb.add_css_class("sn-toolbar-editor")
 
-        # Split Button: [✂ New] | [▾]
-        ed_new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        ed_new_group.add_css_class("sn-split-group")
-
-        self.btn_ed_new = Gtk.Button()
+        # Split Button via shared Win32SplitButton: [✂ New] | [▾]
+        self.split_ed_new = Win32SplitButton(
+            label="",
+            on_clicked=self.start_capture,
+            menu_builder=self._populate_mode_menu,
+            menu_min_width=192,
+            extra_class="sn-split-group",
+            button_style="flat",
+        )
+        self.btn_ed_new = self.split_ed_new.main_button
         self.btn_ed_new.add_css_class("sn-tb-btn")
         self.btn_ed_new.add_css_class("sn-split-main")
         ed_new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        ed_new_inner.append(make_snip_glyph("new", 16, 16))
+        ed_new_inner.append(make_snip_toolbar_icon("new_ed", 16, 16))
         self.lbl_ed_new = Gtk.Label()
         ed_new_inner.append(self.lbl_ed_new)
         self.btn_ed_new.set_child(ed_new_inner)
-        self.btn_ed_new.connect("clicked", lambda _b: self.start_capture())
-        ed_new_group.append(self.btn_ed_new)
 
-        self.btn_ed_new_arrow = Gtk.Button()
+        self.btn_ed_new_arrow = self.split_ed_new.drop_button
         self.btn_ed_new_arrow.add_css_class("sn-tb-btn")
         self.btn_ed_new_arrow.add_css_class("sn-split-arrow")
         self.btn_ed_new_arrow.set_child(make_snip_glyph("chevron", 8, 12))
-        self.btn_ed_new_arrow.connect("clicked", self._show_mode_popover)
-        ed_new_group.append(self.btn_ed_new_arrow)
-        etb.append(ed_new_group)
+        etb.append(self.split_ed_new)
 
         # Save Snip
         self.btn_save = Gtk.Button()
         self.btn_save.add_css_class("sn-tb-btn")
         save_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        save_inner.append(make_snip_glyph("save", 16, 16))
+        save_inner.append(make_snip_toolbar_icon("save", 16, 16))
         self.lbl_save = Gtk.Label()
         save_inner.append(self.lbl_save)
         self.btn_save.set_child(save_inner)
@@ -2702,7 +2942,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_copy = Gtk.Button()
         self.btn_copy.add_css_class("sn-tb-btn")
         copy_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        copy_inner.append(make_snip_glyph("copy", 16, 16))
+        copy_inner.append(make_snip_toolbar_icon("copy", 16, 16))
         self.lbl_copy = Gtk.Label()
         copy_inner.append(self.lbl_copy)
         self.btn_copy.set_child(copy_inner)
@@ -2713,7 +2953,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_send_email = Gtk.Button()
         self.btn_send_email.add_css_class("sn-tb-btn")
         self.btn_send_email.set_focus_on_click(False)
-        self.btn_send_email.set_child(make_snip_glyph("send_email", 16, 16))
+        self.btn_send_email.set_child(make_snip_toolbar_icon("send_email", 16, 16))
         self.btn_send_email.connect("clicked", lambda _b: self.send_snip_email())
         etb.append(self.btn_send_email)
 
@@ -2738,7 +2978,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_tool_pen.add_css_class("sn-tb-btn")
         self.btn_tool_pen.add_css_class("sn-split-main")
         pen_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        self.pen_glyph = make_snip_glyph(
+        self.pen_glyph = make_snip_toolbar_icon(
             "pen",
             16,
             16,
@@ -2787,7 +3027,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_tool_hl = Gtk.ToggleButton()
         self.btn_tool_hl.add_css_class("sn-tb-btn")
         hl_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        hl_inner.append(make_snip_glyph("highlighter", 16, 16))
+        hl_inner.append(make_snip_toolbar_icon("highlighter", 16, 16))
         self.lbl_hl = Gtk.Label()
         hl_inner.append(self.lbl_hl)
         self.btn_tool_hl.set_child(hl_inner)
@@ -2798,7 +3038,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_tool_eraser = Gtk.ToggleButton()
         self.btn_tool_eraser.add_css_class("sn-tb-btn")
         er_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        er_inner.append(make_snip_glyph("eraser", 16, 16))
+        er_inner.append(make_snip_toolbar_icon("eraser", 16, 16))
         self.lbl_eraser = Gtk.Label()
         er_inner.append(self.lbl_eraser)
         self.btn_tool_eraser.set_child(er_inner)
@@ -3096,9 +3336,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         pop.menu_box.append(btn)
         return btn
 
-    def _show_mode_popover(self, anchor: Gtk.Widget) -> None:
+    def _populate_mode_menu(self, pop: Win32MenuPopover) -> None:
         t = self.i18n.t
-        pop = self._make_win32_menu(anchor, min_width=192)
         for m in CAPTURE_MODES:
             pop.add_item(
                 t(f"mode.{m}"),
@@ -3121,6 +3360,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
                     )
 
             pop.add_submenu(t("tb.delay"), _build_delay_sub)
+
+    def _show_mode_popover(self, anchor: Gtk.Widget) -> None:
+        pop = self._make_win32_menu(anchor, min_width=192)
+        self._populate_mode_menu(pop)
         pop.popup()
 
     def _show_delay_popover(self, anchor: Gtk.Widget) -> None:
@@ -3222,10 +3465,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         pop.popup()
 
-    def _show_file_menu(self, anchor: Gtk.Widget) -> None:
+    def _build_file_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
         t = self.i18n.t
         has_img = self._base_surface is not None
-        pop = self._make_win32_menu(anchor, min_width=220)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=220)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(
             t("menu.new_snip"),
             self.start_capture,
@@ -3265,12 +3510,17 @@ class Aero7SnippingWindow(Aero7AppWindow):
             icon_name="application-exit",
             shortcut="Ctrl+Q",
         )
-        pop.popup()
+        return pop
 
-    def _show_edit_menu(self, anchor: Gtk.Widget) -> None:
+    def _show_file_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.editor_menu_ctrl.open_index(0, focus_first=False)
+
+    def _build_edit_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
         t = self.i18n.t
         has_img = self._base_surface is not None
-        pop = self._make_win32_menu(anchor, min_width=196)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=196)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(
             t("menu.copy"),
             lambda: self.copy_to_clipboard(show_toast=True),
@@ -3299,11 +3549,16 @@ class Aero7SnippingWindow(Aero7AppWindow):
             icon_name="edit-clear",
             sensitive=bool(self.strokes),
         )
-        pop.popup()
+        return pop
 
-    def _show_tools_menu(self, anchor: Gtk.Widget) -> None:
+    def _show_edit_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.editor_menu_ctrl.open_index(1, focus_first=False)
+
+    def _build_tools_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
         t = self.i18n.t
-        pop = self._make_win32_menu(anchor, min_width=204)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=204)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         for key, lkey in (("red", "menu.pen_red"), ("blue", "menu.pen_blue"), ("black", "menu.pen_black")):
             self._add_win32_swatch_item(
                 pop,
@@ -3356,18 +3611,26 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._show_options_dialog,
             icon_name="preferences-system",
         )
-        pop.popup()
+        return pop
 
-    def _show_help_menu(self, anchor: Gtk.Widget) -> None:
+    def _show_tools_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.editor_menu_ctrl.open_index(2, focus_first=False)
+
+    def _build_help_menu(self, anchor: Gtk.Widget) -> Win32MenuPopover:
         t = self.i18n.t
-        pop = self._make_win32_menu(anchor, min_width=196)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=196)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(
             t("menu.about"),
             self._show_about_dialog,
             icon_name="help-about",
             shortcut="F1",
         )
-        pop.popup()
+        return pop
+
+    def _show_help_menu(self, _anchor: Gtk.Widget | None = None) -> None:
+        self.editor_menu_ctrl.open_index(3, focus_first=False)
 
     # ------------------------------------------------------------------
     # Mode, Delay & Annotation Tool Selection
@@ -3703,12 +3966,75 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._capture_delay_timer = 0
             if capture_seq != self._capture_seq or not self._capture_in_progress:
                 return False
-            self._invoke_screenshot_portal(capture_seq)
+            dwm_active = is_aero7_dwm_session()
+            strategy = resolve_capture_strategy(self.capture_mode, dwm_active=dwm_active)
+            if strategy["backend"] == "aero7_dwm_ipc":
+                self._invoke_dwm_ipc_capture(capture_seq, strategy)
+            else:
+                self._invoke_screenshot_portal(
+                    capture_seq,
+                    interactive_override=bool(strategy["portal_interactive"]),
+                    force_win7_overlay=bool(strategy["use_win7_overlay"]),
+                )
             return False
 
         self._capture_delay_timer = GLib.timeout_add(220, _fire_dbus)
 
-    def _invoke_screenshot_portal(self, capture_seq: int | None = None) -> None:
+    def _invoke_dwm_ipc_capture(self, capture_seq: int, strategy: dict[str, Any]) -> None:
+        """Capture full desktop via `aero7-dwm-portal.sock` on a worker thread (non-blocking)."""
+        def _worker() -> None:
+            frame = capture_frame_via_dwm_portal()
+            GLib.idle_add(self._on_dwm_ipc_capture_done, capture_seq, frame, strategy)
+
+        threading.Thread(target=_worker, name="aero7-snip-dwm-ipc", daemon=True).start()
+
+    def _on_dwm_ipc_capture_done(
+        self,
+        capture_seq: int,
+        frame: tuple[int, int, int, bytes] | None,
+        strategy: dict[str, Any],
+    ) -> bool:
+        if capture_seq != self._capture_seq or not self._capture_in_progress:
+            return False
+        if frame is not None:
+            w, h, stride, rgba = frame
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_bytes(
+                    GLib.Bytes.new(rgba),
+                    GdkPixbuf.Colorspace.RGB,
+                    True,
+                    8,
+                    w,
+                    h,
+                    stride,
+                )
+                surf = pixbuf_to_cairo_surface(pb) if pb is not None else None
+                if pb is not None and surf is not None:
+                    self._handle_captured_surface(
+                        pb,
+                        surf,
+                        capture_seq,
+                        use_overlay=bool(strategy["use_win7_overlay"]),
+                        overlay_mode=str(strategy["overlay_mode"]),
+                    )
+                    return False
+            except Exception:
+                pass
+        # Graceful fallback to non-interactive XDG Screenshot Portal + Win7 frosted overlay
+        self._invoke_screenshot_portal(
+            capture_seq,
+            interactive_override=False,
+            force_win7_overlay=bool(strategy["use_win7_overlay"]),
+        )
+        return False
+
+    def _invoke_screenshot_portal(
+        self,
+        capture_seq: int | None = None,
+        *,
+        interactive_override: bool | None = None,
+        force_win7_overlay: bool | None = None,
+    ) -> None:
         if capture_seq is None:
             self._capture_seq += 1
             capture_seq = self._capture_seq
@@ -3725,7 +4051,15 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         token = f"aero7_snip_{os.getpid()}_{capture_seq}"
         expected_path = f"/org/freedesktop/portal/desktop/request/{sender_token}/{token}"
-        interactive = self.capture_mode == MODE_WINDOW
+        if interactive_override is not None:
+            interactive = bool(interactive_override)
+        else:
+            interactive = (self.capture_mode == MODE_WINDOW) and (not is_aero7_dwm_session())
+        use_win7_overlay = (
+            bool(force_win7_overlay)
+            if force_win7_overlay is not None
+            else (self.capture_mode in (MODE_RECT, MODE_FREEFORM) or (self.capture_mode == MODE_WINDOW and not interactive))
+        )
 
         self._cleanup_portal_state()
         self._portal_conn = conn
@@ -3753,11 +4087,18 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 uri = results.get("uri", "")
                 local_path = uri_to_local_path(str(uri))
                 if local_path is not None and local_path.is_file():
-                    self._handle_portal_image(local_path, capture_seq)
+                    self._handle_portal_image(local_path, capture_seq, force_overlay=use_win7_overlay)
                 else:
                     self._finish_capture_error(f"Missing screenshot URI: {uri}")
             elif code == 1:
                 self._finish_capture_cancelled()
+            elif interactive:
+                # Interactive portal unavailable/failed -> fall back to non-interactive + Win7 frosted red-border overlay
+                self._invoke_screenshot_portal(
+                    capture_seq,
+                    interactive_override=False,
+                    force_win7_overlay=True,
+                )
             else:
                 self._finish_capture_error(f"portal response code {code}")
 
@@ -3875,7 +4216,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
     def _cleanup_portal_sub(self) -> None:
         self._cleanup_portal_state()
 
-    def _handle_portal_image(self, img_path: Path, capture_seq: int | None = None) -> None:
+    def _handle_portal_image(
+        self,
+        img_path: Path,
+        capture_seq: int | None = None,
+        *,
+        force_overlay: bool | None = None,
+    ) -> None:
         if capture_seq is not None and capture_seq != self._capture_seq:
             return
         try:
@@ -3890,9 +4237,34 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._finish_capture_error(str(exc))
             return
 
-        if self.capture_mode in (MODE_RECT, MODE_FREEFORM):
+        use_overlay = (
+            bool(force_overlay)
+            if force_overlay is not None
+            else (self.capture_mode in (MODE_RECT, MODE_FREEFORM))
+        )
+        overlay_mode = MODE_FREEFORM if self.capture_mode == MODE_FREEFORM else MODE_RECT
+        self._handle_captured_surface(
+            pb,
+            surf,
+            capture_seq,
+            use_overlay=use_overlay,
+            overlay_mode=overlay_mode,
+        )
+
+    def _handle_captured_surface(
+        self,
+        pb: GdkPixbuf.Pixbuf,
+        surf: cairo.ImageSurface,
+        capture_seq: int | None = None,
+        *,
+        use_overlay: bool = True,
+        overlay_mode: str = MODE_RECT,
+    ) -> None:
+        if capture_seq is not None and capture_seq != self._capture_seq:
+            return
+        if use_overlay:
             hint = self.i18n.t(
-                "crop.hint_rect" if self.capture_mode == MODE_RECT else "crop.hint_freeform"
+                "crop.hint_freeform" if overlay_mode == MODE_FREEFORM else "crop.hint_rect"
             )
             app = self.get_application()
             if app is None:
@@ -3922,7 +4294,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 app=app,
                 full_pixbuf=pb,
                 full_surface=surf,
-                mode=self.capture_mode,
+                mode=overlay_mode,
                 hint_text=hint,
                 on_complete=_on_crop_done,
                 on_cancel=_on_crop_cancel,
@@ -4094,15 +4466,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if self._base_surface is None:
             return
         t = self.i18n.t
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dlg.save_title"))
-
+        init_dir = Path.home()
         try:
             pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-            init_dir = Path(pics) if pics and Path(pics).is_dir() else Path.home()
+            if pics and Path(pics).is_dir():
+                init_dir = Path(pics)
             if self._source_path is not None and self._source_path.parent.is_dir():
                 init_dir = self._source_path.parent
-            fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
         except Exception:
             pass
 
@@ -4111,57 +4481,20 @@ class Aero7SnippingWindow(Aero7AppWindow):
             default_name = f"{self._source_path.stem}_annotated.png"
         else:
             default_name = f"{t('dlg.default_name')}_{stamp}.png"
-        try:
-            fd.set_initial_name(default_name)
-        except Exception:
-            pass
 
-        try:
-            filters = Gio.ListStore.new(Gtk.FileFilter)
-            f_png = Gtk.FileFilter()
-            f_png.set_name(t("filter.png"))
-            f_png.add_pattern("*.png")
-            f_png.add_pattern("*.PNG")
-            filters.append(f_png)
+        save_filters: list[tuple[str, list[str]]] = [
+            (t("filter.png"), ["*.png"]),
+            (t("filter.jpeg"), ["*.jpg", "*.jpeg"]),
+        ]
+        if _has_writable_pixbuf_format("bmp"):
+            save_filters.append(("BMP Image (*.bmp)", ["*.bmp"]))
+        if _has_writable_pixbuf_format("webp"):
+            save_filters.append(("WebP Image (*.webp)", ["*.webp"]))
+        save_filters.append((t("filter.all"), ["*"]))
 
-            f_jpg = Gtk.FileFilter()
-            f_jpg.set_name(t("filter.jpeg"))
-            f_jpg.add_pattern("*.jpg")
-            f_jpg.add_pattern("*.jpeg")
-            f_jpg.add_pattern("*.JPG")
-            f_jpg.add_pattern("*.JPEG")
-            filters.append(f_jpg)
-
-            if _has_writable_pixbuf_format("bmp"):
-                f_bmp = Gtk.FileFilter()
-                f_bmp.set_name("BMP Image (*.bmp)")
-                f_bmp.add_pattern("*.bmp")
-                f_bmp.add_pattern("*.BMP")
-                filters.append(f_bmp)
-
-            if _has_writable_pixbuf_format("webp"):
-                f_webp = Gtk.FileFilter()
-                f_webp.set_name("WebP Image (*.webp)")
-                f_webp.add_pattern("*.webp")
-                f_webp.add_pattern("*.WEBP")
-                filters.append(f_webp)
-
-            f_all = Gtk.FileFilter()
-            f_all.set_name(t("filter.all"))
-            f_all.add_pattern("*")
-            filters.append(f_all)
-
-            fd.set_filters(filters)
-            fd.set_default_filter(f_png)
-        except Exception:
-            pass
-
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+        def _on_selected(path_str: str) -> None:
             try:
-                gf = dialog.save_finish(res)
-                if gf is None or not gf.get_path():
-                    return
-                dest = self._save_snip_to_path(Path(gf.get_path()))
+                dest = self._save_snip_to_path(Path(path_str))
                 if dest is None:
                     return
                 self._source_path = dest
@@ -4170,13 +4503,18 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self._show_toast(t("toast.saved", name=dest.name))
                 if on_saved is not None:
                     on_saved()
-            except GLib.Error as exc:
-                if "Dismissed" not in str(exc):
-                    self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
             except Exception as exc:
                 self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
 
-        fd.save(self, None, _on_done)
+        save_file_dialog(
+            self,
+            title=t("dlg.save_title"),
+            initial_dir=init_dir,
+            initial_name=default_name,
+            filters=save_filters,
+            on_select=_on_selected,
+            i18n=self.i18n,
+        )
 
     def print_snip(self) -> None:
         """Print the flattened annotated snip via native GTK4 Gtk.PrintOperation."""
@@ -4443,35 +4781,22 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
     def _open_image_dialog_direct(self) -> None:
         t = self.i18n.t
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dlg.open_title"))
-
-        try:
-            filters = Gio.ListStore.new(Gtk.FileFilter)
-            f_img = Gtk.FileFilter()
-            f_img.set_name(t("filter.images"))
-            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.PNG", "*.JPG", "*.JPEG"):
-                f_img.add_pattern(pat)
-            filters.append(f_img)
-
-            f_all = Gtk.FileFilter()
-            f_all.set_name(t("filter.all"))
-            f_all.add_pattern("*")
-            filters.append(f_all)
-            fd.set_filters(filters)
-            fd.set_default_filter(f_img)
-        except Exception:
-            pass
-
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.open_finish(res)
-                if gf is not None and gf.get_path():
-                    self.open_image_file(Path(gf.get_path()))
-            except Exception:
-                pass
-
-        fd.open(self, None, _on_done)
+        init_dir = (
+            self._source_path.parent
+            if (self._source_path is not None and self._source_path.parent.is_dir())
+            else Path.home()
+        )
+        open_file_dialog(
+            self,
+            title=t("dlg.open_title"),
+            initial_dir=init_dir,
+            filters=[
+                (t("filter.images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif"]),
+                (t("filter.all"), ["*"]),
+            ],
+            on_select=lambda path_str: self.open_image_file(Path(path_str)),
+            i18n=self.i18n,
+        )
 
     def _on_file_drop(self, _target: Gtk.DropTarget, value: object, _x: float, _y: float) -> bool:
         path: Path | None = None
@@ -5223,6 +5548,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._crop_overlay = None
         self._abort_portal_request()
         self._close_popover()
+        if hasattr(self, "editor_menu_ctrl"):
+            self.editor_menu_ctrl.close_all()
         self._ink_cache_surface = None
         self._ink_cache_dirty = True
         if self.gsettings is not None and self._lang_sig_id:

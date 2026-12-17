@@ -19,6 +19,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_file_dialog import open_file_dialog  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     Aero7PropertySheetDialog,
@@ -909,36 +910,12 @@ class Aero7SoundPropertiesDialog(Aero7PropertySheetDialog):
 
         def _on_browse(_b: Gtk.Button) -> None:
             ev_id = self._selected_event_id
-            fd = Gtk.FileDialog()
-            fd.set_title(t("snd.browse_dlg_title"))
-            fd.set_modal(True)
-            try:
-                filters = Gio.ListStore.new(Gtk.FileFilter)
-                f_aud = Gtk.FileFilter()
-                f_aud.set_name(t("snd.browse_filter_audio"))
-                for pat in ("*.wav", "*.oga", "*.ogg", "*.flac", "*.WAV", "*.OGA", "*.OGG", "*.FLAC"):
-                    f_aud.add_pattern(pat)
-                filters.append(f_aud)
-                f_all = Gtk.FileFilter()
-                f_all.set_name(t("snd.browse_filter_all"))
-                f_all.add_pattern("*")
-                filters.append(f_all)
-                fd.set_filters(filters)
-                fd.set_default_filter(f_aud)
-                init_dir = Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo"
-                if init_dir.is_dir():
-                    fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
-            except Exception:
-                pass
+            init_dir = Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo"
 
-            def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-                try:
-                    gf = dialog.open_finish(res)
-                except Exception:
+            def _done(chosen_path: str | None) -> None:
+                if not chosen_path:
                     return
-                if gf is None or not gf.get_path():
-                    return
-                chosen = Path(gf.get_path())
+                chosen = Path(chosen_path)
                 if not chosen.is_file():
                     return
                 sid = self._draft["scheme_id"]
@@ -950,7 +927,17 @@ class Aero7SoundPropertiesDialog(Aero7PropertySheetDialog):
                 self._refresh_event_tree_glyphs()
                 self._mark_dirty()
 
-            fd.open(self, None, _done)
+            open_file_dialog(
+                self,
+                title=t("snd.browse_dlg_title"),
+                initial_dir=init_dir if init_dir.is_dir() else None,
+                filters=[
+                    (t("snd.browse_filter_audio"), ["*.wav", "*.oga", "*.ogg", "*.flac"]),
+                    (t("snd.browse_filter_all"), ["*"]),
+                ],
+                callback=_done,
+                i18n=getattr(self, "i18n", None),
+            )
 
         btn_browse.connect("clicked", _on_browse)
 

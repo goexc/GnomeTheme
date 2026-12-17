@@ -17,6 +17,7 @@ Provides:
 
 from __future__ import annotations
 
+import colorsys
 import importlib
 import importlib.util
 import locale
@@ -281,6 +282,108 @@ def clamp_glass_opacity(opacity: Any) -> float:
     if not math.isfinite(val):
         return DEFAULT_GLASS_OPACITY
     return round(min(GLASS_OPACITY_MAX, max(GLASS_OPACITY_MIN, val)), 4)
+
+
+def hex_to_win7_hsl(hex_color: str | None) -> tuple[float, float, float]:
+    """
+    Convert a `#RRGGBB` / `#RGB` color to Windows 7 Color Mixer HSL `(h_deg, s, l)`:
+      - `h_deg` in `[0.0, 360.0)`
+      - `s` in `[0.0, 1.0]`
+      - `l` in `[0.0, 1.0]` (`l=0.0` black, `l=0.5` vivid chroma, `l=1.0` crisp white)
+    """
+    _norm, (r, g, b) = parse_glass_tint_hex(hex_color)
+    h, l_val, s_val = colorsys.rgb_to_hls(r, g, b)
+    return (round((h * 360.0) % 360.0, 4), round(_clamp01(s_val), 6), round(_clamp01(l_val), 6))
+
+
+def win7_hsl_to_hex(h: float, s: float, l: float) -> str:
+    """
+    Convert Windows 7 Color Mixer HSL `(h_deg [0..360), s [0..1], l [0..1])` to `#RRGGBB`.
+    Matches Win7's real HSL brightness model where `l=1.0` yields `#FFFFFF`, `l=0.5` yields
+    vivid pure chroma, and `l=0.0` yields `#000000`.
+    """
+    h_norm = (float(h) % 360.0) / 360.0
+    s_clamped = _clamp01(float(s))
+    l_clamped = _clamp01(float(l))
+    r, g, b = colorsys.hls_to_rgb(h_norm, l_clamped, s_clamped)
+    ri = max(0, min(255, int(round(r * 255.0))))
+    gi = max(0, min(255, int(round(g * 255.0))))
+    bi = max(0, min(255, int(round(b * 255.0))))
+    return f"#{ri:02X}{gi:02X}{bi:02X}"
+
+
+def compute_win7_colorization_params(
+    hex_color: str | None,
+    intensity_pct: float = 30.0,
+    transparent: bool = True,
+) -> dict[str, Any]:
+    """
+    Compute Windows 7 SP1 4-parameter physical DWM glass colorization parameters
+    (`ColorBalance`, `AfterglowBalance`, `BlurBalance`, `ReflectionIntensity`) plus
+    synchronized GSettings & `aero7-dwm/config.toml` values.
+
+    Harmonized mathematically with `aero7-dwm`'s `AeroSettings::win7_glass_uniforms()`:
+      - `intensity_pct` in `[0.0, 100.0]` (`30.0` = Win7 SP1 factory default Sky Glass:
+        `BlurBalance=44%`, `AfterglowBalance=42%`, `ColorBalance=8%`, `ReflectionIntensity=50%`).
+      - `transparent=False` transitions cleanly to opaque Win7 Aero glass (`BlurBalance=6%`,
+        `AfterglowBalance=14%`, `ColorBalance=74%`).
+    """
+    norm_hex, (r, g, b) = parse_glass_tint_hex(hex_color)
+    try:
+        pct = float(intensity_pct)
+    except (TypeError, ValueError):
+        pct = 30.0
+    if not math.isfinite(pct):
+        pct = 30.0
+    pct = max(0.0, min(100.0, pct))
+    t = pct / 100.0
+    trans = bool(transparent)
+
+    if not trans:
+        blur_bal = 0.06
+        after_bal = 0.14
+        color_bal = 0.74
+        refl = 0.425
+    elif t <= 0.30:
+        u = t / 0.30
+        blur_bal = 0.76 + (0.440 - 0.76) * u
+        after_bal = 0.16 + (0.418 - 0.16) * u
+        color_bal = 0.02 + (0.075 - 0.02) * u
+        refl = 0.50
+    else:
+        u = (t - 0.30) / 0.70
+        blur_bal = 0.440 + (0.12 - 0.440) * u
+        after_bal = 0.418 + (0.20 - 0.418) * u
+        color_bal = 0.075 + (0.64 - 0.075) * u
+        refl = round(0.50 - 0.14 * u, 4)
+
+    glass_opacity = round(0.12 + t * (0.85 - 0.12), 4)
+    window_glass_opacity = round(0.10 + t * (0.75 - 0.10), 4)
+    streak_intensity = round(_clamp01(refl * 0.56 if trans else refl * 0.38), 4)
+    alpha_byte = max(0x18, min(0xF5, int(round((0.18 + t * 0.78) * 255.0))))
+    ri = int(round(r * 255.0))
+    gi = int(round(g * 255.0))
+    bi = int(round(b * 255.0))
+    argb_u32 = (alpha_byte << 24) | (ri << 16) | (gi << 8) | bi
+
+    return {
+        "hex": norm_hex,
+        "intensity_pct": round(pct, 2),
+        "transparent": trans,
+        "ColorBalance": round(color_bal, 4),
+        "AfterglowBalance": round(after_bal, 4),
+        "BlurBalance": round(blur_bal, 4),
+        "ReflectionIntensity": round(refl, 4),
+        "color_balance_pct": int(round(color_bal * 100.0)),
+        "afterglow_balance_pct": int(round(after_bal * 100.0)),
+        "blur_balance_pct": int(round(blur_bal * 100.0)),
+        "reflection_intensity_pct": int(round(refl * 100.0)),
+        "glass_opacity": glass_opacity,
+        "window_glass_opacity": window_glass_opacity,
+        "streak_intensity": streak_intensity,
+        "argb_u32": argb_u32,
+        "argb_hex": f"0x{argb_u32:08X}",
+    }
 
 
 def read_aero7_glass_settings(settings: Gio.Settings | None) -> tuple[str, float]:
@@ -970,6 +1073,12 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             self.titlebar_handle = Gtk.WindowHandle()
             self.titlebar_handle.set_hexpand(True)
             self.titlebar_handle.set_vexpand(True)
+            self._titlebar_rclick = Gtk.GestureClick()
+            self._titlebar_rclick.set_button(3)
+            if hasattr(Gtk, "PropagationPhase"):
+                self._titlebar_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self._titlebar_rclick.connect("pressed", self._on_titlebar_right_clicked)
+            self.titlebar_handle.add_controller(self._titlebar_rclick)
             self.titlebar_overlay.set_child(self.titlebar_handle)
 
             left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1152,12 +1261,12 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         _x: float,
         _y: float,
     ) -> None:
-        """Classic Win32 titlebar icon: double-click closes window, right-click opens system menu."""
+        """Classic Win32 titlebar icon: single left-click toggles system menu, double-click closes, right-click opens system menu."""
         try:
             button = int(gesture.get_current_button())
         except Exception:
             button = 1
-        if button == 1 and n_press == 2:
+        if button == 1 and n_press >= 2:
             if hasattr(Gtk, "EventSequenceState"):
                 try:
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -1165,6 +1274,16 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                     pass
             self.close_system_menu()
             self.close()
+        elif button == 1 and n_press == 1:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            if self._system_menu_popover is not None:
+                self.close_system_menu()
+            else:
+                self.open_system_menu(focus_first=False)
         elif button == 3 and n_press == 1:
             if hasattr(Gtk, "EventSequenceState"):
                 try:
@@ -1172,6 +1291,23 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 except Exception:
                     pass
             self.open_system_menu(focus_first=False)
+
+    def _on_titlebar_right_clicked(
+        self,
+        gesture: Gtk.GestureClick,
+        n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        """Classic Win32 right-click on titlebar opens the window system menu."""
+        if n_press != 1:
+            return
+        if hasattr(Gtk, "EventSequenceState"):
+            try:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            except Exception:
+                pass
+        self.open_system_menu(focus_first=False, point=(x, y))
 
     def _on_system_menu_key(
         self,
@@ -1241,15 +1377,22 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             except Exception:
                 pass
 
-    def open_system_menu(self, *, focus_first: bool = True) -> Win32MenuPopover:
-        """Open the classic Windows 7 Alt+Space system window menu anchored at top-left titlebar."""
+    def open_system_menu(
+        self,
+        *,
+        focus_first: bool = True,
+        point: tuple[float, float] | None = None,
+    ) -> Win32MenuPopover:
+        """Open the classic Windows 7 Alt+Space system window menu anchored at top-left titlebar or pointer."""
         self.close_system_menu()
         lang = detect_theme_language(self.gsettings)
         labels = _SYSTEM_MENU_LABELS.get(lang, _SYSTEM_MENU_LABELS["en"])
 
         anchor: Gtk.Widget | None = getattr(self, "title_icon", None)
-        use_point = False
-        if anchor is None:
+        use_point = point is not None
+        if use_point:
+            anchor = getattr(self, "titlebar_handle", None) or getattr(self, "titlebar_overlay", None) or self.get_titlebar() or self
+        elif anchor is None:
             anchor = getattr(self, "titlebar_overlay", None) or self.get_titlebar() or self.get_child() or self
             use_point = True
 
@@ -1330,7 +1473,8 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
 
         pop.connect("closed", _on_sys_closed)
         if use_point:
-            pop.popup_at(8, 34)
+            px, py = point if point is not None else (8.0, 34.0)
+            pop.popup_at(px, py)
         else:
             pop.popup()
         if focus_first:
@@ -1339,7 +1483,9 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
 
     def set_aero_title(self, title: str) -> None:
         self.set_title(title)
-        self.title_label.set_text(title)
+        lbl = getattr(self, "title_label", None)
+        if lbl is not None:
+            lbl.set_text(title)
 
     def make_popover(self, parent: Gtk.Widget) -> Gtk.Popover:
         if self._active_popover is not None:
@@ -2224,12 +2370,25 @@ class Aero7DialogWindow(Gtk.Window):
         if _DYNAMIC_GLASS_SETTINGS is None and self._glass_gsettings is not None:
             ensure_dynamic_glass_sync(self._glass_gsettings)
         self.connect("destroy", self._on_aero7_base_destroy)
+        self._system_menu_popover: Win32MenuPopover | None = None
+        self._show_close_button = bool(show_close_button)
+
+        self._sysmenu_key_ctrl = Gtk.EventControllerKey()
+        self._sysmenu_key_ctrl.connect("key-pressed", self._on_system_menu_key)
+        self.add_controller(self._sysmenu_key_ctrl)
 
         self.titlebar_overlay = Gtk.Overlay()
         self.titlebar_overlay.add_css_class("aero7-app-titlebar")
         titlebar = Gtk.WindowHandle()
         titlebar.set_hexpand(True)
         titlebar.set_vexpand(True)
+        self.titlebar_handle = titlebar
+        self._titlebar_rclick = Gtk.GestureClick()
+        self._titlebar_rclick.set_button(3)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._titlebar_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._titlebar_rclick.connect("pressed", self._on_titlebar_right_clicked)
+        titlebar.add_controller(self._titlebar_rclick)
         self.titlebar_overlay.set_child(titlebar)
 
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -2238,6 +2397,12 @@ class Aero7DialogWindow(Gtk.Window):
         left_box.set_hexpand(True)
 
         self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
+        self._title_icon_click = Gtk.GestureClick()
+        self._title_icon_click.set_button(0)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._title_icon_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._title_icon_click.connect("pressed", self._on_title_icon_pressed)
+        self.title_icon.add_controller(self._title_icon_click)
         left_box.append(self.title_icon)
 
         self.title_label = Gtk.Label(label=title, xalign=0.0)
@@ -2396,7 +2561,192 @@ class Aero7DialogWindow(Gtk.Window):
         if self._dwm_controller is not None:
             self._dwm_controller.detach()
         self.disconnect_gsettings_signals()
+        self.close_system_menu()
         self._glass_gsettings = None
+
+    def _on_title_icon_pressed(
+        self,
+        gesture: Gtk.GestureClick,
+        n_press: int,
+        _x: float,
+        _y: float,
+    ) -> None:
+        try:
+            button = int(gesture.get_current_button())
+        except Exception:
+            button = 1
+        if button == 1 and n_press >= 2:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self.close_system_menu()
+            if self._show_close_button:
+                self.close()
+        elif button == 1 and n_press == 1:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            if self._system_menu_popover is not None:
+                self.close_system_menu()
+            else:
+                self.open_system_menu(focus_first=False)
+        elif button == 3 and n_press == 1:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self.open_system_menu(focus_first=False)
+
+    def _on_titlebar_right_clicked(
+        self,
+        gesture: Gtk.GestureClick,
+        n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        if n_press != 1:
+            return
+        if hasattr(Gtk, "EventSequenceState"):
+            try:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            except Exception:
+                pass
+        self.open_system_menu(focus_first=False, point=(x, y))
+
+    def _on_system_menu_key(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        """Open the classic Win32 dialog system menu on Alt+Space."""
+        key_space = getattr(Gdk, "KEY_space", 0x020)
+        if keyval != key_space:
+            return False
+        mod_type = getattr(Gdk, "ModifierType", None)
+        if mod_type is None:
+            return False
+        alt_mask = int(getattr(mod_type, "ALT_MASK", 0))
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0))
+        super_mask = int(getattr(mod_type, "SUPER_MASK", 0))
+        state_i = int(state)
+        if (state_i & alt_mask) and not (state_i & (ctrl_mask | super_mask)):
+            self.open_system_menu(focus_first=True)
+            return True
+        return False
+
+    def _begin_system_window_move(self) -> None:
+        try:
+            surface = self.get_surface()
+            display = self.get_display()
+            seat = display.get_default_seat() if display is not None else None
+            pointer = seat.get_pointer() if seat is not None else None
+            if surface is not None and pointer is not None and hasattr(surface, "begin_move"):
+                surface.begin_move(pointer, 1, 24.0, 16.0, Gdk.CURRENT_TIME)
+        except Exception:
+            pass
+
+    def _begin_system_window_resize(self) -> None:
+        try:
+            surface = self.get_surface()
+            display = self.get_display()
+            seat = display.get_default_seat() if display is not None else None
+            pointer = seat.get_pointer() if seat is not None else None
+            if surface is not None and pointer is not None and hasattr(surface, "begin_resize"):
+                edge = getattr(Gdk.SurfaceEdge, "SOUTH_EAST", None)
+                if edge is not None:
+                    surface.begin_resize(edge, pointer, 1, float(self.get_width()), float(self.get_height()), Gdk.CURRENT_TIME)
+        except Exception:
+            pass
+
+    def close_system_menu(self) -> None:
+        pop = self._system_menu_popover
+        self._system_menu_popover = None
+        if pop is not None:
+            try:
+                pop.close_submenus()
+            except Exception:
+                pass
+            try:
+                pop.popdown()
+            except Exception:
+                pass
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def open_system_menu(
+        self,
+        *,
+        focus_first: bool = True,
+        point: tuple[float, float] | None = None,
+    ) -> Win32MenuPopover:
+        """Open the classic Windows 7 Alt+Space dialog system menu (Move, Size, Close)."""
+        self.close_system_menu()
+        lang = detect_theme_language(self._glass_gsettings)
+        labels = _SYSTEM_MENU_LABELS.get(lang, _SYSTEM_MENU_LABELS["en"])
+
+        use_point = point is not None
+        if use_point:
+            anchor: Gtk.Widget = getattr(self, "titlebar_handle", None) or getattr(self, "titlebar_overlay", None) or self
+        else:
+            anchor = getattr(self, "title_icon", None) or getattr(self, "titlebar_overlay", None) or self
+            if anchor is self:
+                use_point = True
+
+        pop = Win32MenuPopover(
+            anchor,
+            extra_class="aero7-system-window-menu",
+            min_width=168,
+        )
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_halign(Gtk.Align.START)
+
+        try:
+            is_resizable = bool(self.get_resizable())
+        except Exception:
+            is_resizable = False
+
+        pop.add_item(labels["move"], self._begin_system_window_move, sensitive=True)
+        pop.add_item(labels["size"], self._begin_system_window_resize, sensitive=is_resizable)
+        pop.add_separator()
+        pop.add_item(
+            labels["close"],
+            self.close,
+            icon_name="window-close-symbolic",
+            shortcut="Alt+F4",
+            bold=True,
+            sensitive=self._show_close_button,
+        )
+
+        self._system_menu_popover = pop
+
+        def _on_sys_closed(_p: Gtk.Popover) -> None:
+            if self._system_menu_popover is pop:
+                self._system_menu_popover = None
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+        pop.connect("closed", _on_sys_closed)
+        if use_point:
+            px, py = point if point is not None else (8.0, 34.0)
+            pop.popup_at(px, py)
+        else:
+            pop.popup()
+        if focus_first:
+            pop.focus_first_item()
+        return pop
 
     def _on_escape_key(
         self,
@@ -2412,7 +2762,9 @@ class Aero7DialogWindow(Gtk.Window):
 
     def set_dialog_title(self, title: str) -> None:
         self.set_title(title)
-        self.title_label.set_text(title)
+        lbl = getattr(self, "title_label", None)
+        if lbl is not None:
+            lbl.set_text(title)
 
     def add_footer_buttons(
         self,
@@ -2511,6 +2863,55 @@ class Aero7PropertySheetDialog(Aero7DialogWindow):
         self.client_box.append(footer)
         self.set_default_widget(self.btn_ok)
 
+        # Classic Win32 PropertySheet Ctrl+Tab / Ctrl+Shift+Tab tab cycling
+        self._tab_cycle_ctrl = Gtk.EventControllerKey()
+        if hasattr(Gtk, "PropagationPhase"):
+            self._tab_cycle_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._tab_cycle_ctrl.connect("key-pressed", self._on_propsheet_key_pressed)
+        self.add_controller(self._tab_cycle_ctrl)
+
+    def cycle_tab(self, delta: int = 1) -> int:
+        """Cycle the active Gtk.Notebook page by `delta` (+1 / -1) wrapping around."""
+        n = int(self.notebook.get_n_pages())
+        if n <= 1:
+            return max(0, int(self.notebook.get_current_page()))
+        cur = int(self.notebook.get_current_page())
+        nxt = (cur + int(delta)) % n
+        self.notebook.set_current_page(nxt)
+        return nxt
+
+    def _on_propsheet_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        mod_type = getattr(Gdk, "ModifierType", None)
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0)) if mod_type else 0
+        shift_mask = int(getattr(mod_type, "SHIFT_MASK", 0)) if mod_type else 0
+        alt_mask = int(getattr(mod_type, "ALT_MASK", 0)) if mod_type else 0
+        st = int(state)
+        if not (st & ctrl_mask) or (st & alt_mask):
+            return False
+        key_tab = getattr(Gdk, "KEY_Tab", 0xFF09)
+        key_iso_left_tab = getattr(Gdk, "KEY_ISO_Left_Tab", 0xFE20)
+        key_pgdn = getattr(Gdk, "KEY_Page_Down", 0xFF56)
+        key_pgup = getattr(Gdk, "KEY_Page_Up", 0xFF55)
+        if keyval == key_iso_left_tab or (keyval == key_tab and (st & shift_mask)):
+            self.cycle_tab(-1)
+            return True
+        if keyval == key_tab:
+            self.cycle_tab(1)
+            return True
+        if keyval == key_pgdn:
+            self.cycle_tab(1)
+            return True
+        if keyval == key_pgup:
+            self.cycle_tab(-1)
+            return True
+        return False
+
     def add_tab(self, title: str, content: Gtk.Widget) -> int:
         """Append a white-surface tab page to the property sheet notebook and return its index."""
         content.add_css_class("aero7-propsheet-page")
@@ -2594,6 +2995,61 @@ def show_aero7_confirm_dialog(
     width: int = 440,
 ) -> Aero7DialogWindow:
     """Present an authentic Windows 7 Aero Glass TaskDialog confirmation window."""
+    td_cls = globals().get("Aero7TaskDialog")
+    if td_cls is not None:
+        done = [False]
+
+        def _handle_resp(resp: str) -> None:
+            if done[0]:
+                return
+            done[0] = True
+            if resp == "yes":
+                on_confirm()
+
+        dlg = td_cls(
+            parent,
+            title=title,
+            main_instruction=heading or "",
+            content=message or "",
+            icon=icon_name,
+            title_icon=title_icon or icon_name,
+            buttons=[("yes", confirm_label), ("no", cancel_label)],
+            default_response="no" if default_cancel else "yes",
+            on_response=_handle_resp,
+            width=width,
+            modal=True,
+            resizable=False,
+        )
+        if enable_yn_keys:
+            key_ctrl = Gtk.EventControllerKey()
+
+            def _on_key(
+                _c: Gtk.EventControllerKey,
+                keyval: int,
+                _keycode: int,
+                state: Gdk.ModifierType,
+            ) -> bool:
+                mods = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)
+                if mods:
+                    return False
+                if keyval in (Gdk.KEY_y, Gdk.KEY_Y):
+                    dlg._emit_response("yes")
+                    return True
+                if keyval in (Gdk.KEY_n, Gdk.KEY_N):
+                    dlg._emit_response("no")
+                    return True
+                return False
+
+            key_ctrl.connect("key-pressed", _on_key)
+            dlg.add_controller(key_ctrl)
+
+        dlg.present()
+        focus_key = "no" if default_cancel else "yes"
+        focus_btn = dlg._action_buttons.get(focus_key)
+        if focus_btn is not None:
+            focus_btn.grab_focus()
+        return dlg
+
     dlg = Aero7DialogWindow(
         parent,
         title=title,
@@ -2695,7 +3151,28 @@ def show_aero7_info_dialog(
     ok_label: str = "OK",
     width: int = 420,
 ) -> Aero7DialogWindow:
-    """Present an authentic Windows 7 Aero Glass informational / error dialog."""
+    """Present an authentic Windows 7 Aero Glass TaskDialog informational / error dialog."""
+    td_cls = globals().get("Aero7TaskDialog")
+    if td_cls is not None:
+        dlg = td_cls(
+            parent,
+            title=title,
+            main_instruction=heading or "",
+            content=message or "",
+            icon=icon_name,
+            title_icon=title_icon or icon_name,
+            buttons=[("ok", ok_label)],
+            default_response="ok",
+            width=width,
+            modal=True,
+            resizable=False,
+        )
+        dlg.present()
+        ok_btn = dlg._action_buttons.get("ok")
+        if ok_btn is not None:
+            ok_btn.grab_focus()
+        return dlg
+
     dlg = Aero7DialogWindow(
         parent,
         title=title,
@@ -2836,3 +3313,10 @@ if hasattr(_controls_mod, "Win32SplitButton"):
     Win32SplitButton = _controls_mod.Win32SplitButton
     Win32ComboBox = _controls_mod.Win32ComboBox
     Win32MenuBarController = _controls_mod.Win32MenuBarController
+
+_file_dialog_mod = _load_sibling_module("aero7_file_dialog")
+if hasattr(_file_dialog_mod, "Aero7FileDialog"):
+    Aero7FileDialog = _file_dialog_mod.Aero7FileDialog
+    open_file_dialog = _file_dialog_mod.open_file_dialog
+    save_file_dialog = _file_dialog_mod.save_file_dialog
+    select_folder_dialog = _file_dialog_mod.select_folder_dialog

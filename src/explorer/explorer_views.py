@@ -50,6 +50,66 @@ from progress_dialog import copy_move_worker, delete_worker  # noqa: E402
 from thumbnailer import classify_media_kind, is_video_file  # noqa: E402
 
 
+def _find_explorer_ui_asset(*rel_parts: str) -> Path | None:
+    """Locate optional local BYOA Win7 UI sprite (msstyles / shellstyle) with safe None fallback."""
+    here = Path(__file__).resolve()
+    rel = Path(*rel_parts)
+    candidates = [
+        here.parent / "assets" / rel,
+        here.parent.parent / "apps" / "common" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-explorer" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / rel,
+    ]
+    if len(here.parents) > 2:
+        candidates.append(here.parents[2] / "local-assets" / "ui" / rel)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _make_treeview_chevron_widget(expanded: bool) -> Gtk.Widget:
+    """Render Win7 `msstyles/treeview-chevron-{open,closed}.png` if present, else `▾`/`▸`."""
+    fname = "treeview-chevron-open.png" if expanded else "treeview-chevron-closed.png"
+    asset = _find_explorer_ui_asset("msstyles", fname)
+    if asset is not None:
+        try:
+            if hasattr(Gtk, "Picture") and hasattr(Gtk.Picture, "new_for_filename"):
+                pic = Gtk.Picture.new_for_filename(str(asset))
+                pic.set_size_request(11, 11)
+                if hasattr(pic, "set_can_shrink"):
+                    pic.set_can_shrink(True)
+                if hasattr(pic, "set_content_fit") and hasattr(Gtk, "ContentFit"):
+                    pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+                return pic
+            img = Gtk.Image.new_from_file(str(asset))
+            img.set_pixel_size(11)
+            return img
+        except Exception:
+            pass
+    return Gtk.Label(label="▾" if expanded else "▸")
+
+
+def collapse_breadcrumb_segments(
+    crumbs: list[tuple[str, str, str | None]],
+    *,
+    max_visible: int = 5,
+) -> tuple[list[tuple[str, str, str | None]], list[tuple[str, str, str | None]]]:
+    """
+    Split breadcrumb segments into `(hidden_overflow, visible_tail)`.
+    When `len(crumbs) > max_visible`, keeps the final `max_visible - 1` segments
+    visible and puts leading ancestor segments under the Win7 `«` overflow button.
+    """
+    cap = max(2, int(max_visible))
+    if len(crumbs) <= cap:
+        return [], list(crumbs)
+    keep = cap - 1
+    return list(crumbs[:-keep]), list(crumbs[-keep:])
+
+
 # ------------------------------------------------------------------
 # Native GTK4 Drag-and-Drop Helpers (Headless/Mock-Safe)
 # ------------------------------------------------------------------
@@ -524,13 +584,87 @@ def build_main_paned(win: Any) -> None:
 
 
 def rebuild_nav_tree(win: Any) -> None:
-    """Build Win7 collapsible Favorites / Libraries / Computer / Network / Trash nav tree with DropTargets."""
+    """Build Win7 collapsible Favorites / Libraries / Computer / Network / Trash nav tree with lazy recursive folder expansion."""
     while child := win.nav_box.get_first_child():
         win.nav_box.remove(child)
 
     t = win.i18n.t
     xdg = win.xdg
     trash_icon = "user-trash-full" if fs.is_trash_full() else "user-trash"
+    expanded_paths: set[str] = getattr(win, "_nav_expanded_paths", set())
+
+    def _toggle_folder_expand(path_str: str) -> None:
+        if path_str in expanded_paths:
+            expanded_paths.discard(path_str)
+        else:
+            expanded_paths.add(path_str)
+        rebuild_nav_tree(win)
+
+    def _append_folder_branch(
+        ilabel: str,
+        iicon: str,
+        ifallback: str,
+        iuri: str,
+        depth: int,
+    ) -> None:
+        local_path: str | None = None
+        if iuri.startswith("file://"):
+            try:
+                local_path = Gio.File.new_for_uri(iuri).get_path()
+            except Exception:
+                local_path = None
+        can_expand = bool(local_path and depth < 6 and os.path.isdir(local_path))
+        is_exp = bool(can_expand and local_path in expanded_paths)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        row.add_css_class("aero7-nav-tree-row")
+        if depth > 0:
+            row.set_margin_start(depth * 14)
+
+        if can_expand and local_path is not None:
+            chev = Gtk.Button()
+            chev.add_css_class("aero7-nav-expander")
+            if is_exp:
+                chev.add_css_class("expanded")
+            chev.set_child(_make_treeview_chevron_widget(is_exp))
+            chev.set_valign(Gtk.Align.CENTER)
+            chev.set_focus_on_click(False)
+            chev.connect("clicked", lambda _b, lp=local_path: _toggle_folder_expand(lp))
+            row.append(chev)
+        else:
+            sp = Gtk.Box()
+            sp.set_size_request(14, -1)
+            row.append(sp)
+
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-nav-item")
+        btn.add_css_class("child-item")
+        btn.set_hexpand(True)
+        btn.set_focus_on_click(False)
+        if win.current_uri.rstrip("/") == iuri.rstrip("/"):
+            btn.add_css_class("active")
+        cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        cbox.set_valign(Gtk.Align.CENTER)
+        cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
+        cico.set_valign(Gtk.Align.CENTER)
+        cbox.append(cico)
+        clbl = Gtk.Label(label=ilabel, xalign=0.0)
+        clbl.set_valign(Gtk.Align.CENTER)
+        clbl.set_ellipsize(Pango.EllipsizeMode.END)
+        cbox.append(clbl)
+        btn.set_child(cbox)
+        btn.connect("clicked", lambda _b, u=iuri: win.navigate(u))
+        if iuri.startswith("file://"):
+            attach_drop_target(win, btn, iuri)
+        row.append(btn)
+        win.nav_box.append(row)
+
+        if is_exp and local_path is not None:
+            subs = fs.list_subdirectories(local_path, limit=48, show_hidden=win.show_hidden)
+            for sub_name, sub_uri in subs:
+                sub_p = Path(local_path) / sub_name
+                sub_icon = fs.special_folder_icon(sub_p, xdg)
+                _append_folder_branch(sub_name, sub_icon, "folder", sub_uri, depth + 1)
 
     def add_group(
         key: str,
@@ -541,6 +675,7 @@ def rebuild_nav_tree(win: Any) -> None:
         items: list[tuple[str, str, str, str]],
         *,
         spaced: bool = False,
+        recursive_children: bool = False,
     ) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         row.add_css_class("aero7-nav-group-row")
@@ -550,7 +685,8 @@ def rebuild_nav_tree(win: Any) -> None:
             row.add_css_class("active")
 
         expanded = win.group_expanded.get(key, True)
-        exp_btn = Gtk.Button(label="◢" if expanded else "▷")
+        exp_btn = Gtk.Button()
+        exp_btn.set_child(_make_treeview_chevron_widget(expanded))
         exp_btn.add_css_class("aero7-nav-expander")
         if expanded:
             exp_btn.add_css_class("expanded")
@@ -583,26 +719,29 @@ def rebuild_nav_tree(win: Any) -> None:
 
         if expanded:
             for ilabel, iicon, ifallback, iuri in items:
-                btn = Gtk.Button()
-                btn.add_css_class("aero7-nav-item")
-                btn.add_css_class("child-item")
-                btn.set_focus_on_click(False)
-                if win.current_uri.rstrip("/") == iuri.rstrip("/"):
-                    btn.add_css_class("active")
-                cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                cbox.set_valign(Gtk.Align.CENTER)
-                cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
-                cico.set_valign(Gtk.Align.CENTER)
-                cbox.append(cico)
-                clbl = Gtk.Label(label=ilabel, xalign=0.0)
-                clbl.set_valign(Gtk.Align.CENTER)
-                clbl.set_ellipsize(Pango.EllipsizeMode.END)
-                cbox.append(clbl)
-                btn.set_child(cbox)
-                btn.connect("clicked", lambda _b, u=iuri: win.navigate(u))
-                if iuri.startswith("file://"):
-                    attach_drop_target(win, btn, iuri)
-                win.nav_box.append(btn)
+                if recursive_children:
+                    _append_folder_branch(ilabel, iicon, ifallback, iuri, depth=1)
+                else:
+                    btn = Gtk.Button()
+                    btn.add_css_class("aero7-nav-item")
+                    btn.add_css_class("child-item")
+                    btn.set_focus_on_click(False)
+                    if win.current_uri.rstrip("/") == iuri.rstrip("/"):
+                        btn.add_css_class("active")
+                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    cbox.set_valign(Gtk.Align.CENTER)
+                    cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
+                    cico.set_valign(Gtk.Align.CENTER)
+                    cbox.append(cico)
+                    clbl = Gtk.Label(label=ilabel, xalign=0.0)
+                    clbl.set_valign(Gtk.Align.CENTER)
+                    clbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    cbox.append(clbl)
+                    btn.set_child(cbox)
+                    btn.connect("clicked", lambda _b, u=iuri: win.navigate(u))
+                    if iuri.startswith("file://"):
+                        attach_drop_target(win, btn, iuri)
+                    win.nav_box.append(btn)
 
     add_group(
         "favorites",
@@ -616,13 +755,14 @@ def rebuild_nav_tree(win: Any) -> None:
             (t("place.recent"), "folder-saved-search", "folder-saved-search", fs.RECENT_URI),
         ],
         spaced=False,
+        recursive_children=False,
     )
     add_group(
         "libraries",
         t("nav.libraries"),
         "aero7-libraries",
         "folder-documents",
-        None,
+        fs.LIBRARIES_URI,
         [
             (t("place.documents"), "aero7-lib-documents", "folder-documents", xdg["documents"].as_uri()),
             (t("place.music"), "aero7-lib-music", "folder-music", xdg["music"].as_uri()),
@@ -630,6 +770,7 @@ def rebuild_nav_tree(win: Any) -> None:
             (t("place.videos"), "aero7-lib-videos", "folder-videos", xdg["videos"].as_uri()),
         ],
         spaced=True,
+        recursive_children=True,
     )
 
     hard, rem = fs.list_computer_drives(t("place.root"))
@@ -638,7 +779,16 @@ def rebuild_nav_tree(win: Any) -> None:
     ]
     for drv in hard + rem:
         comp_items.append((drv.name, drv.icon_name, "drive-harddisk", drv.uri))
-    add_group("computer", t("nav.computer"), "computer", "computer", fs.COMPUTER_URI, comp_items, spaced=True)
+    add_group(
+        "computer",
+        t("nav.computer"),
+        "computer",
+        "computer",
+        fs.COMPUTER_URI,
+        comp_items,
+        spaced=True,
+        recursive_children=True,
+    )
 
     for label, icon, uri, gap_cls in (
         (t("nav.network"), "network-workgroup", fs.NETWORK_URI, "nav-group-spaced"),
@@ -675,7 +825,7 @@ def rebuild_nav_tree(win: Any) -> None:
 
 
 def rebuild_breadcrumbs(win: Any) -> None:
-    """Build Win7 Address Bar clickable breadcrumb segments & dropdown chevrons."""
+    """Build Win7 Address Bar clickable breadcrumb segments, overflow `«` menu & dropdown chevrons."""
     while child := win.crumb_box.get_first_child():
         win.crumb_box.remove(child)
 
@@ -684,6 +834,8 @@ def rebuild_breadcrumbs(win: Any) -> None:
 
     if win.current_uri == fs.COMPUTER_URI:
         crumbs.append((t("nav.computer"), fs.COMPUTER_URI, None))
+    elif win.current_uri == fs.LIBRARIES_URI:
+        crumbs.append((t("nav.libraries"), fs.LIBRARIES_URI, None))
     elif win.current_uri == fs.TRASH_URI:
         crumbs.append((t("nav.trash"), fs.TRASH_URI, None))
     elif win.current_uri == fs.RECENT_URI:
@@ -713,15 +865,48 @@ def rebuild_breadcrumbs(win: Any) -> None:
         else:
             crumbs.append((win.current_uri, win.current_uri, None))
 
-    root_chev = Gtk.Button(label="▸")
-    root_chev.add_css_class("aero7-crumb-chev")
-    root_chev.set_focus_on_click(False)
-    root_chev.connect("clicked", win._show_root_crumb_dropdown)
-    win.crumb_box.append(root_chev)
+    # Width-aware Win7 `«` breadcrumb overflow collapse when path has >5 segments
+    max_segs = 5
+    try:
+        addr_w = int(win.addr_box.get_width()) if hasattr(win, "addr_box") else 0
+        if 0 < addr_w < 380:
+            max_segs = 3
+        elif 0 < addr_w < 520:
+            max_segs = 4
+    except Exception:
+        pass
+    overflow_crumbs, visible_crumbs = collapse_breadcrumb_segments(crumbs, max_visible=max_segs)
 
-    for idx, (lbl, uri, sub_path) in enumerate(crumbs):
-        is_last = idx == len(crumbs) - 1
-        next_uri = crumbs[idx + 1][1] if idx + 1 < len(crumbs) else None
+    if overflow_crumbs:
+        ov_btn = Gtk.Button(label="«")
+        ov_btn.add_css_class("aero7-crumb-chev")
+        ov_btn.add_css_class("aero7-crumb-overflow")
+        ov_btn.set_focus_on_click(False)
+
+        def _open_overflow(anchor: Gtk.Button, hidden: list[tuple[str, str, str | None]] = overflow_crumbs) -> None:
+            pop = win._new_win32_menu(anchor, min_width=190)
+            for h_lbl, h_uri, _h_sp in hidden:
+                pop.add_item(
+                    h_lbl,
+                    lambda u=h_uri: win.navigate(u),
+                    icon_name=win._icon_for_uri(h_uri),
+                )
+            anchor.add_css_class("menu-open")
+            pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+            pop.popup_at()
+
+        ov_btn.connect("clicked", _open_overflow)
+        win.crumb_box.append(ov_btn)
+    else:
+        root_chev = Gtk.Button(label="▸")
+        root_chev.add_css_class("aero7-crumb-chev")
+        root_chev.set_focus_on_click(False)
+        root_chev.connect("clicked", win._show_root_crumb_dropdown)
+        win.crumb_box.append(root_chev)
+
+    for idx, (lbl, uri, sub_path) in enumerate(visible_crumbs):
+        is_last = idx == len(visible_crumbs) - 1
+        next_uri = visible_crumbs[idx + 1][1] if idx + 1 < len(visible_crumbs) else None
         btn = Gtk.Button(label=lbl)
         btn.add_css_class("aero7-crumb-btn")
         btn.set_focus_on_click(False)
@@ -730,7 +915,7 @@ def rebuild_breadcrumbs(win: Any) -> None:
         btn.connect("clicked", lambda _b, u=uri: win.navigate(u))
         win.crumb_box.append(btn)
 
-        has_sub_menu = (not is_last) or (sub_path is not None) or (uri == fs.COMPUTER_URI)
+        has_sub_menu = (not is_last) or (sub_path is not None) or (uri in (fs.COMPUTER_URI, fs.LIBRARIES_URI))
         if has_sub_menu:
             chev = Gtk.Button(label="▸")
             chev.add_css_class("aero7-crumb-chev")

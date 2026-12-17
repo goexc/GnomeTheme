@@ -18,6 +18,9 @@ Submodules under `src/apps/controlpanel/`:
 
 from __future__ import annotations
 
+import importlib.util
+import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -122,6 +125,10 @@ from controlpanel.dialogs.region_dialog import (  # noqa: E402, F401
     open_region_properties_dialog,
 )
 from controlpanel.dialogs.sound_dialog import open_sound_properties_dialog  # noqa: E402
+from controlpanel.dialogs.sysdm_dialog import (  # noqa: E402, F401
+    Aero7SystemPropertiesDialog,
+    open_system_properties_dialog,
+)
 from controlpanel.dialogs.taskbar_props_dialog import (  # noqa: E402, F401
     Aero7TaskbarPropertiesDialog,
     open_taskbar_properties_dialog,
@@ -161,6 +168,148 @@ from controlpanel.pages.system_pages import (  # noqa: E402
     rebuild_region_page,
     rebuild_system_page,
 )
+
+
+_CP_ADDRESS_ROUTES: dict[str, tuple[str, str]] = {
+    "control panel": ("home_view", "category"),
+    "control": ("home_view", "category"),
+    "home": ("home_view", "category"),
+    "控制面板": ("home_view", "category"),
+    "控制台": ("home_view", "category"),
+    "コントロール パネル": ("home_view", "category"),
+    "제어판": ("home_view", "category"),
+    "all control panel items": ("home_view", "large"),
+    "all items": ("home_view", "large"),
+    "所有控制面板项": ("home_view", "large"),
+    "所有控制台項目": ("home_view", "large"),
+    "すべてのコントロール パネル項目": ("home_view", "large"),
+    "모든 제어판 항목": ("home_view", "large"),
+    "system and security": ("page", "system"),
+    "system": ("page", "system"),
+    "系统和安全": ("page", "system"),
+    "系统": ("page", "system"),
+    "系統與安全性": ("page", "system"),
+    "系統": ("page", "system"),
+    "システムとセキュリティ": ("page", "system"),
+    "システム": ("page", "system"),
+    "시스템 및 보안": ("page", "system"),
+    "시스템": ("page", "system"),
+    "sysdm": ("sysdm_dialog", "computer_name"),
+    "sysdm.cpl": ("sysdm_dialog", "computer_name"),
+    "system properties": ("sysdm_dialog", "computer_name"),
+    "系统属性": ("sysdm_dialog", "computer_name"),
+    "device manager": ("sysdm_dialog", "hardware"),
+    "设备管理器": ("sysdm_dialog", "hardware"),
+    "advanced system settings": ("sysdm_dialog", "advanced"),
+    "高级系统设置": ("sysdm_dialog", "advanced"),
+    "system protection": ("sysdm_dialog", "protection"),
+    "系统保护": ("sysdm_dialog", "protection"),
+    "remote settings": ("sysdm_dialog", "remote"),
+    "远程设置": ("sysdm_dialog", "remote"),
+    "appearance and personalization": ("page", "personalization"),
+    "personalization": ("page", "personalization"),
+    "外观和个性化": ("page", "personalization"),
+    "个性化": ("page", "personalization"),
+    "外觀及個人化": ("page", "personalization"),
+    "個人化": ("page", "personalization"),
+    "デスクトップのカスタマイズ": ("page", "personalization"),
+    "個人設定": ("page", "personalization"),
+    "모양 및 개인 설정": ("page", "personalization"),
+    "개인 설정": ("page", "personalization"),
+    "desktop background": ("page", "desktop_background"),
+    "桌面背景": ("page", "desktop_background"),
+    "window color": ("page", "window_color"),
+    "window color and appearance": ("page", "window_color"),
+    "窗口颜色": ("page", "window_color"),
+    "窗口颜色和外观": ("page", "window_color"),
+    "fonts": ("page", "fonts"),
+    "字体": ("page", "fonts"),
+    "字型": ("page", "fonts"),
+    "フォント": ("page", "fonts"),
+    "글꼴": ("page", "fonts"),
+    "folder options": ("folder_options", ""),
+    "folder-options": ("folder_options", ""),
+    "folder_options": ("folder_options", ""),
+    "文件夹选项": ("folder_options", ""),
+    "資料夾選項": ("folder_options", ""),
+    "フォルダー オプション": ("folder_options", ""),
+    "폴더 옵션": ("folder_options", ""),
+    "programs": ("page", "programs"),
+    "programs and features": ("page", "programs"),
+    "appwiz.cpl": ("page", "programs"),
+    "程序": ("page", "programs"),
+    "程序和功能": ("page", "programs"),
+    "default programs": ("page", "default_programs"),
+    "默认程序": ("page", "default_programs"),
+    "network and internet": ("page", "network"),
+    "network and sharing center": ("page", "network"),
+    "ncpa.cpl": ("page", "network"),
+    "网络和共享中心": ("page", "network"),
+    "power options": ("page", "power"),
+    "powercfg.cpl": ("page", "power"),
+    "电源选项": ("page", "power"),
+    "hardware and sound": ("page", "sound"),
+    "sound": ("page", "sound"),
+    "声音": ("page", "sound"),
+    "mmsys.cpl": ("sound_dialog", "playback"),
+    "display": ("page", "display"),
+    "显示": ("page", "display"),
+    "mouse": ("page", "mouse"),
+    "鼠标": ("page", "mouse"),
+    "main.cpl": ("mouse_dialog", "pointers"),
+    "keyboard": ("keyboard_dialog", "speed"),
+    "keyboard.cpl": ("keyboard_dialog", "speed"),
+    "键盘": ("keyboard_dialog", "speed"),
+    "clock, language, and region": ("page", "region"),
+    "region and language": ("page", "region"),
+    "区域和语言": ("page", "region"),
+    "intl.cpl": ("region_dialog", ""),
+    "date and time": ("timedate_dialog", "datetime"),
+    "timedate.cpl": ("timedate_dialog", "datetime"),
+    "日期和时间": ("timedate_dialog", "datetime"),
+    "user accounts": ("page", "users"),
+    "user accounts and family safety": ("page", "users"),
+    "用户账户": ("page", "users"),
+    "change your picture": ("page", "change_picture"),
+    "更改图片": ("page", "change_picture"),
+    "taskbar and start menu": ("taskbar_dialog", "taskbar"),
+    "任务栏和「开始」菜单": ("taskbar_dialog", "taskbar"),
+    "desk.cpl": ("deskicons_dialog", ""),
+    "desktop icon settings": ("deskicons_dialog", ""),
+}
+
+
+def resolve_control_panel_address(raw_text: str) -> tuple[str, str] | None:
+    """Resolve an edited Control Panel address bar path, alias, or `.cpl` name to an action tuple."""
+    cleaned = (raw_text or "").strip()
+    if not cleaned:
+        return ("home_view", "category")
+    low = cleaned.lower()
+    for prefix in ("aero7://controlpanel/", "aero7://controlpanel", "control://"):
+        if low.startswith(prefix):
+            cleaned = cleaned[len(prefix):].strip()
+            break
+    if not cleaned:
+        return ("home_view", "category")
+
+    # Split on Windows-style `\`, POSIX `/`, or breadcrumb chevrons `>` / `▸`
+    parts = [
+        seg.strip()
+        for seg in cleaned.replace("▸", "\\").replace(">", "\\").replace("/", "\\").split("\\")
+        if seg.strip()
+    ]
+    candidates: list[str] = []
+    if parts:
+        candidates.append(parts[-1].lower())
+    candidates.append(cleaned.strip().lower())
+
+    for cand in candidates:
+        if cand in _CP_ADDRESS_ROUTES:
+            return _CP_ADDRESS_ROUTES[cand]
+        alias_page = resolve_page_alias(cand)
+        if alias_page is not None:
+            return ("page", alias_page)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +386,8 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self._taskbar_props_dlg: Any = None
         self._timedate_props_dlg: Any = None
         self._keyboard_props_dlg: Any = None
+        self._sysdm_props_dlg: Any = None
+        self._folder_options_dlg: Any = None
         self._font_viewer_wins: list[Any] = []
         self._region_prefs: dict[str, Any] = load_region_prefs()
         self._pers_widgets: dict[str, Any] = {}
@@ -314,9 +465,31 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self.addr_icon = make_color_icon("preferences-system", 16, "aero7-address-icon")
         self.addr_box.append(self.addr_icon)
 
+        self.addr_stack = Gtk.Stack()
+        self.addr_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.addr_stack.set_hexpand(True)
+
         self.crumb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.crumb_box.set_hexpand(True)
-        self.addr_box.append(self.crumb_box)
+        crumb_click = Gtk.GestureClick()
+        crumb_click.set_button(1)
+        crumb_click.connect("pressed", self._on_crumb_area_clicked)
+        self.crumb_box.add_controller(crumb_click)
+        self.addr_stack.add_named(self.crumb_box, "crumbs")
+
+        self.path_entry = Gtk.Entry()
+        self.path_entry.add_css_class("aero7-path-entry")
+        self.path_entry.set_hexpand(True)
+        self.path_entry.connect("activate", self._on_path_entry_activate)
+        path_focus = Gtk.EventControllerFocus()
+        path_focus.connect("leave", lambda _c: self._exit_address_edit_mode())
+        self.path_entry.add_controller(path_focus)
+        path_key = Gtk.EventControllerKey()
+        path_key.connect("key-pressed", self._on_path_entry_key)
+        self.path_entry.add_controller(path_key)
+        self.addr_stack.add_named(self.path_entry, "entry")
+        self.addr_stack.set_visible_child_name("crumbs")
+        self.addr_box.append(self.addr_stack)
 
         self.btn_addr_drop = Gtk.Button()
         self.btn_addr_drop.add_css_class("aero7-addr-action")
@@ -478,6 +651,34 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
 
     def _dispatch_action(self, action: tuple[str, str]) -> None:
         kind, target = action
+        if kind == "home_view":
+            self._go_home_clear(target if target in VALID_VIEWS else "category")
+            return
+        if kind == "folder_options":
+            self.open_folder_options_dialog()
+            return
+        if kind == "sysdm_dialog":
+            tab_map = {
+                "computer_name": 0,
+                "computer": 0,
+                "hardware": 1,
+                "devmgr": 1,
+                "advanced": 2,
+                "protection": 3,
+                "remote": 4,
+            }
+            tab_idx = tab_map.get((target or "computer_name").strip().lower(), 0)
+            self.open_system_properties_dialog(initial_tab=tab_idx)
+            return
+        if kind == "mouse_dialog":
+            open_mouse_properties_dialog(self, initial_tab=target or "pointers")
+            return
+        if kind == "region_dialog":
+            self.open_region_properties_dialog(0)
+            return
+        if kind == "deskicons_dialog":
+            open_desktop_icons_dialog(self)
+            return
         if kind == "sound_dialog":
             self._open_sound_dialog_or_page(initial_tab=target or "playback", fallback_page="sound")
             return
@@ -1035,6 +1236,89 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             self._syncing = False
         self.navigate("home", view_mode=view_mode, record_history=True)
 
+    def _current_address_text(self) -> str:
+        root = self.i18n.t("crumb.root")
+        if self.current_page == "home":
+            if self.view_mode != "category":
+                return f"{root}\\{self.i18n.t('crumb.all_items')}"
+            return root
+        cat_parent_map = {
+            "system": "cat.system",
+            "network": "cat.network",
+            "power": "cat.hardware",
+            "sound": "cat.hardware",
+            "display": "cat.hardware",
+            "mouse": "cat.hardware",
+            "programs": "cat.programs",
+            "default_programs": "cat.programs",
+            "region": "cat.clock",
+            "users": "cat.users",
+            "fonts": "cat.appearance",
+            "personalization": "cat.appearance",
+        }
+        if self.current_page in ("desktop_background", "window_color", "personalization_sound"):
+            return (
+                f"{root}\\{self.i18n.t('cat.appearance')}\\"
+                f"{self.i18n.t('app.personalization')}\\{self._page_title(self.current_page)}"
+            )
+        if self.current_page == "change_picture":
+            return (
+                f"{root}\\{self.i18n.t('cat.users')}\\"
+                f"{self.i18n.t('app.users')}\\{self._page_title(self.current_page)}"
+            )
+        parent_key = cat_parent_map.get(self.current_page)
+        if self.view_mode == "category" and parent_key:
+            return f"{root}\\{self.i18n.t(parent_key)}\\{self._page_title(self.current_page)}"
+        return f"{root}\\{self.i18n.t('crumb.all_items')}\\{self._page_title(self.current_page)}"
+
+    def _on_crumb_area_clicked(
+        self,
+        _gesture: Gtk.GestureClick,
+        _n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        picked = self.crumb_box.pick(x, y, Gtk.PickFlags.DEFAULT)
+        cur = picked
+        while cur is not None and cur is not self.crumb_box:
+            if isinstance(cur, Gtk.Button):
+                return
+            cur = cur.get_parent()
+        self._enter_address_edit_mode()
+
+    def _enter_address_edit_mode(self) -> None:
+        self.path_entry.set_text(self._current_address_text())
+        self.addr_stack.set_visible_child_name("entry")
+        self.path_entry.grab_focus()
+        self.path_entry.select_region(0, -1)
+
+    def _exit_address_edit_mode(self) -> None:
+        if self.addr_stack.get_visible_child_name() != "crumbs":
+            self.addr_stack.set_visible_child_name("crumbs")
+
+    def _on_path_entry_key(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self._exit_address_edit_mode()
+            return True
+        return False
+
+    def _on_path_entry_activate(self, entry: Gtk.Entry) -> None:
+        raw = entry.get_text().strip()
+        self._exit_address_edit_mode()
+        action = resolve_control_panel_address(raw)
+        if action is not None:
+            self._dispatch_action(action)
+            return
+        if raw:
+            self.search_entry.set_text(raw)
+            self.search_entry.grab_focus()
+
     # ------------------------------------------------------------------
     # Live Search Box
     # ------------------------------------------------------------------
@@ -1456,6 +1740,135 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
     def open_keyboard_properties_dialog(self, initial_tab: int = 0) -> Aero7KeyboardPropertiesDialog:
         return open_keyboard_properties_dialog(self, initial_tab=initial_tab)
 
+    def open_system_properties_dialog(self, initial_tab: int = 0) -> Aero7SystemPropertiesDialog:
+        dlg = open_system_properties_dialog(self, initial_tab=initial_tab)
+        self._sysdm_props_dlg = dlg
+        return dlg
+
+    def open_folder_options_dialog(self) -> Any:
+        """Open Aero7 Explorer's 3-tab Windows 7 Folder Options (`Aero7FolderOptionsDialog`)."""
+        if self._folder_options_dlg is not None:
+            try:
+                self._folder_options_dlg.present()
+                return self._folder_options_dlg
+            except Exception:
+                self._folder_options_dlg = None
+
+        here = Path(__file__).resolve()
+        explorer_candidates = (
+            here.parents[2] / "explorer",
+            Path.home() / ".local" / "share" / "aero7-glass" / "explorer",
+            Path("/usr/share/aero7-glass-suite/explorer"),
+        )
+        explorer_dir = next(
+            (d for d in explorer_candidates if (d / "folder_options_dialog.py").is_file()),
+            None,
+        )
+        if explorer_dir is None:
+            self._show_notice(self.i18n.t("notice.launch_missing", cmd="aero7-explorer"))
+            return None
+
+        def _load_mod(mod_name: str, file_path: Path) -> Any:
+            existing = sys.modules.get(mod_name)
+            if existing is not None:
+                return existing
+            spec = importlib.util.spec_from_file_location(mod_name, str(file_path))
+            if spec is None or spec.loader is None:
+                raise ImportError(f"Cannot load {file_path}")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        try:
+            fopt_mod = _load_mod("aero7_cp_explorer_folder_options", explorer_dir / "folder_options_dialog.py")
+            i18n_mod = _load_mod("aero7_cp_explorer_i18n", explorer_dir / "i18n.py")
+        except Exception as exc:
+            self._show_notice(str(exc))
+            return None
+
+        prefs_path = Path(
+            os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
+        ) / "aero7-explorer" / "prefs.json"
+        raw_prefs: dict[str, Any] = {}
+        try:
+            if prefs_path.is_file():
+                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    raw_prefs = loaded
+        except Exception:
+            raw_prefs = {}
+
+        state = fopt_mod.FolderOptionsState(
+            show_hidden=bool(raw_prefs.get("show_hidden", False)),
+            hide_extensions=bool(raw_prefs.get("hide_extensions", False)),
+            show_menu_bar=bool(raw_prefs.get("show_menu_bar", False)),
+            show_status_bar=bool(raw_prefs.get("show_status_bar", False)),
+            show_nav_pane=bool(raw_prefs.get("show_nav_pane", True)),
+            show_details_pane=bool(raw_prefs.get("show_details_pane", True)),
+            show_preview_pane=bool(raw_prefs.get("show_preview_pane", False)),
+            single_click_open=bool(raw_prefs.get("single_click_open", False)),
+            show_file_icon_on_thumb=bool(raw_prefs.get("show_file_icon_on_thumb", True)),
+            open_in_new_window=bool(raw_prefs.get("open_in_new_window", False)),
+            search_filenames_only=bool(raw_prefs.get("search_filenames_only", True)),
+            search_include_subfolders=bool(raw_prefs.get("search_include_subfolders", True)),
+            search_partial_matches=bool(raw_prefs.get("search_partial_matches", True)),
+            search_use_natural_language=bool(raw_prefs.get("search_use_natural_language", False)),
+            search_include_system_dirs=bool(raw_prefs.get("search_include_system_dirs", False)),
+            search_include_compressed=bool(raw_prefs.get("search_include_compressed", False)),
+        )
+
+        def _persist_prefs(updated: dict[str, Any]) -> None:
+            try:
+                prefs_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = prefs_path.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                os.replace(str(tmp), str(prefs_path))
+            except Exception:
+                pass
+
+        def _on_apply(new_state: Any) -> None:
+            merged = dict(raw_prefs)
+            for key in (
+                "show_hidden",
+                "hide_extensions",
+                "show_menu_bar",
+                "show_status_bar",
+                "show_nav_pane",
+                "show_details_pane",
+                "show_preview_pane",
+                "single_click_open",
+                "show_file_icon_on_thumb",
+                "open_in_new_window",
+                "search_filenames_only",
+                "search_include_subfolders",
+                "search_partial_matches",
+                "search_use_natural_language",
+                "search_include_system_dirs",
+                "search_include_compressed",
+            ):
+                merged[key] = bool(getattr(new_state, key, merged.get(key, False)))
+            raw_prefs.clear()
+            raw_prefs.update(merged)
+            _persist_prefs(merged)
+
+        def _on_reset_folders() -> None:
+            raw_prefs["folder_type_views"] = {}
+            _persist_prefs(raw_prefs)
+
+        explorer_i18n = i18n_mod.I18n(self.gsettings)
+        dlg = fopt_mod.Aero7FolderOptionsDialog(
+            self,
+            state,
+            explorer_i18n,
+            _on_apply,
+            on_reset_folders=_on_reset_folders,
+        )
+        self._folder_options_dlg = dlg
+        dlg.connect("destroy", lambda *_a: setattr(self, "_folder_options_dlg", None))
+        dlg.present()
+        return dlg
+
     def open_font_viewer_window(
         self,
         font_path: str | Path | None = None,
@@ -1654,7 +2067,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         if (alt and not ctrl and keyval in (Gdk.KEY_d, Gdk.KEY_D)) or (
             ctrl and not alt and keyval in (Gdk.KEY_l, Gdk.KEY_L)
         ):
-            self._show_address_dropdown(self.btn_addr_drop)
+            self._enter_address_edit_mode()
             return True
         if keyval == Gdk.KEY_BackSpace and not ctrl and not alt and not self._is_text_input_focused():
             self.go_back()
@@ -1667,6 +2080,9 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             return True
         if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_e, Gdk.KEY_E):
             self.search_entry.grab_focus()
+            return True
+        if keyval == Gdk.KEY_Escape and self.addr_stack.get_visible_child_name() == "entry":
+            self._exit_address_edit_mode()
             return True
         if keyval == Gdk.KEY_Escape and self.search_entry.get_text():
             self.search_entry.set_text("")
@@ -1709,6 +2125,18 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             except Exception:
                 pass
             self._keyboard_props_dlg = None
+        if self._sysdm_props_dlg is not None:
+            try:
+                self._sysdm_props_dlg.close()
+            except Exception:
+                pass
+            self._sysdm_props_dlg = None
+        if self._folder_options_dlg is not None:
+            try:
+                self._folder_options_dlg.close()
+            except Exception:
+                pass
+            self._folder_options_dlg = None
         for fv in list(self._font_viewer_wins):
             try:
                 fv.close()
@@ -1887,6 +2315,14 @@ class Aero7ControlPanelApp(Gtk.Application):
         elif req_dialog in taskbar_aliases:
             GLib.idle_add(
                 lambda w=win: (w.open_taskbar_properties_dialog(0), False)[1]
+            )
+        elif req_dialog in ("sysdm", "sysdm.cpl", "system_properties", "system-properties"):
+            GLib.idle_add(
+                lambda w=win: (w.open_system_properties_dialog(0), False)[1]
+            )
+        elif req_dialog in ("folder_options", "folder-options", "folderoptions"):
+            GLib.idle_add(
+                lambda w=win: (w.open_folder_options_dialog(), False)[1]
             )
         return 0
 

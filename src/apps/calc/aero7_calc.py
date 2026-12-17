@@ -44,23 +44,74 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
+    Aero7AboutWindowsDialog,
     Aero7AppWindow,
     Aero7DialogWindow,
     BaseI18n,
+    Win32MenuBarController,
     Win32MenuPopover,
     make_color_icon,
+    show_about_windows_dialog,
     snap_logical_dimension,
 )
 
 APP_ID = "org.aero7.Calculator"
 CALC_PREFS_PATH = Path.home() / ".config" / "aero7-calc" / "prefs.json"
 VALID_MODES: tuple[str, ...] = ("standard", "scientific", "programmer", "statistics")
-VALID_PANELS: tuple[str, ...] = ("none", "unit", "date")
+VALID_PANELS: tuple[str, ...] = ("none", "unit", "date", "mortgage", "lease", "fuel_mpg", "fuel_l100")
+WORKSHEET_PANELS: tuple[str, ...] = ("mortgage", "lease", "fuel_mpg", "fuel_l100")
 CALC_CTX = Context(prec=34, rounding=ROUND_HALF_EVEN)
+_TRIG_CTX = Context(prec=54, rounding=ROUND_HALF_EVEN)
+_SNAP32_CTX = Context(prec=32, rounding=ROUND_HALF_EVEN)
+_PI_50 = Decimal("3.1415926535897932384626433832795028841971693993751058")
+_HALF_PI_50 = _TRIG_CTX.divide(_PI_50, Decimal(2))
+_TWO_PI_50 = _TRIG_CTX.multiply(_PI_50, Decimal(2))
 PI_DEC = Decimal("3.141592653589793238462643383279503")
 E_DEC = Decimal("2.718281828459045235360287471352662")
 MAX_ABS_DEC = Decimal("1e9999")
 MIN_POS_DEC = Decimal("1e-9999")
+
+_CALC_ASSET_CACHE: dict[str, Path | None] = {}
+
+
+def find_calc_asset(filename: str) -> Path | None:
+    """Locate optional local BYOA calc.exe PNG asset (`assets/calc-img-*.png`)."""
+    if filename in _CALC_ASSET_CACHE:
+        return _CALC_ASSET_CACHE[filename]
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parent / "assets" / filename,
+        Path.home() / ".local" / "share" / "aero7-apps" / "calc" / "assets" / filename,
+    ]
+    for up in (2, 3):
+        if len(here.parents) > up:
+            candidates.append(here.parents[up] / "local-assets" / "ui" / "calc" / filename)
+    found: Path | None = None
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                found = cand
+                break
+        except OSError:
+            continue
+    _CALC_ASSET_CACHE[filename] = found
+    return found
+
+
+def load_calc_assets() -> dict[str, Path | None]:
+    """Discover all extracted Windows 7 `calc.exe` PNG sprites when available locally."""
+    names = (
+        "calc-img-165.png",
+        "calc-img-170.png",
+        "calc-img-204.png",
+        "calc-img-208.png",
+        "calc-img-217.png",
+        "calc-img-218.png",
+        "calc-img-3000.png",
+        "calc-img-3015.png",
+        "calc-img-3045.png",
+    )
+    return {name: find_calc_asset(name) for name in names}
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +270,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "about.version": "Version 7.1 (Aero7 Glass Native GTK 4.16)",
         "about.desc": "1:1 Windows 7 Ultimate Calculator engineered natively for AlmaLinux 10.\nSupports Standard, Scientific, Programmer (64-bit), Unit Conversion, and Date Calculation.",
         "about.ok": "OK",
+        "view.worksheets": "Worksheets",
+        "view.mortgage": "Mortgage",
+        "view.lease": "Vehicle lease",
+        "view.fuel_mpg": "Fuel economy (mpg)",
+        "view.fuel_l100": "Fuel economy (L/100 km)",
+        "ws.calculate": "Calculate",
+        "ws.clear": "Clear",
+        "ws.mortgage.header": "Mortgage",
+        "ws.mortgage.price": "Purchase price:",
+        "ws.mortgage.down": "Down payment:",
+        "ws.mortgage.term": "Term (years):",
+        "ws.mortgage.rate": "Interest rate (%):",
+        "ws.mortgage.monthly": "Monthly payment:",
+        "ws.mortgage.total_interest": "Total interest: {val}",
+        "ws.lease.header": "Vehicle lease",
+        "ws.lease.value": "Lease value:",
+        "ws.lease.residual": "Residual value:",
+        "ws.lease.period": "Lease period (months):",
+        "ws.lease.rate": "Annual interest (%):",
+        "ws.lease.fees": "Fees:",
+        "ws.lease.monthly": "Periodic payment:",
+        "ws.lease.total": "Total payments: {val}",
+        "ws.fuel.mpg_header": "Fuel economy (mpg)",
+        "ws.fuel.l100_header": "Fuel economy (L/100 km)",
+        "ws.fuel.distance_mi": "Distance (miles):",
+        "ws.fuel.fuel_gal": "Fuel used (gallons):",
+        "ws.fuel.distance_km": "Distance (km):",
+        "ws.fuel.fuel_l": "Fuel used (liters):",
+        "ws.fuel.result_mpg": "{val} mpg",
+        "ws.fuel.result_l100": "{val} L/100 km",
+        "ws.invalid": "Enter valid positive numbers",
     },
     "zh-CN": {
         "app.title": "计算器",
@@ -371,6 +453,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "about.version": "版本 7.1 (Aero7 Glass 原生 GTK 4.16)",
         "about.desc": "专为 AlmaLinux 10 打造的 1:1 Windows 7 旗舰版风格原生计算器。\n支持标准型、科学型、程序员 (64 位)、单位转换与日期计算。",
         "about.ok": "确定",
+        "view.worksheets": "工作表",
+        "view.mortgage": "抵押",
+        "view.lease": "汽车租赁",
+        "view.fuel_mpg": "油耗 (mpg)",
+        "view.fuel_l100": "油耗 (L/100 km)",
+        "ws.calculate": "计算",
+        "ws.clear": "清除",
+        "ws.mortgage.header": "抵押",
+        "ws.mortgage.price": "购买价格:",
+        "ws.mortgage.down": "首付款:",
+        "ws.mortgage.term": "期限 (年):",
+        "ws.mortgage.rate": "年利率 (%):",
+        "ws.mortgage.monthly": "每月还款额:",
+        "ws.mortgage.total_interest": "总利息: {val}",
+        "ws.lease.header": "汽车租赁",
+        "ws.lease.value": "租赁价值:",
+        "ws.lease.residual": "残值:",
+        "ws.lease.period": "租期 (月):",
+        "ws.lease.rate": "年利率 (%):",
+        "ws.lease.fees": "费用:",
+        "ws.lease.monthly": "每期付款:",
+        "ws.lease.total": "付款总额: {val}",
+        "ws.fuel.mpg_header": "油耗 (mpg)",
+        "ws.fuel.l100_header": "油耗 (L/100 km)",
+        "ws.fuel.distance_mi": "距离 (英里):",
+        "ws.fuel.fuel_gal": "耗油量 (加仑):",
+        "ws.fuel.distance_km": "距离 (公里):",
+        "ws.fuel.fuel_l": "耗油量 (升):",
+        "ws.fuel.result_mpg": "{val} 英里/加仑",
+        "ws.fuel.result_l100": "{val} 升/100 公里",
+        "ws.invalid": "请输入有效的正数",
     },
     "zh-TW": {
         "app.title": "小算盤",
@@ -523,6 +636,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "about.version": "版本 7.1 (Aero7 Glass 原生 GTK 4.16)",
         "about.desc": "專為 AlmaLinux 10 打造的 1:1 Windows 7 旗艦版風格原生小算盤。\n支援標準型、工程型、程式設計師 (64 位元)、單位轉換與日期計算。",
         "about.ok": "確定",
+        "view.worksheets": "工作表",
+        "view.mortgage": "抵押",
+        "view.lease": "汽車租賃",
+        "view.fuel_mpg": "油耗 (mpg)",
+        "view.fuel_l100": "油耗 (L/100 km)",
+        "ws.calculate": "計算",
+        "ws.clear": "清除",
+        "ws.mortgage.header": "抵押",
+        "ws.mortgage.price": "購買價格:",
+        "ws.mortgage.down": "頭期款:",
+        "ws.mortgage.term": "期限 (年):",
+        "ws.mortgage.rate": "年利率 (%):",
+        "ws.mortgage.monthly": "每月還款:",
+        "ws.mortgage.total_interest": "總利息: {val}",
+        "ws.lease.header": "汽車租賃",
+        "ws.lease.value": "租賃價值:",
+        "ws.lease.residual": "殘值:",
+        "ws.lease.period": "租期 (月):",
+        "ws.lease.rate": "年利率 (%):",
+        "ws.lease.fees": "費用:",
+        "ws.lease.monthly": "每期付款:",
+        "ws.lease.total": "付款總額: {val}",
+        "ws.fuel.mpg_header": "油耗 (mpg)",
+        "ws.fuel.l100_header": "油耗 (L/100 km)",
+        "ws.fuel.distance_mi": "距離 (英里):",
+        "ws.fuel.fuel_gal": "耗油量 (加侖):",
+        "ws.fuel.distance_km": "距離 (公里):",
+        "ws.fuel.fuel_l": "耗油量 (公升):",
+        "ws.fuel.result_mpg": "{val} 英里/加侖",
+        "ws.fuel.result_l100": "{val} 公升/100 公里",
+        "ws.invalid": "請輸入有效的正數",
     },
     "ja": {
         "app.title": "電卓",
@@ -675,6 +819,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "about.version": "バージョン 7.1 (Aero7 Glass ネイティブ GTK 4.16)",
         "about.desc": "AlmaLinux 10 向け Windows 7 Ultimate 再現ネイティブ電卓。\n標準・関数電卓・プログラマ (64 ビット)・単位変換・日付計算に対応。",
         "about.ok": "OK",
+        "view.worksheets": "ワークシート",
+        "view.mortgage": "住宅ローン",
+        "view.lease": "自動車リース",
+        "view.fuel_mpg": "燃費 (mpg)",
+        "view.fuel_l100": "燃費 (L/100 km)",
+        "ws.calculate": "計算",
+        "ws.clear": "クリア",
+        "ws.mortgage.header": "住宅ローン",
+        "ws.mortgage.price": "購入価格:",
+        "ws.mortgage.down": "頭金:",
+        "ws.mortgage.term": "期間 (年):",
+        "ws.mortgage.rate": "年利 (%):",
+        "ws.mortgage.monthly": "毎月の支払額:",
+        "ws.mortgage.total_interest": "総利息: {val}",
+        "ws.lease.header": "自動車リース",
+        "ws.lease.value": "リース価格:",
+        "ws.lease.residual": "残価:",
+        "ws.lease.period": "リース期間 (か月):",
+        "ws.lease.rate": "年利 (%):",
+        "ws.lease.fees": "手数料:",
+        "ws.lease.monthly": "定期支払額:",
+        "ws.lease.total": "支払総額: {val}",
+        "ws.fuel.mpg_header": "燃費 (mpg)",
+        "ws.fuel.l100_header": "燃費 (L/100 km)",
+        "ws.fuel.distance_mi": "距離 (マイル):",
+        "ws.fuel.fuel_gal": "燃料使用量 (ガロン):",
+        "ws.fuel.distance_km": "距離 (km):",
+        "ws.fuel.fuel_l": "燃料使用量 (リットル):",
+        "ws.fuel.result_mpg": "{val} mpg",
+        "ws.fuel.result_l100": "{val} L/100 km",
+        "ws.invalid": "有効な正の数を入力してください",
     },
     "ko": {
         "app.title": "계산기",
@@ -827,6 +1002,37 @@ STRINGS: dict[str, dict[str, str]] = {
         "about.version": "버전 7.1 (Aero7 Glass 네이티브 GTK 4.16)",
         "about.desc": "AlmaLinux 10용 1:1 Windows 7 Ultimate 스타일 네이티브 계산기.\n일반용, 공학용, 프로그래머용(64비트), 단위 변환 및 날짜 계산 지원.",
         "about.ok": "확인",
+        "view.worksheets": "워크시트",
+        "view.mortgage": "담보 대출",
+        "view.lease": "자동차 리스",
+        "view.fuel_mpg": "연비 (mpg)",
+        "view.fuel_l100": "연비 (L/100 km)",
+        "ws.calculate": "계산",
+        "ws.clear": "지우기",
+        "ws.mortgage.header": "담보 대출",
+        "ws.mortgage.price": "구매 가격:",
+        "ws.mortgage.down": "선납금:",
+        "ws.mortgage.term": "기간 (년):",
+        "ws.mortgage.rate": "연이자율 (%):",
+        "ws.mortgage.monthly": "월 상환액:",
+        "ws.mortgage.total_interest": "총 이자: {val}",
+        "ws.lease.header": "자동차 리스",
+        "ws.lease.value": "리스 금액:",
+        "ws.lease.residual": "잔존 가치:",
+        "ws.lease.period": "리스 기간 (개월):",
+        "ws.lease.rate": "연이자율 (%):",
+        "ws.lease.fees": "수수료:",
+        "ws.lease.monthly": "정기 납입액:",
+        "ws.lease.total": "총 납입액: {val}",
+        "ws.fuel.mpg_header": "연비 (mpg)",
+        "ws.fuel.l100_header": "연비 (L/100 km)",
+        "ws.fuel.distance_mi": "거리 (마일):",
+        "ws.fuel.fuel_gal": "사용 연료 (갤런):",
+        "ws.fuel.distance_km": "거리 (km):",
+        "ws.fuel.fuel_l": "사용 연료 (리터):",
+        "ws.fuel.result_mpg": "{val} mpg",
+        "ws.fuel.result_l100": "{val} L/100 km",
+        "ws.invalid": "올바른 양수를 입력하세요",
     },
 }
 
@@ -1423,6 +1629,334 @@ def _snap_trig_float(x: float) -> Decimal:
     return d
 
 
+# ---------------------------------------------------------------------------
+# True 32-Digit Arbitrary-Precision Decimal Transcendental Math (Pure Stdlib)
+# ---------------------------------------------------------------------------
+
+
+def _snap_dec_32(val: Decimal) -> Decimal:
+    """Round high-precision 54-digit Decimal cleanly to 32 significant digits."""
+    if val.is_nan():
+        raise CalcError("err.undefined")
+    if val.is_infinite():
+        raise CalcError("err.overflow")
+    if val.copy_abs() < Decimal("1e-32"):
+        return Decimal(0)
+    rounded = _SNAP32_CTX.plus(val)
+    if rounded == 0:
+        return Decimal(0)
+    # Normalize trailing fractional zeros without losing integer magnitude
+    norm = rounded.normalize(_SNAP32_CTX)
+    return Decimal(0) if norm == 0 else norm
+
+
+def _taylor_sin_50(r: Decimal) -> Decimal:
+    """Taylor series for sin(r) with |r| <= pi/4 at 54-digit precision."""
+    ctx = _TRIG_CTX
+    r2 = ctx.multiply(r, r)
+    term = r
+    total = r
+    eps = Decimal("1e-52")
+    n = 1
+    while term.copy_abs() > eps and n < 80:
+        denom = Decimal((2 * n) * (2 * n + 1))
+        term = ctx.divide(ctx.multiply(term.copy_negate(), r2), denom)
+        total = ctx.add(total, term)
+        n += 1
+    return total
+
+
+def _taylor_cos_50(r: Decimal) -> Decimal:
+    """Taylor series for cos(r) with |r| <= pi/4 at 54-digit precision."""
+    ctx = _TRIG_CTX
+    r2 = ctx.multiply(r, r)
+    term = Decimal(1)
+    total = Decimal(1)
+    eps = Decimal("1e-52")
+    n = 1
+    while term.copy_abs() > eps and n < 80:
+        denom = Decimal((2 * n - 1) * (2 * n))
+        term = ctx.divide(ctx.multiply(term.copy_negate(), r2), denom)
+        total = ctx.add(total, term)
+        n += 1
+    return total
+
+
+def _reduce_radians_quad(rad: Decimal) -> tuple[int, Decimal]:
+    """Range-reduce radians modulo pi/2 -> (quadrant 0..3, remainder in [-pi/4, pi/4])."""
+    ctx = _TRIG_CTX
+    q = ctx.divide(rad, _HALF_PI_50).to_integral_value(rounding=ROUND_HALF_EVEN)
+    r = ctx.subtract(rad, ctx.multiply(q, _HALF_PI_50))
+    return int(q) % 4, r
+
+
+def _dec_sin_50(rad: Decimal) -> Decimal:
+    quad, r = _reduce_radians_quad(rad)
+    if quad == 0:
+        return _taylor_sin_50(r)
+    if quad == 1:
+        return _taylor_cos_50(r)
+    if quad == 2:
+        return _taylor_sin_50(r).copy_negate()
+    return _taylor_cos_50(r).copy_negate()
+
+
+def _dec_cos_50(rad: Decimal) -> Decimal:
+    quad, r = _reduce_radians_quad(rad)
+    if quad == 0:
+        return _taylor_cos_50(r)
+    if quad == 1:
+        return _taylor_sin_50(r).copy_negate()
+    if quad == 2:
+        return _taylor_cos_50(r).copy_negate()
+    return _taylor_sin_50(r)
+
+
+def _dec_atan_50(x: Decimal) -> Decimal:
+    """54-digit arctan(x) using reciprocal & half-angle reduction + Taylor series."""
+    ctx = _TRIG_CTX
+    if x == 0:
+        return Decimal(0)
+    sign = Decimal(-1) if x < 0 else Decimal(1)
+    ax = x.copy_abs()
+    if ax > Decimal("1e50"):
+        return ctx.multiply(sign, _HALF_PI_50)
+    inverted = False
+    if ax > Decimal(1):
+        ax = ctx.divide(Decimal(1), ax)
+        inverted = True
+    # Half-angle reduction: atan(t) = 2 * atan(t / (1 + sqrt(1 + t^2))) until t <= 0.2
+    halvings = 0
+    while ax > Decimal("0.2") and halvings < 6:
+        ax = ctx.divide(ax, ctx.add(Decimal(1), ctx.sqrt(ctx.add(Decimal(1), ctx.multiply(ax, ax)))))
+        halvings += 1
+    x2 = ctx.multiply(ax, ax)
+    term = ax
+    total = ax
+    eps = Decimal("1e-52")
+    k = 1
+    while term.copy_abs() > eps and k < 120:
+        term = ctx.multiply(term.copy_negate(), x2)
+        delta = ctx.divide(term, Decimal(2 * k + 1))
+        total = ctx.add(total, delta)
+        if delta.copy_abs() <= eps:
+            break
+        k += 1
+    if halvings:
+        total = ctx.multiply(total, Decimal(1 << halvings))
+    if inverted:
+        total = ctx.subtract(_HALF_PI_50, total)
+    return ctx.multiply(sign, total)
+
+
+def _dec_asin_50(x: Decimal) -> Decimal:
+    ctx = _TRIG_CTX
+    if x < Decimal(-1) or x > Decimal(1):
+        raise CalcError("err.invalid")
+    if x == Decimal(1):
+        return _HALF_PI_50
+    if x == Decimal(-1):
+        return _HALF_PI_50.copy_negate()
+    denom = ctx.sqrt(ctx.subtract(Decimal(1), ctx.multiply(x, x)))
+    return _dec_atan_50(ctx.divide(x, denom))
+
+
+def dec_sin(rad: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal sin(rad)."""
+    return _snap_dec_32(_dec_sin_50(Decimal(rad)))
+
+
+def dec_cos(rad: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal cos(rad)."""
+    return _snap_dec_32(_dec_cos_50(Decimal(rad)))
+
+
+def dec_tan(rad: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal tan(rad)."""
+    r = Decimal(rad)
+    c = _dec_cos_50(r)
+    if c.copy_abs() < Decimal("1e-32"):
+        raise CalcError("err.invalid")
+    return _snap_dec_32(_TRIG_CTX.divide(_dec_sin_50(r), c))
+
+
+def dec_asin(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal asin(x) in radians."""
+    return _snap_dec_32(_dec_asin_50(Decimal(x)))
+
+
+def dec_acos(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal acos(x) in radians."""
+    d = Decimal(x)
+    if d < Decimal(-1) or d > Decimal(1):
+        raise CalcError("err.invalid")
+    return _snap_dec_32(_TRIG_CTX.subtract(_HALF_PI_50, _dec_asin_50(d)))
+
+
+def dec_atan(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal atan(x) in radians."""
+    return _snap_dec_32(_dec_atan_50(Decimal(x)))
+
+
+def dec_ln(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal natural logarithm."""
+    d = Decimal(x)
+    if d <= 0:
+        raise CalcError("err.invalid")
+    return _snap_dec_32(_TRIG_CTX.ln(d))
+
+
+def dec_log10(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal base-10 logarithm."""
+    d = Decimal(x)
+    if d <= 0:
+        raise CalcError("err.invalid")
+    return _snap_dec_32(_TRIG_CTX.log10(d))
+
+
+def dec_exp(x: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal exponential e^x."""
+    d = Decimal(x)
+    if d > Decimal(23050):
+        raise CalcError("err.overflow")
+    if d < Decimal(-23050):
+        return Decimal(0)
+    return _snap_dec_32(_TRIG_CTX.exp(d))
+
+
+def dec_pow(base: Decimal, exp: Decimal) -> Decimal:
+    """32-digit arbitrary-precision Decimal power base**exp."""
+    a = Decimal(base)
+    b = Decimal(exp)
+    if a == 0 and b == 0:
+        return Decimal(1)
+    if a == 0 and b < 0:
+        raise CalcError("err.div_zero")
+    if a < 0:
+        if b != b.to_integral_value():
+            raise CalcError("err.invalid")
+        bi = int(b)
+        res = _TRIG_CTX.power(a.copy_abs(), Decimal(bi))
+        if bi % 2 != 0:
+            res = res.copy_negate()
+        return _snap_dec_32(res)
+    return _snap_dec_32(_TRIG_CTX.power(a, b))
+
+
+# ---------------------------------------------------------------------------
+# Windows 7 Calculator Worksheets (Mortgage, Vehicle Lease, Fuel Economy)
+# ---------------------------------------------------------------------------
+
+
+def calc_mortgage_payment(
+    purchase_price: Decimal,
+    down_payment: Decimal,
+    term_years: Decimal,
+    annual_rate_pct: Decimal,
+) -> dict[str, Decimal]:
+    """
+    Windows 7 Calculator Mortgage worksheet (exact Decimal amortization):
+      monthly = P * r * (1 + r)^n / ((1 + r)^n - 1), where P = price - down, r = apr/1200, n = years*12.
+    """
+    price = Decimal(purchase_price)
+    down = Decimal(down_payment)
+    years = Decimal(term_years)
+    rate = Decimal(annual_rate_pct)
+    if price <= 0 or down < 0 or down > price or years <= 0 or rate < 0:
+        raise CalcError("err.invalid")
+    principal = CALC_CTX.subtract(price, down)
+    n_months = CALC_CTX.multiply(years, Decimal(12))
+    if principal == 0:
+        zero = Decimal("0.00")
+        return {
+            "principal": zero,
+            "monthly_payment": zero,
+            "total_payment": zero,
+            "total_interest": zero,
+        }
+    if rate == 0:
+        monthly_raw = CALC_CTX.divide(principal, n_months)
+    else:
+        r = _TRIG_CTX.divide(rate, Decimal(1200))
+        one_plus_r = _TRIG_CTX.add(Decimal(1), r)
+        factor = _TRIG_CTX.power(one_plus_r, n_months)
+        monthly_raw = _TRIG_CTX.divide(
+            _TRIG_CTX.multiply(_TRIG_CTX.multiply(principal, r), factor),
+            _TRIG_CTX.subtract(factor, Decimal(1)),
+        )
+    total_raw = _TRIG_CTX.multiply(monthly_raw, n_months)
+    interest_raw = _TRIG_CTX.subtract(total_raw, principal)
+    q = Decimal("0.01")
+    return {
+        "principal": principal.quantize(q, rounding=ROUND_HALF_EVEN),
+        "monthly_payment": monthly_raw.quantize(q, rounding=ROUND_HALF_EVEN),
+        "total_payment": total_raw.quantize(q, rounding=ROUND_HALF_EVEN),
+        "total_interest": max(Decimal("0.00"), interest_raw.quantize(q, rounding=ROUND_HALF_EVEN)),
+    }
+
+
+def calc_vehicle_lease(
+    lease_value: Decimal,
+    residual_value: Decimal,
+    lease_period_months: Decimal,
+    annual_rate_pct: Decimal,
+    *,
+    fees: Decimal = Decimal(0),
+) -> dict[str, Decimal]:
+    """
+    Windows 7 Calculator Vehicle Lease worksheet:
+      depreciation = (cap_cost - residual) / months
+      finance      = (cap_cost + residual) * (annual_rate_pct / 2400)
+      monthly      = depreciation + finance
+    """
+    val = Decimal(lease_value)
+    res = Decimal(residual_value)
+    months = Decimal(lease_period_months)
+    rate = Decimal(annual_rate_pct)
+    fee = Decimal(fees)
+    if val <= 0 or res < 0 or months <= 0 or rate < 0 or fee < 0:
+        raise CalcError("err.invalid")
+    cap_cost = _TRIG_CTX.add(val, fee)
+    if res > cap_cost:
+        raise CalcError("err.invalid")
+    depreciation = _TRIG_CTX.divide(_TRIG_CTX.subtract(cap_cost, res), months)
+    money_factor = _TRIG_CTX.divide(rate, Decimal(2400))
+    finance = _TRIG_CTX.multiply(_TRIG_CTX.add(cap_cost, res), money_factor)
+    monthly = _TRIG_CTX.add(depreciation, finance)
+    total = _TRIG_CTX.multiply(monthly, months)
+    q = Decimal("0.01")
+    return {
+        "monthly_payment": monthly.quantize(q, rounding=ROUND_HALF_EVEN),
+        "depreciation_monthly": depreciation.quantize(q, rounding=ROUND_HALF_EVEN),
+        "finance_monthly": finance.quantize(q, rounding=ROUND_HALF_EVEN),
+        "total_payment": total.quantize(q, rounding=ROUND_HALF_EVEN),
+    }
+
+
+def calc_fuel_economy(
+    distance: Decimal,
+    fuel_used: Decimal,
+    *,
+    mode: str = "mpg",
+) -> Decimal:
+    """
+    Windows 7 Calculator Fuel Economy worksheet:
+      - mode='mpg':  miles / gallons
+      - mode='l100': (liters / kilometers) * 100
+    """
+    dist = Decimal(distance)
+    fuel = Decimal(fuel_used)
+    if dist <= 0 or fuel <= 0:
+        raise CalcError("err.invalid")
+    if mode == "l100":
+        raw = _TRIG_CTX.multiply(_TRIG_CTX.divide(fuel, dist), Decimal(100))
+    elif mode == "mpg":
+        raw = _TRIG_CTX.divide(dist, fuel)
+    else:
+        raise CalcError("err.invalid")
+    return _snap_dec_32(raw)
+
+
 class CalcEngine:
     """Windows 7 Ultimate calc.exe compatible engine."""
 
@@ -2012,30 +2546,18 @@ class CalcEngine:
                     raise CalcError("err.div_zero")
                 return self._check_dec_range(CALC_CTX.remainder(a, b))
             if op == "pow":
-                if a == 0 and b == 0:
-                    return Decimal(1)
-                if a == 0 and b < 0:
-                    raise CalcError("err.div_zero")
-                if a < 0 and b != b.to_integral_value():
-                    raise CalcError("err.invalid")
-                if a < 0:
-                    bi = int(b)
-                    res = CALC_CTX.power(abs(a), Decimal(bi))
-                    if bi % 2 != 0:
-                        res = -res
-                    return self._check_dec_range(res)
-                return self._check_dec_range(CALC_CTX.power(a, b))
+                return self._check_dec_range(dec_pow(a, b))
             if op == "yroot":
                 if b == 0:
                     raise CalcError("err.invalid")
                 if a < 0:
                     if b == b.to_integral_value() and int(b) % 2 != 0:
-                        res = -CALC_CTX.power(abs(a), CALC_CTX.divide(Decimal(1), b))
+                        res = -dec_pow(abs(a), _TRIG_CTX.divide(Decimal(1), b))
                         return self._check_dec_range(res)
                     raise CalcError("err.invalid")
                 if a == 0 and b < 0:
                     raise CalcError("err.div_zero")
-                return self._check_dec_range(CALC_CTX.power(a, CALC_CTX.divide(Decimal(1), b)))
+                return self._check_dec_range(dec_pow(a, _TRIG_CTX.divide(Decimal(1), b)))
         except DivisionByZero as exc:
             raise CalcError("err.div_zero") from exc
         except Overflow as exc:
@@ -2345,24 +2867,20 @@ class CalcEngine:
                 label = f"fact({src_tok})"
             elif fn == "ln":
                 if inv:
-                    res = self._check_dec_range(CALC_CTX.exp(x))
+                    res = self._check_dec_range(dec_exp(x))
                     label = f"e^({src_tok})"
                 else:
-                    if x <= 0:
-                        raise CalcError("err.invalid")
-                    res = self._check_dec_range(CALC_CTX.ln(x))
+                    res = self._check_dec_range(dec_ln(x))
                     label = f"ln({src_tok})"
             elif fn == "log":
-                if x <= 0:
-                    raise CalcError("err.invalid")
-                res = self._check_dec_range(CALC_CTX.log10(x))
+                res = self._check_dec_range(dec_log10(x))
                 label = f"log({src_tok})"
             elif fn == "pow10":
                 if inv:
-                    res = self._check_dec_range(CALC_CTX.power(Decimal(2), x))
+                    res = self._check_dec_range(dec_pow(Decimal(2), x))
                     label = f"2^({src_tok})"
                 else:
-                    res = self._check_dec_range(CALC_CTX.power(Decimal(10), x))
+                    res = self._check_dec_range(dec_pow(Decimal(10), x))
                     label = f"10^({src_tok})"
             elif fn == "int":
                 if inv:
@@ -2411,108 +2929,116 @@ class CalcEngine:
             elif fn in ("sin", "cos", "tan"):
                 if inv:
                     if fn == "sin":
-                        if x < Decimal(-1) or x > Decimal(1):
-                            raise CalcError("err.invalid")
-                        rad = math.asin(float(x))
+                        rad50 = _dec_asin_50(x)
                         label = f"sin⁻¹({src_tok})"
                     elif fn == "cos":
                         if x < Decimal(-1) or x > Decimal(1):
                             raise CalcError("err.invalid")
-                        rad = math.acos(float(x))
+                        rad50 = _TRIG_CTX.subtract(_HALF_PI_50, _dec_asin_50(x))
                         label = f"cos⁻¹({src_tok})"
                     else:
-                        if abs(x) > Decimal("1e308"):
-                            rad = (math.pi / 2.0) if x > 0 else (-math.pi / 2.0)
-                        else:
-                            rad = math.atan(float(x))
+                        rad50 = _dec_atan_50(x)
                         label = f"tan⁻¹({src_tok})"
                     if self.angle_mode == "deg":
-                        out = math.degrees(rad)
+                        out50 = _TRIG_CTX.divide(_TRIG_CTX.multiply(rad50, Decimal(180)), _PI_50)
                     elif self.angle_mode == "grad":
-                        out = rad * 200.0 / math.pi
+                        out50 = _TRIG_CTX.divide(_TRIG_CTX.multiply(rad50, Decimal(200)), _PI_50)
                     else:
-                        out = rad
-                    res = _snap_trig_float(out)
+                        out50 = rad50
+                    res = _snap_dec_32(out50)
                 else:
-                    # Range-reduce in Decimal under CALC_CTX before converting to float
+                    # Pure 54-digit Decimal range reduction & Taylor series (32-digit output)
                     if self.angle_mode == "deg":
-                        period = Decimal(360)
-                        rem = CALC_CTX.remainder(x, period)
+                        rem = _TRIG_CTX.remainder(x, Decimal(360))
                         if rem < 0:
-                            rem = CALC_CTX.add(rem, period)
-                        norm_deg = float(rem)
-                        if fn == "tan" and (abs(norm_deg - 90.0) < 1e-12 or abs(norm_deg - 270.0) < 1e-12):
+                            rem = _TRIG_CTX.add(rem, Decimal(360))
+                        if fn == "tan" and (
+                            abs(_TRIG_CTX.subtract(rem, Decimal(90))) < Decimal("1e-30")
+                            or abs(_TRIG_CTX.subtract(rem, Decimal(270))) < Decimal("1e-30")
+                        ):
                             raise CalcError("err.invalid")
-                        rad = math.radians(norm_deg)
+                        rad50 = _TRIG_CTX.divide(_TRIG_CTX.multiply(rem, _PI_50), Decimal(180))
                     elif self.angle_mode == "grad":
-                        period = Decimal(400)
-                        rem = CALC_CTX.remainder(x, period)
+                        rem = _TRIG_CTX.remainder(x, Decimal(400))
                         if rem < 0:
-                            rem = CALC_CTX.add(rem, period)
-                        norm_grad = float(rem)
-                        if fn == "tan" and (abs(norm_grad - 100.0) < 1e-12 or abs(norm_grad - 300.0) < 1e-12):
+                            rem = _TRIG_CTX.add(rem, Decimal(400))
+                        if fn == "tan" and (
+                            abs(_TRIG_CTX.subtract(rem, Decimal(100))) < Decimal("1e-30")
+                            or abs(_TRIG_CTX.subtract(rem, Decimal(300))) < Decimal("1e-30")
+                        ):
                             raise CalcError("err.invalid")
-                        rad = norm_grad * math.pi / 200.0
+                        rad50 = _TRIG_CTX.divide(_TRIG_CTX.multiply(rem, _PI_50), Decimal(200))
                     else:
-                        two_pi = CALC_CTX.multiply(PI_DEC, Decimal(2))
-                        rem = CALC_CTX.remainder(x, two_pi)
-                        if rem < 0:
-                            rem = CALC_CTX.add(rem, two_pi)
-                        rad = float(rem)
-                        if fn == "tan" and abs(math.cos(rad)) < 1e-15:
-                            raise CalcError("err.invalid")
-                    out = getattr(math, fn)(rad)
-                    res = _snap_trig_float(out)
+                        rad50 = x
+                    if fn == "sin":
+                        res = dec_sin(rad50)
+                    elif fn == "cos":
+                        res = dec_cos(rad50)
+                    else:
+                        res = dec_tan(rad50)
                     label = f"{fn}({src_tok})"
             elif fn in ("sinh", "cosh", "tanh"):
                 try:
                     if inv:
                         if fn == "sinh":
                             if abs(x) > Decimal("1e150"):
-                                ln_val = CALC_CTX.add(CALC_CTX.ln(abs(x)), CALC_CTX.ln(Decimal(2)))
-                                res = self._check_dec_range(-ln_val if x < 0 else ln_val)
+                                ln_val = _TRIG_CTX.add(_TRIG_CTX.ln(abs(x)), _TRIG_CTX.ln(Decimal(2)))
+                                res = self._check_dec_range(_snap_dec_32(-ln_val if x < 0 else ln_val))
                             else:
-                                res = _snap_trig_float(math.asinh(float(x)))
+                                inner = _TRIG_CTX.add(
+                                    abs(x),
+                                    _TRIG_CTX.sqrt(_TRIG_CTX.add(_TRIG_CTX.multiply(x, x), Decimal(1))),
+                                )
+                                lv = _TRIG_CTX.ln(inner)
+                                res = self._check_dec_range(_snap_dec_32(-lv if x < 0 else lv))
                             label = f"sinh⁻¹({src_tok})"
                         elif fn == "cosh":
                             if x < Decimal(1):
                                 raise CalcError("err.invalid")
                             if x > Decimal("1e150"):
                                 res = self._check_dec_range(
-                                    CALC_CTX.add(CALC_CTX.ln(x), CALC_CTX.ln(Decimal(2)))
+                                    _snap_dec_32(_TRIG_CTX.add(_TRIG_CTX.ln(x), _TRIG_CTX.ln(Decimal(2))))
                                 )
                             else:
-                                res = _snap_trig_float(math.acosh(float(x)))
+                                inner = _TRIG_CTX.add(
+                                    x,
+                                    _TRIG_CTX.sqrt(_TRIG_CTX.subtract(_TRIG_CTX.multiply(x, x), Decimal(1))),
+                                )
+                                res = self._check_dec_range(_snap_dec_32(_TRIG_CTX.ln(inner)))
                             label = f"cosh⁻¹({src_tok})"
                         else:
                             if x <= Decimal(-1) or x >= Decimal(1):
                                 raise CalcError("err.invalid")
-                            res = _snap_trig_float(math.atanh(float(x)))
+                            ratio = _TRIG_CTX.divide(_TRIG_CTX.add(Decimal(1), x), _TRIG_CTX.subtract(Decimal(1), x))
+                            res = self._check_dec_range(_snap_dec_32(_TRIG_CTX.divide(_TRIG_CTX.ln(ratio), Decimal(2))))
                             label = f"tanh⁻¹({src_tok})"
                     else:
                         if fn == "tanh":
-                            if x >= Decimal(40):
+                            if x >= Decimal(45):
                                 res = Decimal(1)
-                            elif x <= Decimal(-40):
+                            elif x <= Decimal(-45):
                                 res = Decimal(-1)
                             else:
-                                res = _snap_trig_float(math.tanh(float(x)))
-                        elif abs(x) > Decimal(709):
-                            # Use high-precision Decimal exp up to MAX_ABS_DEC; cleanly overflows beyond
+                                e2x = _TRIG_CTX.exp(_TRIG_CTX.multiply(Decimal(2), x))
+                                res = _snap_dec_32(
+                                    _TRIG_CTX.divide(
+                                        _TRIG_CTX.subtract(e2x, Decimal(1)),
+                                        _TRIG_CTX.add(e2x, Decimal(1)),
+                                    )
+                                )
+                        else:
                             if abs(x) > Decimal(23050):
                                 raise CalcError("err.overflow")
-                            ex = CALC_CTX.exp(x)
-                            enx = CALC_CTX.exp(-x)
+                            ex = _TRIG_CTX.exp(x)
+                            enx = _TRIG_CTX.exp(-x)
                             if fn == "sinh":
                                 res = self._check_dec_range(
-                                    CALC_CTX.divide(CALC_CTX.subtract(ex, enx), Decimal(2))
+                                    _snap_dec_32(_TRIG_CTX.divide(_TRIG_CTX.subtract(ex, enx), Decimal(2)))
                                 )
                             else:
                                 res = self._check_dec_range(
-                                    CALC_CTX.divide(CALC_CTX.add(ex, enx), Decimal(2))
+                                    _snap_dec_32(_TRIG_CTX.divide(_TRIG_CTX.add(ex, enx), Decimal(2)))
                                 )
-                        else:
-                            res = _snap_trig_float(getattr(math, fn)(float(x)))
                         label = f"{fn}({src_tok})"
                 except OverflowError as exc:
                     raise CalcError("err.overflow") from exc
@@ -2772,8 +3298,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._last_saved_hist_len: int = len(self.engine.history_entries)
         self._editing_history_idx: int | None = None
 
-        self.side_panel_mode: str = "none"  # none | unit | date
+        self.side_panel_mode: str = "none"  # none | unit | date | mortgage | lease | fuel_mpg | fuel_l100
         self.show_history: bool = bool(saved_prefs.get("show_history", False))
+        self._calc_assets: dict[str, Path | None] = load_calc_assets()
         self._active_win32_menu: Win32MenuPopover | None = None
         self._open_menu_btn: Gtk.Button | None = None
         self._key_buttons: dict[str, Gtk.Button] = {}
@@ -2840,6 +3367,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     def _on_calc_destroy(self, *_args: Any) -> None:
         self._save_prefs()
         self._close_active_win32_menu()
+        if hasattr(self, "menu_bar_ctrl"):
+            self.menu_bar_ctrl.close_all()
 
     def _t(self, key: str, **kwargs: Any) -> str:
         return self.i18n.t(key, **kwargs)
@@ -2849,25 +3378,27 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        # 1. Classic Windows 7 Menubar
+        # 1. Classic Windows 7 Menubar (Win32MenuBarController: hover-switch + Left/Right + Alt/F10)
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("aero7-menubar")
         self.menubar.add_css_class("calc-menubar")
 
         self.btn_view = Gtk.Button(label=self._t("menu.view"))
         self.btn_view.add_css_class("aero7-menu-btn")
-        self.btn_view.connect("clicked", self._on_view_menu)
         self.menubar.append(self.btn_view)
 
         self.btn_edit = Gtk.Button(label=self._t("menu.edit"))
         self.btn_edit.add_css_class("aero7-menu-btn")
-        self.btn_edit.connect("clicked", self._on_edit_menu)
         self.menubar.append(self.btn_edit)
 
         self.btn_help = Gtk.Button(label=self._t("menu.help"))
         self.btn_help.add_css_class("aero7-menu-btn")
-        self.btn_help.connect("clicked", self._on_help_menu)
         self.menubar.append(self.btn_help)
+
+        self.menu_bar_ctrl = Win32MenuBarController(menubar=self.menubar, window=self)
+        self.menu_bar_ctrl.register(self.btn_view, self._build_view_menu)
+        self.menu_bar_ctrl.register(self.btn_edit, self._build_edit_menu)
+        self.menu_bar_ctrl.register(self.btn_help, self._build_help_menu)
 
         self.client_box.append(self.menubar)
 
@@ -3234,6 +3765,19 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.lcd_frame.add_css_class("calc-lcd")
         self.lcd_frame.set_hexpand(True)
 
+        self._lcd_bg_pic: Gtk.Picture | None = None
+        lcd_asset = self._calc_assets.get("calc-img-165.png")
+        if lcd_asset is not None and hasattr(Gtk, "Picture") and hasattr(Gtk, "Overlay"):
+            try:
+                pic = Gtk.Picture.new_for_filename(str(lcd_asset))
+                pic.add_css_class("calc-lcd-sprite-bg")
+                pic.set_can_target(False)
+                if hasattr(Gtk, "ContentFit"):
+                    pic.set_content_fit(Gtk.ContentFit.FILL)
+                self._lcd_bg_pic = pic
+            except Exception:
+                self._lcd_bg_pic = None
+
         self.lbl_history = Gtk.Label(label="", xalign=1.0)
         self.lbl_history.add_css_class("calc-lcd-history")
         self.lbl_history.set_hexpand(True)
@@ -3267,7 +3811,16 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         rclick.connect("pressed", self._on_lcd_context_menu)
         self.lcd_frame.add_controller(rclick)
 
-        self.main_col.append(self.lcd_frame)
+        if self._lcd_bg_pic is not None and hasattr(Gtk, "Overlay"):
+            lcd_ov = Gtk.Overlay()
+            lcd_ov.add_css_class("calc-lcd-overlay")
+            lcd_ov.set_hexpand(True)
+            lcd_ov.set_child(self._lcd_bg_pic)
+            self.lcd_frame.add_css_class("calc-lcd-has-sprite")
+            lcd_ov.add_overlay(self.lcd_frame)
+            self.main_col.append(lcd_ov)
+        else:
+            self.main_col.append(self.lcd_frame)
 
     def _build_bit_panel(self) -> None:
         self.bit_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -3816,9 +4369,191 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.date_box.append(self.date_add_box)
         self.side_panel.append(self.date_box)
 
+        # --- Windows 7 Worksheets Container (Mortgage / Vehicle Lease / Fuel Economy) ---
+        self._build_worksheets_panel()
+        self.side_panel.append(self.worksheet_box)
+
         self.root_body.append(self.side_panel)
         self._update_date_diff()
         self._update_date_addsub()
+
+    def _build_worksheets_panel(self) -> None:
+        self.worksheet_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.worksheet_box.add_css_class("calc-worksheet-box")
+        self.worksheet_box.set_vexpand(True)
+        self.worksheet_box.set_visible(False)
+
+        self.lbl_ws_header = Gtk.Label(label="", xalign=0.0)
+        self.lbl_ws_header.add_css_class("calc-side-title")
+        self.lbl_ws_header.set_wrap(True)
+        self.lbl_ws_header.set_max_width_chars(26)
+        self.worksheet_box.append(self.lbl_ws_header)
+
+        self._ws_field_rows: list[tuple[Gtk.Box, Gtk.Label, Gtk.Entry]] = []
+        for _ in range(5):
+            row_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            lbl = Gtk.Label(label="", xalign=0.0)
+            lbl.add_css_class("calc-side-label")
+            ent = Gtk.Entry()
+            ent.add_css_class("calc-side-entry")
+            ent.connect("activate", lambda _e: self._compute_active_worksheet())
+            row_box.append(lbl)
+            row_box.append(ent)
+            self.worksheet_box.append(row_box)
+            self._ws_field_rows.append((row_box, lbl, ent))
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.btn_ws_calc = Gtk.Button(label=self._t("ws.calculate"))
+        self.btn_ws_calc.add_css_class("aero7-win7-btn")
+        self.btn_ws_calc.add_css_class("primary")
+        self.btn_ws_calc.set_hexpand(True)
+        self.btn_ws_calc.connect("clicked", lambda _b: self._compute_active_worksheet())
+        btn_row.append(self.btn_ws_calc)
+
+        self.btn_ws_clear = Gtk.Button(label=self._t("ws.clear"))
+        self.btn_ws_clear.add_css_class("aero7-win7-btn")
+        self.btn_ws_clear.connect("clicked", lambda _b: self._clear_active_worksheet())
+        btn_row.append(self.btn_ws_clear)
+
+        self.btn_ws_push = Gtk.Button(label="→")
+        self.btn_ws_push.add_css_class("calc-mini-btn")
+        self.btn_ws_push.set_tooltip_text(self._t("unit.push_tip"))
+        self.btn_ws_push.connect("clicked", self._on_ws_push_to_lcd)
+        btn_row.append(self.btn_ws_push)
+        self.worksheet_box.append(btn_row)
+
+        ws_res_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        ws_res_frame.add_css_class("calc-result-box")
+        self.lbl_ws_res_title = Gtk.Label(label="", xalign=0.0)
+        self.lbl_ws_res_title.add_css_class("calc-side-label")
+        ws_res_frame.append(self.lbl_ws_res_title)
+
+        self.lbl_ws_res_main = Gtk.Label(label="—", xalign=0.0)
+        self.lbl_ws_res_main.add_css_class("calc-result-main")
+        self.lbl_ws_res_main.set_wrap(True)
+        ws_res_frame.append(self.lbl_ws_res_main)
+
+        self.lbl_ws_res_sub = Gtk.Label(label="", xalign=0.0)
+        self.lbl_ws_res_sub.add_css_class("calc-result-sub")
+        self.lbl_ws_res_sub.set_wrap(True)
+        ws_res_frame.append(self.lbl_ws_res_sub)
+        self.worksheet_box.append(ws_res_frame)
+
+        self._ws_last_value: str = ""
+
+    def _configure_worksheet_ui(self, panel: str, *, reset_defaults: bool = False) -> None:
+        specs: dict[str, tuple[str, str, list[tuple[str, str]]]] = {
+            "mortgage": (
+                "ws.mortgage.header",
+                "ws.mortgage.monthly",
+                [
+                    ("ws.mortgage.price", "250000"),
+                    ("ws.mortgage.down", "50000"),
+                    ("ws.mortgage.term", "30"),
+                    ("ws.mortgage.rate", "4.5"),
+                ],
+            ),
+            "lease": (
+                "ws.lease.header",
+                "ws.lease.monthly",
+                [
+                    ("ws.lease.value", "30000"),
+                    ("ws.lease.residual", "18000"),
+                    ("ws.lease.period", "36"),
+                    ("ws.lease.rate", "4.8"),
+                    ("ws.lease.fees", "500"),
+                ],
+            ),
+            "fuel_mpg": (
+                "ws.fuel.mpg_header",
+                "ws.fuel.mpg_header",
+                [
+                    ("ws.fuel.distance_mi", "300"),
+                    ("ws.fuel.fuel_gal", "10"),
+                ],
+            ),
+            "fuel_l100": (
+                "ws.fuel.l100_header",
+                "ws.fuel.l100_header",
+                [
+                    ("ws.fuel.distance_km", "500"),
+                    ("ws.fuel.fuel_l", "40"),
+                ],
+            ),
+        }
+        spec = specs.get(panel)
+        if spec is None:
+            return
+        hdr_key, res_key, fields = spec
+        self.lbl_ws_header.set_text(self._t(hdr_key))
+        self.lbl_ws_res_title.set_text(self._t(res_key))
+        self.btn_ws_calc.set_label(self._t("ws.calculate"))
+        self.btn_ws_clear.set_label(self._t("ws.clear"))
+        self.btn_ws_push.set_tooltip_text(self._t("unit.push_tip"))
+        for idx, (row_box, lbl, ent) in enumerate(self._ws_field_rows):
+            if idx < len(fields):
+                fkey, default_val = fields[idx]
+                row_box.set_visible(True)
+                lbl.set_text(self._t(fkey))
+                if reset_defaults or not ent.get_text().strip():
+                    ent.set_text(default_val)
+            else:
+                row_box.set_visible(False)
+        self._compute_active_worksheet()
+
+    def _clear_active_worksheet(self) -> None:
+        for row_box, _lbl, ent in self._ws_field_rows:
+            if row_box.get_visible():
+                ent.set_text("")
+        self._ws_last_value = ""
+        self.lbl_ws_res_main.set_text("—")
+        self.lbl_ws_res_sub.set_text("")
+
+    def _on_ws_push_to_lcd(self, _btn: Gtk.Button) -> None:
+        if self._ws_last_value and self.engine.paste_text(self._ws_last_value):
+            self._refresh_display()
+
+    def _compute_active_worksheet(self) -> None:
+        panel = self.side_panel_mode
+        if panel not in WORKSHEET_PANELS:
+            return
+        try:
+            def _dec(idx: int, allow_empty: bool = False) -> Decimal:
+                raw = self._ws_field_rows[idx][2].get_text().strip().replace(",", "")
+                if not raw and allow_empty:
+                    return Decimal(0)
+                return Decimal(raw)
+
+            if panel == "mortgage":
+                res = calc_mortgage_payment(_dec(0), _dec(1, True), _dec(2), _dec(3, True))
+                self._ws_last_value = str(res["monthly_payment"])
+                self.lbl_ws_res_main.set_text(f"{res['monthly_payment']:,.2f}")
+                self.lbl_ws_res_sub.set_text(
+                    self._t("ws.mortgage.total_interest", val=f"{res['total_interest']:,.2f}")
+                )
+            elif panel == "lease":
+                res = calc_vehicle_lease(_dec(0), _dec(1, True), _dec(2), _dec(3, True), fees=_dec(4, True))
+                self._ws_last_value = str(res["monthly_payment"])
+                self.lbl_ws_res_main.set_text(f"{res['monthly_payment']:,.2f}")
+                self.lbl_ws_res_sub.set_text(
+                    self._t("ws.lease.total", val=f"{res['total_payment']:,.2f}")
+                )
+            elif panel == "fuel_mpg":
+                val = calc_fuel_economy(_dec(0), _dec(1), mode="mpg")
+                txt = format_decimal_clean(val, max_sig=6)
+                self._ws_last_value = txt
+                self.lbl_ws_res_main.set_text(self._t("ws.fuel.result_mpg", val=txt))
+                self.lbl_ws_res_sub.set_text("")
+            elif panel == "fuel_l100":
+                val = calc_fuel_economy(_dec(0), _dec(1), mode="l100")
+                txt = format_decimal_clean(val, max_sig=6)
+                self._ws_last_value = txt
+                self.lbl_ws_res_main.set_text(self._t("ws.fuel.result_l100", val=txt))
+                self.lbl_ws_res_sub.set_text("")
+        except (CalcError, InvalidOperation, ValueError, DivisionByZero):
+            self._ws_last_value = ""
+            self.lbl_ws_res_main.set_text(self._t("ws.invalid"))
+            self.lbl_ws_res_sub.set_text("")
 
     def _make_date_picker_button(
         self,
@@ -3929,8 +4664,10 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             pop.connect("closed", _on_closed)
         return pop
 
-    def _on_view_menu(self, btn: Gtk.Button) -> None:
-        pop = self._begin_win32_menu(btn, min_width=216)
+    def _build_view_menu(self, btn: Gtk.Button) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(btn, min_width=216)
+        pop.set_position(Gtk.PositionType.BOTTOM)
 
         pop.add_item(
             self._t("view.standard"),
@@ -3996,10 +4733,30 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             checked=(self.side_panel_mode == "date"),
         )
 
-        pop.popup()
+        def _populate_worksheets(sub: Win32MenuPopover) -> None:
+            for pid, ikey in (
+                ("mortgage", "view.mortgage"),
+                ("lease", "view.lease"),
+                ("fuel_mpg", "view.fuel_mpg"),
+                ("fuel_l100", "view.fuel_l100"),
+            ):
+                sub.add_item(
+                    self._t(ikey),
+                    lambda p=pid: self.set_side_panel("none" if self.side_panel_mode == p else p),
+                    checked=(self.side_panel_mode == pid),
+                    radio=True,
+                )
 
-    def _on_edit_menu(self, btn: Gtk.Button) -> None:
-        pop = self._begin_win32_menu(btn, min_width=196)
+        pop.add_submenu(self._t("view.worksheets"), _populate_worksheets, min_width=192)
+        return pop
+
+    def _on_view_menu(self, _btn: Gtk.Button) -> None:
+        self.menu_bar_ctrl.open_index(0, focus_first=False)
+
+    def _build_edit_menu(self, btn: Gtk.Button) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(btn, min_width=196)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(self._t("edit.copy"), self._do_copy, shortcut="Ctrl+C")
         pop.add_item(self._t("edit.paste"), self._do_paste, shortcut="Ctrl+V")
         pop.add_separator()
@@ -4010,7 +4767,10 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             shortcut="Ctrl+Shift+D",
             sensitive=has_hist,
         )
-        pop.popup()
+        return pop
+
+    def _on_edit_menu(self, _btn: Gtk.Button) -> None:
+        self.menu_bar_ctrl.open_index(1, focus_first=False)
 
     def _on_lcd_context_menu(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
         pop = self._begin_win32_menu(self.lcd_frame, min_width=184)
@@ -4026,53 +4786,18 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         )
         pop.popup_at(x, y)
 
-    def _on_help_menu(self, btn: Gtk.Button) -> None:
-        pop = self._begin_win32_menu(btn, min_width=188)
+    def _build_help_menu(self, btn: Gtk.Button) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(btn, min_width=188)
+        pop.set_position(Gtk.PositionType.BOTTOM)
         pop.add_item(self._t("help.about"), self._show_about_dialog)
-        pop.popup()
+        return pop
+
+    def _on_help_menu(self, _btn: Gtk.Button) -> None:
+        self.menu_bar_ctrl.open_index(2, focus_first=False)
 
     def _show_about_dialog(self) -> None:
-        dlg = Aero7DialogWindow(
-            self,
-            title=self._t("about.title"),
-            icon_name="org.gnome.Calculator",
-            width=336,
-            modal=True,
-            resizable=False,
-            white_client=True,
-        )
-
-        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        banner.add_css_class("calc-about-banner")
-        banner.set_vexpand(True)
-
-        ico = make_color_icon("org.gnome.Calculator", 40, "aero7-app-icon")
-        ico.set_valign(Gtk.Align.START)
-        banner.append(ico)
-
-        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        text_col.set_hexpand(True)
-
-        lbl_name = Gtk.Label(label=self._t("about.name"), xalign=0.0)
-        lbl_name.add_css_class("calc-about-title")
-        text_col.append(lbl_name)
-
-        lbl_ver = Gtk.Label(label=self._t("about.version"), xalign=0.0)
-        lbl_ver.add_css_class("calc-about-version")
-        text_col.append(lbl_ver)
-
-        lbl_desc = Gtk.Label(label=self._t("about.desc"), xalign=0.0)
-        lbl_desc.add_css_class("calc-about-desc")
-        lbl_desc.set_wrap(True)
-        lbl_desc.set_max_width_chars(42)
-        text_col.append(lbl_desc)
-
-        banner.append(text_col)
-        dlg.client_box.append(banner)
-
-        btns = dlg.add_footer_buttons([(self._t("about.ok"), dlg.close, True)])
-        dlg.present()
-        btns[0].grab_focus()
+        show_about_windows_dialog(self, i18n=self.i18n)
 
     # ------------------------------------------------------------------
     # Mode / Panel Switching & Dynamic Sizing
@@ -4089,6 +4814,14 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.stat_dataset_box.set_visible(mode == "statistics")
         if mode == "statistics":
             self._refresh_stat_dataset()
+        if self._lcd_bg_pic is not None:
+            want = "calc-img-170.png" if mode in ("scientific", "programmer") else "calc-img-165.png"
+            ap = self._calc_assets.get(want) or self._calc_assets.get("calc-img-165.png")
+            if ap is not None:
+                try:
+                    self._lcd_bg_pic.set_filename(str(ap))
+                except Exception:
+                    pass
         self._sync_inv_labels()
         self._sync_fe_style()
         self._sync_key_sensitivities()
@@ -4100,10 +4833,15 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         norm = "unit" if panel == "conversion" else panel
         if norm not in VALID_PANELS:
             return
+        prev = self.side_panel_mode
         self.side_panel_mode = norm
         self.side_panel.set_visible(norm != "none")
         self.unit_box.set_visible(norm == "unit")
         self.date_box.set_visible(norm == "date")
+        is_ws = norm in WORKSHEET_PANELS
+        self.worksheet_box.set_visible(is_ws)
+        if is_ws:
+            self._configure_worksheet_ui(norm, reset_defaults=(prev != norm))
         self._update_window_size()
         self._save_prefs()
 
@@ -4916,6 +5654,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         self._update_date_diff()
         self._update_date_addsub()
+        if self.side_panel_mode in WORKSHEET_PANELS:
+            self._configure_worksheet_ui(self.side_panel_mode, reset_defaults=False)
         self.btn_stat_add.set_label(self._t("stat.add"))
         self.btn_stat_cad.set_label(self._t("stat.cad"))
         self._refresh_stat_dataset()
@@ -4944,6 +5684,11 @@ _CLI_PANEL_ALIASES: dict[str, str] = {
     "conversion": "unit",
     "unit": "unit",
     "date": "date",
+    "mortgage": "mortgage",
+    "lease": "lease",
+    "fuel": "fuel_mpg",
+    "fuel_mpg": "fuel_mpg",
+    "fuel_l100": "fuel_l100",
 }
 
 

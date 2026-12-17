@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import datetime
 import importlib
 import json
 import os
@@ -184,6 +185,13 @@ class ExplorerPrefs:
         default_factory=lambda: ["name", "mtime", "type", "size"]
     )
     group_by: str = "none"
+    folder_type_views: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    search_filenames_only: bool = True
+    search_include_subfolders: bool = True
+    search_partial_matches: bool = True
+    search_use_natural_language: bool = False
+    search_include_system_dirs: bool = False
+    search_include_compressed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         clean_widths: dict[str, int] = dict(DEFAULT_COL_WIDTHS)
@@ -193,6 +201,19 @@ class ExplorerPrefs:
         clean_cols = [c for c in (self.visible_cols or []) if c in VALID_VISIBLE_COLS]
         if "name" not in clean_cols:
             clean_cols.insert(0, "name")
+        clean_ftv: dict[str, dict[str, Any]] = {}
+        for fkind, fcfg in (self.folder_type_views or {}).items():
+            if fkind not in ("folder", "pictures", "music", "videos", "documents") or not isinstance(fcfg, dict):
+                continue
+            fvm = fcfg.get("view_mode", "large")
+            fsc = fcfg.get("sort_col", "name")
+            fgb = fcfg.get("group_by", "none")
+            clean_ftv[fkind] = {
+                "view_mode": fvm if fvm in VALID_VIEW_MODES else "large",
+                "sort_col": fsc if fsc in VALID_SORT_COLS else "name",
+                "sort_asc": bool(fcfg.get("sort_asc", True)),
+                "group_by": fgb if fgb in VALID_GROUP_BY else "none",
+            }
         return {
             "version": EXPLORER_PREFS_VERSION,
             "view_mode": self.view_mode if self.view_mode in VALID_VIEW_MODES else "large",
@@ -213,6 +234,13 @@ class ExplorerPrefs:
             "open_in_new_window": bool(self.open_in_new_window),
             "visible_cols": clean_cols,
             "group_by": self.group_by if self.group_by in VALID_GROUP_BY else "none",
+            "folder_type_views": clean_ftv,
+            "search_filenames_only": bool(self.search_filenames_only),
+            "search_include_subfolders": bool(self.search_include_subfolders),
+            "search_partial_matches": bool(self.search_partial_matches),
+            "search_use_natural_language": bool(self.search_use_natural_language),
+            "search_include_system_dirs": bool(self.search_include_system_dirs),
+            "search_include_compressed": bool(self.search_include_compressed),
         }
 
     @classmethod
@@ -241,6 +269,21 @@ class ExplorerPrefs:
                 vcols.insert(0, "name")
         else:
             vcols = ["name", "mtime", "type", "size"]
+        raw_ftv = data.get("folder_type_views")
+        ftv: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_ftv, dict):
+            for fkind, fcfg in raw_ftv.items():
+                if fkind not in ("folder", "pictures", "music", "videos", "documents") or not isinstance(fcfg, dict):
+                    continue
+                fvm = fcfg.get("view_mode", "large")
+                fsc = fcfg.get("sort_col", "name")
+                fgb = fcfg.get("group_by", "none")
+                ftv[fkind] = {
+                    "view_mode": fvm if isinstance(fvm, str) and fvm in VALID_VIEW_MODES else "large",
+                    "sort_col": fsc if isinstance(fsc, str) and fsc in VALID_SORT_COLS else "name",
+                    "sort_asc": _as_bool(fcfg.get("sort_asc"), True),
+                    "group_by": fgb if isinstance(fgb, str) and fgb in VALID_GROUP_BY else "none",
+                }
         return cls(
             view_mode=vm,
             show_hidden=_as_bool(data.get("show_hidden"), False),
@@ -260,6 +303,13 @@ class ExplorerPrefs:
             open_in_new_window=_as_bool(data.get("open_in_new_window"), False),
             visible_cols=vcols,
             group_by=gb,
+            folder_type_views=ftv,
+            search_filenames_only=_as_bool(data.get("search_filenames_only"), True),
+            search_include_subfolders=_as_bool(data.get("search_include_subfolders"), True),
+            search_partial_matches=_as_bool(data.get("search_partial_matches"), True),
+            search_use_natural_language=_as_bool(data.get("search_use_natural_language"), False),
+            search_include_system_dirs=_as_bool(data.get("search_include_system_dirs"), False),
+            search_include_compressed=_as_bool(data.get("search_include_compressed"), False),
         )
 
 
@@ -330,7 +380,7 @@ def step_view_mode(current_mode: str, delta: int) -> str:
 class UndoRecord:
     """Immutable journal entry representing one reversible Explorer filesystem action."""
 
-    kind: str  # "rename" | "move" | "new_folder" | "trash"
+    kind: str  # "rename" | "move" | "copy" | "new_folder" | "trash"
     pairs: tuple[tuple[str, str], ...]
     label: str = ""
 
@@ -392,6 +442,11 @@ class FileUndoStack:
         if clean:
             self.push(UndoRecord(kind="move", pairs=clean, label=Path(clean[0][1]).name))
 
+    def record_copy(self, copies: Sequence[tuple[str | Path, str | Path]]) -> None:
+        clean = tuple((str(s), str(d)) for s, d in copies if s and d and str(s) != str(d))
+        if clean:
+            self.push(UndoRecord(kind="copy", pairs=clean, label=Path(clean[0][1]).name))
+
     def record_new_folder(self, created_path: str | Path) -> None:
         cp = str(created_path)
         if cp:
@@ -427,6 +482,24 @@ class FileUndoStack:
                     moved_back += 1
                 if moved_back == 0:
                     return False, "Moved items no longer exist"
+            elif rec.kind == "copy":
+                removed = 0
+                for src_s, dst_s in reversed(rec.pairs):
+                    src_p, dst_p = Path(src_s), Path(dst_s)
+                    if str(src_p) == str(dst_p):
+                        continue
+                    if not dst_p.exists() and not dst_p.is_symlink():
+                        continue
+                    if self._trash_fn is not None and self._trash_fn(dst_p):
+                        removed += 1
+                    elif dst_p.is_symlink() or dst_p.is_file():
+                        dst_p.unlink()
+                        removed += 1
+                    elif dst_p.is_dir():
+                        shutil.rmtree(dst_p)
+                        removed += 1
+                if removed == 0:
+                    return False, "Copied items no longer exist"
             elif rec.kind == "new_folder":
                 folder_p = Path(rec.pairs[0][1])
                 if not folder_p.exists():
@@ -481,6 +554,22 @@ class FileUndoStack:
                     shutil.move(str(src_p), str(dst_p))
                     moved_fwd += 1
                 if moved_fwd == 0:
+                    return False, "Source items no longer exist"
+            elif rec.kind == "copy":
+                copied = 0
+                for src_s, dst_s in rec.pairs:
+                    src_p, dst_p = Path(src_s), Path(dst_s)
+                    if not src_p.exists() and not src_p.is_symlink():
+                        continue
+                    if dst_p.exists() or dst_p.is_symlink():
+                        return False, f"Already exists: {dst_p.name}"
+                    dst_p.parent.mkdir(parents=True, exist_ok=True)
+                    if src_p.is_dir() and not src_p.is_symlink():
+                        shutil.copytree(src_p, dst_p, symlinks=True)
+                    else:
+                        shutil.copy2(src_p, dst_p, follow_symlinks=False)
+                    copied += 1
+                if copied == 0:
                     return False, "Source items no longer exist"
             elif rec.kind == "new_folder":
                 folder_p = Path(rec.pairs[0][1])
@@ -569,8 +658,95 @@ _KIND_ALIASES: dict[str, str] = {
 }
 
 _SIZE_NUM_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(b|kb|k|mb|m|gb|g|tb|t)?$", re.IGNORECASE)
-_QUERY_TOKEN_RE = re.compile(r'"([^"]*)"|(\S+)')
+_QUERY_TOKEN_RE = re.compile(r'([a-zA-Z]+:"[^"]*")|"([^"]*)"|(\S+)')
 _SEARCH_SKIP_ROOT_DIRS = frozenset({"/proc", "/sys", "/dev", "/run"})
+_ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+
+
+@dataclasses.dataclass(frozen=True)
+class DateFilter:
+    min_ts: float | None = None
+    max_ts: float | None = None
+
+    def matches(self, mtime: float) -> bool:
+        if mtime <= 0:
+            return False
+        if self.min_ts is not None and mtime < self.min_ts:
+            return False
+        if self.max_ts is not None and mtime > self.max_ts:
+            return False
+        return True
+
+
+def _parse_iso_day_bounds(raw: str) -> tuple[float, float] | None:
+    m = _ISO_DATE_RE.match(raw.strip())
+    if not m:
+        return None
+    try:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        start = datetime.datetime(y, mo, d, 0, 0, 0).timestamp()
+        end = datetime.datetime(y, mo, d, 23, 59, 59, 999999).timestamp()
+        return start, end
+    except ValueError:
+        return None
+
+
+def _parse_date_token(val: str, *, now: datetime.datetime | None = None) -> DateFilter | None:
+    low = (val or "").strip().lower().replace(" ", "")
+    if not low:
+        return None
+    cur = now if now is not None else datetime.datetime.now()
+    today_start = datetime.datetime(cur.year, cur.month, cur.day, 0, 0, 0)
+    today_end = datetime.datetime(cur.year, cur.month, cur.day, 23, 59, 59, 999999)
+
+    if low == "today":
+        return DateFilter(min_ts=today_start.timestamp(), max_ts=today_end.timestamp())
+    if low == "yesterday":
+        y0 = today_start - datetime.timedelta(days=1)
+        y1 = today_end - datetime.timedelta(days=1)
+        return DateFilter(min_ts=y0.timestamp(), max_ts=y1.timestamp())
+    if low in ("thisweek", "week"):
+        w0 = today_start - datetime.timedelta(days=cur.weekday())
+        return DateFilter(min_ts=w0.timestamp(), max_ts=today_end.timestamp())
+    if low == "lastweek":
+        this_mon = today_start - datetime.timedelta(days=cur.weekday())
+        prev_mon = this_mon - datetime.timedelta(days=7)
+        prev_sun = this_mon - datetime.timedelta(microseconds=1)
+        return DateFilter(min_ts=prev_mon.timestamp(), max_ts=prev_sun.timestamp())
+    if low in ("thismonth", "month"):
+        m0 = datetime.datetime(cur.year, cur.month, 1, 0, 0, 0)
+        return DateFilter(min_ts=m0.timestamp(), max_ts=today_end.timestamp())
+    if low in ("thisyear", "year"):
+        y0 = datetime.datetime(cur.year, 1, 1, 0, 0, 0)
+        return DateFilter(min_ts=y0.timestamp(), max_ts=today_end.timestamp())
+    if ".." in low:
+        lhs, rhs = low.split("..", 1)
+        lo_b = _parse_iso_day_bounds(lhs) if lhs.strip() else None
+        hi_b = _parse_iso_day_bounds(rhs) if rhs.strip() else None
+        if lo_b is not None or hi_b is not None:
+            return DateFilter(
+                min_ts=lo_b[0] if lo_b is not None else None,
+                max_ts=hi_b[1] if hi_b is not None else None,
+            )
+        return None
+    for op in (">=", "<=", ">", "<", "="):
+        if low.startswith(op):
+            bounds = _parse_iso_day_bounds(low[len(op) :])
+            if bounds is None:
+                return None
+            if op == ">=":
+                return DateFilter(min_ts=bounds[0])
+            if op == ">":
+                return DateFilter(min_ts=bounds[1] + 0.001)
+            if op == "<=":
+                return DateFilter(max_ts=bounds[1])
+            if op == "<":
+                return DateFilter(max_ts=bounds[0] - 0.001)
+            return DateFilter(min_ts=bounds[0], max_ts=bounds[1])
+    bounds = _parse_iso_day_bounds(low)
+    if bounds is not None:
+        return DateFilter(min_ts=bounds[0], max_ts=bounds[1])
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -603,14 +779,29 @@ class SearchQuery:
     extensions: frozenset[str] = frozenset()
     kinds: frozenset[str] = frozenset()
     size_filters: tuple[SizeFilter, ...] = ()
+    date_filters: tuple[DateFilter, ...] = ()
+    content_terms: tuple[str, ...] = ()
 
     @property
     def is_empty(self) -> bool:
-        return not (self.text_terms or self.extensions or self.kinds or self.size_filters)
+        return not (
+            self.text_terms
+            or self.extensions
+            or self.kinds
+            or self.size_filters
+            or self.date_filters
+            or self.content_terms
+        )
 
     @property
     def has_filters(self) -> bool:
-        return bool(self.extensions or self.kinds or self.size_filters)
+        return bool(
+            self.extensions
+            or self.kinds
+            or self.size_filters
+            or self.date_filters
+            or self.content_terms
+        )
 
 
 def _parse_size_scalar(expr: str) -> int | None:
@@ -660,40 +851,51 @@ def _parse_size_token(val: str) -> SizeFilter | None:
 def parse_search_query(raw: str) -> SearchQuery:
     """
     Parse a Windows 7 Explorer search string supporting free-text terms, quoted
-    phrases, and Win7 filter tokens: `ext:`, `kind:`, and `size:`.
+    phrases, and Win7 filter tokens: `ext:`, `kind:`, `size:`, `datemodified:`, and `content:`.
     """
     text_terms: list[str] = []
     exts: set[str] = set()
     kinds: set[str] = set()
     sizes: list[SizeFilter] = []
+    dates: list[DateFilter] = []
+    contents: list[str] = []
 
     for m in _QUERY_TOKEN_RE.finditer(raw or ""):
-        quoted, bare = m.group(1), m.group(2)
+        kv_quoted, quoted, bare = m.group(1), m.group(2), m.group(3)
         if quoted is not None:
             q = quoted.strip().lower()
             if q:
                 text_terms.append(q)
             continue
-        tok = (bare or "").strip()
+        tok = (kv_quoted if kv_quoted is not None else (bare or "")).strip()
         if not tok:
             continue
         low = tok.lower()
         if low.startswith("ext:"):
-            rhs = low[4:].strip()
+            rhs = low[4:].strip().strip('"')
             for part in rhs.split(","):
                 cleaned = part.strip().lstrip("*").lstrip(".")
                 if cleaned:
                     exts.add(cleaned)
         elif low.startswith("kind:"):
-            rhs = low[5:].strip()
+            rhs = low[5:].strip().strip('"')
             for part in rhs.split(","):
                 mapped = _KIND_ALIASES.get(part.strip())
                 if mapped:
                     kinds.add(mapped)
         elif low.startswith("size:"):
-            sf = _parse_size_token(low[5:])
+            sf = _parse_size_token(low[5:].strip().strip('"'))
             if sf is not None:
                 sizes.append(sf)
+        elif low.startswith(("datemodified:", "modified:")):
+            rhs = low.split(":", 1)[1].strip().strip('"')
+            df = _parse_date_token(rhs)
+            if df is not None:
+                dates.append(df)
+        elif low.startswith("content:"):
+            rhs = low[8:].strip().strip('"')
+            if rhs:
+                contents.append(rhs)
         else:
             text_terms.append(low)
 
@@ -703,6 +905,8 @@ def parse_search_query(raw: str) -> SearchQuery:
         extensions=frozenset(exts),
         kinds=frozenset(kinds),
         size_filters=tuple(sizes),
+        date_filters=tuple(dates),
+        content_terms=tuple(contents),
     )
 
 
@@ -746,6 +950,76 @@ def _entry_kind(entry: Any) -> str:
     return "file"
 
 
+def _file_matches_content_terms(path_str: str | None, content_terms: tuple[str, ...]) -> bool:
+    """Case-insensitive substring search in the first 128 KiB of a local file."""
+    if not content_terms:
+        return True
+    if not path_str:
+        return False
+    try:
+        with open(path_str, "rb") as fh:
+            raw = fh.read(131072)
+    except OSError:
+        return False
+    if b"\x00" in raw[:2048]:
+        return False
+    text = raw.decode("utf-8", errors="ignore").lower()
+    return all(term in text for term in content_terms)
+
+
+def suggest_path_completions(
+    raw_text: str,
+    *,
+    show_hidden: bool = False,
+    limit: int = 12,
+) -> list[str]:
+    """Return Win7 Address Bar path autocomplete suggestions for local directories and virtual URIs."""
+    s = (raw_text or "").strip()
+    if not s:
+        return []
+    low = s.lower()
+    virtuals = [
+        "aero7://computer",
+        "aero7://libraries",
+        "aero7://network",
+        "aero7://controlpanel",
+        "trash:///",
+        "control",
+    ]
+    if low.startswith(("aero7:", "trash:", "control")):
+        return [v for v in virtuals if v.startswith(low)][:limit]
+
+    expanded = os.path.expanduser(s)
+    p = Path(expanded)
+    if expanded.endswith(("/", os.sep)) and p.is_dir():
+        parent = p
+        prefix = ""
+    else:
+        parent = p.parent
+        prefix = p.name.lower()
+    if not parent.is_dir():
+        return []
+
+    hits: list[str] = []
+    try:
+        with os.scandir(parent) as it:
+            for de in it:
+                name = de.name
+                if not show_hidden and name.startswith(".") and not prefix.startswith("."):
+                    continue
+                if prefix and not name.lower().startswith(prefix):
+                    continue
+                try:
+                    if de.is_dir(follow_symlinks=True):
+                        hits.append(str(Path(de.path)))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    hits.sort(key=str.lower)
+    return hits[:limit]
+
+
 def matches_search_query(entry: Any, query: SearchQuery) -> bool:
     """Return True if a FileEntry (or duck-typed entry) matches all criteria in `query`."""
     if query.is_empty:
@@ -775,6 +1049,18 @@ def matches_search_query(entry: Any, query: SearchQuery) -> bool:
         for sf in query.size_filters:
             if not sf.matches(sz):
                 return False
+
+    if query.date_filters:
+        mt = float(getattr(entry, "mtime", 0.0) or 0.0)
+        for df in query.date_filters:
+            if not df.matches(mt):
+                return False
+
+    if query.content_terms:
+        if is_dir:
+            return False
+        if not _file_matches_content_terms(getattr(entry, "path", None), query.content_terms):
+            return False
 
     return True
 
@@ -966,6 +1252,21 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._search_results: list[fs.FileEntry] | None = None
         self._search_cancel_event: threading.Event | None = None
         self._search_gen: int = 0
+        self._reload_generation: int = 0
+        self._reload_active: bool = False
+        self._reload_cancel_event: threading.Event | None = None
+        self._path_ac_popover: Gtk.Popover | None = None
+        self._search_filter_popover: Gtk.Popover | None = None
+        self._menubar_ctrl: Any | None = None
+        self._nav_expanded_paths: set[str] = set()
+        self._folder_type_views: dict[str, dict[str, Any]] = dict(self._prefs.folder_type_views)
+        self.search_filenames_only: bool = self._prefs.search_filenames_only
+        self.search_include_subfolders: bool = self._prefs.search_include_subfolders
+        self.search_partial_matches: bool = self._prefs.search_partial_matches
+        self.search_use_natural_language: bool = self._prefs.search_use_natural_language
+        self.search_include_system_dirs: bool = self._prefs.search_include_system_dirs
+        self.search_include_compressed: bool = self._prefs.search_include_compressed
+        self._cmdbar_bg_surface: Any | None = self._load_cmdbar_bg_surface()
         self._addr_scan_active: bool = False
         self._addr_scan_fading: bool = False
         self._addr_scan_phase: float = 0.0
@@ -1071,6 +1372,13 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             open_in_new_window=self.open_in_new_window,
             visible_cols=list(self.visible_cols),
             group_by=self.group_by,
+            folder_type_views=dict(self._folder_type_views),
+            search_filenames_only=self.search_filenames_only,
+            search_include_subfolders=self.search_include_subfolders,
+            search_partial_matches=self.search_partial_matches,
+            search_use_natural_language=self.search_use_natural_language,
+            search_include_system_dirs=self.search_include_system_dirs,
+            search_include_compressed=self.search_include_compressed,
         )
 
     def _save_prefs_now(self) -> None:
@@ -1102,7 +1410,22 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
     def _cleanup_resources(self) -> None:
         self._destroyed = True
+        self._cancel_active_reload()
         self._cancel_active_search()
+        self._close_path_autocomplete()
+        if self._search_filter_popover is not None:
+            try:
+                self._search_filter_popover.popdown()
+                self._search_filter_popover.unparent()
+            except Exception:
+                pass
+            self._search_filter_popover = None
+        if self._menubar_ctrl is not None:
+            try:
+                self._menubar_ctrl.destroy()
+            except Exception:
+                pass
+            self._menubar_ctrl = None
         for attr in ("_reload_timer_id", "_search_debounce_id", "_addr_scan_timer_id", "_prefs_save_timer_id"):
             sid = getattr(self, attr, 0)
             if sid:
@@ -1209,17 +1532,18 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.path_entry.add_css_class("aero7-path-entry")
         self.path_entry.set_hexpand(True)
         self.path_entry.connect("activate", self._on_path_entry_activate)
+        self.path_entry.connect("changed", self._on_path_entry_changed)
         path_key = Gtk.EventControllerKey()
         path_key.connect("key-pressed", self._on_path_entry_key)
         self.path_entry.add_controller(path_key)
         path_focus = Gtk.EventControllerFocus()
-        path_focus.connect("leave", lambda _c: self.addr_stack.set_visible_child_name("crumbs"))
+        path_focus.connect("leave", self._on_path_entry_focus_leave)
         self.path_entry.add_controller(path_focus)
         self.addr_stack.add_named(self.path_entry, "entry")
         self.addr_stack.set_visible_child_name("crumbs")
         self.addr_box.append(self.addr_stack)
 
-        # Authentic Windows 7 Address Bar right-side Previous Locations dropdown & Refresh icons
+        # Authentic Windows 7 Address Bar right-side Previous Locations dropdown & Refresh/Stop toggle
         self.btn_addr_drop = Gtk.Button()
         self.btn_addr_drop.add_css_class("aero7-addr-action")
         self.btn_addr_drop.add_css_class("aero7-addr-drop")
@@ -1230,7 +1554,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.btn_refresh = Gtk.Button()
         self.btn_refresh.add_css_class("aero7-addr-action")
         self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 16, "aero7-bar-icon"))
-        self.btn_refresh.connect("clicked", lambda _b: self.reload())
+        self.btn_refresh.connect("clicked", self._on_refresh_or_stop_clicked)
         self.addr_box.append(self.btn_refresh)
         nav_row.append(self.addr_overlay)
 
@@ -1248,6 +1572,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         search_key = Gtk.EventControllerKey()
         search_key.connect("key-pressed", self._on_search_entry_key)
         self.search_entry.add_controller(search_key)
+        search_focus = Gtk.EventControllerFocus()
+        search_focus.connect("enter", self._on_search_focus_enter)
+        search_focus.connect("leave", self._on_search_focus_leave)
+        self.search_entry.add_controller(search_focus)
         search_box.append(self.search_entry)
 
         self.btn_search_icon = Gtk.Button()
@@ -1282,10 +1610,19 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.client_frame.append(self.menu_bar)
         self._rebuild_menu_bar()
 
-        # 2a. Iconic Windows 7 Ice-Blue Gloss Command Bar
+        # 2a. Iconic Windows 7 Ice-Blue Gloss Command Bar (with optional BYOA shellstyle/msstyles shine)
+        self.command_bar_overlay = Gtk.Overlay()
         self.command_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.command_bar.add_css_class("aero7-command-bar")
-        self.client_frame.append(self.command_bar)
+        self.command_bar_overlay.set_child(self.command_bar)
+        if self._cmdbar_bg_surface is not None:
+            cmd_shine = Gtk.DrawingArea()
+            cmd_shine.set_can_target(False)
+            cmd_shine.set_hexpand(True)
+            cmd_shine.set_vexpand(True)
+            cmd_shine.set_draw_func(self._draw_cmdbar_shine)
+            self.command_bar_overlay.add_overlay(cmd_shine)
+        self.client_frame.append(self.command_bar_overlay)
 
         self.cmd_left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.cmd_left_box.set_hexpand(True)
@@ -1362,10 +1699,49 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return Gio.File.new_for_uri(self.current_uri).get_path()
         return None
 
+    def _load_cmdbar_bg_surface(self) -> Any | None:
+        """Load optional local BYOA Win7 `shellstyle-bmp-10.png` or `msstyles/commandbar-shine.png`."""
+        if cairo is None or not hasattr(cairo, "ImageSurface"):
+            return None
+        for rel in (
+            ("msstyles", "commandbar-shine.png"),
+            ("shellstyle", "shellstyle-bmp-10.png"),
+        ):
+            asset = _views._find_explorer_ui_asset(*rel)
+            if asset is None:
+                continue
+            try:
+                surf = cairo.ImageSurface.create_from_png(str(asset))
+                if surf.get_width() > 0 and surf.get_height() > 0:
+                    return surf
+            except Exception:
+                continue
+        return None
+
+    def _draw_cmdbar_shine(self, _area: Any, cr: Any, w: int, h: int) -> None:
+        surf = self._cmdbar_bg_surface
+        if surf is None or w <= 0 or h <= 0:
+            return
+        try:
+            sw = float(surf.get_width())
+            sh = float(surf.get_height())
+            if sw > 0 and sh > 0:
+                cr.save()
+                cr.scale(float(w) / sw, float(h) / sh)
+                cr.set_source_surface(surf, 0.0, 0.0)
+                cr.paint_with_alpha(0.32)
+                cr.restore()
+        except Exception:
+            pass
+
     def _display_name_for_uri(self, uri: str) -> str:
         t = self.i18n.t
         if uri == fs.COMPUTER_URI:
             return t("nav.computer")
+        if uri == fs.LIBRARIES_URI:
+            return t("nav.libraries")
+        if uri == fs.CONTROL_PANEL_URI:
+            return t("cmd.control_panel")
         if uri == fs.RECENT_URI:
             return t("place.recent")
         if uri == fs.NETWORK_URI:
@@ -1389,6 +1765,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
     def _icon_for_uri(self, uri: str) -> str:
         if uri == fs.COMPUTER_URI:
             return "computer"
+        if uri == fs.LIBRARIES_URI:
+            return "aero7-libraries"
+        if uri == fs.CONTROL_PANEL_URI:
+            return "preferences-system"
         if uri == fs.RECENT_URI:
             return "folder-saved-search"
         if uri == fs.NETWORK_URI:
@@ -1403,6 +1783,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         return "folder"
 
     def navigate(self, uri: str, record_history: bool = True) -> None:
+        if uri == fs.CONTROL_PANEL_URI or uri.strip().lower() in ("control", "control panel"):
+            fs.open_control_panel()
+            return
         if uri.startswith("/"):
             uri = Path(uri).as_uri()
         elif uri.startswith("~"):
@@ -1415,10 +1798,23 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 self.history.append(uri)
                 self.history_idx = len(self.history) - 1
 
+        self._cancel_active_reload()
         self._cancel_active_search()
         self.current_uri = uri
         self.selected_entries = []
         self.selected_drive = None
+
+        # Restore saved per-folder-type view if configured via Folder Options -> Apply to Folders
+        cur_p = self._current_local_path()
+        if cur_p and self._folder_type_views:
+            fkind = fs.classify_folder_kind(cur_p, self.xdg)
+            saved_view = self._folder_type_views.get(fkind)
+            if isinstance(saved_view, dict):
+                self.view_mode = saved_view.get("view_mode", self.view_mode)
+                self.sort_by = saved_view.get("sort_col", self.sort_by)
+                self.sort_asc = bool(saved_view.get("sort_asc", self.sort_asc))
+                self.group_by = saved_view.get("group_by", self.group_by)
+                self._sync_view_mode_icon()
 
         if self.search_entry.get_text():
             self.search_entry.set_text("")
@@ -1440,7 +1836,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self.navigate(self.history[self.history_idx], record_history=False)
 
     def go_up(self) -> None:
-        if self.current_uri in (fs.COMPUTER_URI, fs.RECENT_URI, fs.NETWORK_URI, fs.TRASH_URI):
+        if self.current_uri in (fs.COMPUTER_URI, fs.LIBRARIES_URI, fs.RECENT_URI, fs.NETWORK_URI, fs.TRASH_URI):
             if self.current_uri != fs.COMPUTER_URI:
                 self.navigate(fs.COMPUTER_URI)
             return
@@ -1486,6 +1882,36 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.reload(preserve_selection=True)
         return GLib.SOURCE_REMOVE
 
+    def _sync_refresh_stop_button(self) -> None:
+        """Toggle the address-bar Refresh icon to Stop (×) while async load or search runs."""
+        if not hasattr(self, "btn_refresh"):
+            return
+        busy = bool(self._reload_active or self._search_cancel_event is not None)
+        if busy:
+            self.btn_refresh.set_child(make_color_icon("process-stop-symbolic", 14, "aero7-bar-icon"))
+            self.btn_refresh.set_tooltip_text(_menus._tr(self.i18n, "tip.stop"))
+        else:
+            self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 16, "aero7-bar-icon"))
+            self.btn_refresh.set_tooltip_text(self.i18n.t("tip.refresh"))
+
+    def _on_refresh_or_stop_clicked(self, _btn: Gtk.Button) -> None:
+        if self._reload_active or self._search_cancel_event is not None:
+            self._cancel_active_reload()
+            self._cancel_active_search()
+            self._sync_refresh_stop_button()
+        else:
+            self.reload()
+
+    def _cancel_active_reload(self) -> None:
+        self._reload_generation += 1
+        self._reload_active = False
+        if self._reload_cancel_event is not None:
+            self._reload_cancel_event.set()
+            self._reload_cancel_event = None
+        if self._search_cancel_event is None:
+            self._stop_addr_scan_progress()
+        self._sync_refresh_stop_button()
+
     def reload(self, *, select_uri: str | None = None, preserve_selection: bool = False) -> None:
         if self._destroyed:
             return
@@ -1504,25 +1930,59 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._rebuild_nav_tree()
 
         if self.current_uri == fs.COMPUTER_URI:
+            self._cancel_active_reload()
             self._cancel_active_search()
             self.entries = []
             self.filtered_entries = []
             self._render_computer_view()
-        else:
-            self.entries = fs.list_directory(self.current_uri, show_hidden=self.show_hidden)
+            self._rebuild_command_bar_left()
+            self._update_details_pane()
+            self._update_preview_pane()
+            return
+
+        # Cancellable generation-tagged asynchronous directory listing off the GTK main thread
+        self._cancel_active_reload()
+        gen = self._reload_generation
+        cancel_ev = threading.Event()
+        self._reload_cancel_event = cancel_ev
+        self._reload_active = True
+        self._start_addr_scan_progress()
+        self._sync_refresh_stop_button()
+
+        target_uri = self.current_uri
+        show_hid = self.show_hidden
+
+        def _deliver(loaded_entries: list[fs.FileEntry]) -> bool:
+            if self._destroyed or self._reload_generation != gen or cancel_ev.is_set():
+                return False
+            self._reload_active = False
+            self._reload_cancel_event = None
+            self.entries = loaded_entries
             if self.search_query and self._current_local_path():
                 self._start_recursive_search()
             else:
+                self._finish_addr_scan_progress()
                 self._apply_filter_and_sort()
                 self._render_file_view()
                 if select_uri:
                     self._select_and_scroll_to_uri(select_uri)
                 elif prev_selected_uris:
                     self._restore_selection_uris(prev_selected_uris)
+            self._sync_refresh_stop_button()
+            self._rebuild_command_bar_left()
+            self._update_details_pane()
+            self._update_preview_pane()
+            return False
 
-        self._rebuild_command_bar_left()
-        self._update_details_pane()
-        self._update_preview_pane()
+        def _worker() -> None:
+            try:
+                loaded = fs.list_directory(target_uri, show_hidden=show_hid)
+            except Exception:
+                loaded = []
+            if not cancel_ev.is_set() and not self._destroyed:
+                GLib.idle_add(_deliver, loaded)
+
+        threading.Thread(target=_worker, name=f"aero7-exp-load-{gen}", daemon=True).start()
 
     def _rebuild_breadcrumbs(self) -> None:
         _views.rebuild_breadcrumbs(self)
@@ -1534,10 +1994,78 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.path_entry.grab_focus()
         self.path_entry.select_region(0, -1)
 
+    def _close_path_autocomplete(self) -> None:
+        pop = getattr(self, "_path_ac_popover", None)
+        self._path_ac_popover = None
+        if pop is not None:
+            try:
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def _on_path_entry_focus_leave(self, *_args: Any) -> None:
+        self._close_path_autocomplete()
+        self.addr_stack.set_visible_child_name("crumbs")
+
+    def _on_path_entry_changed(self, entry: Gtk.Entry) -> None:
+        if self.addr_stack.get_visible_child_name() != "entry":
+            return
+        text = entry.get_text()
+        matches = suggest_path_completions(text, show_hidden=self.show_hidden, limit=10)
+        if not matches:
+            self._close_path_autocomplete()
+            return
+        self._close_path_autocomplete()
+        pop = Gtk.Popover()
+        pop.add_css_class("aero7-win32-combo-popover")
+        pop.set_has_arrow(False)
+        pop.set_autohide(False)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_halign(Gtk.Align.START)
+        pop.set_parent(self.addr_box)
+        try:
+            pop.set_size_request(max(240, int(self.addr_box.get_width())), -1)
+        except Exception:
+            pop.set_size_request(280, -1)
+
+        lb = Gtk.ListBox()
+        lb.add_css_class("aero7-win32-combo-list")
+        lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        lb.set_activate_on_single_click(True)
+        lb.set_can_focus(False)
+        for cand in matches:
+            lbl = Gtk.Label(label=cand, xalign=0.0)
+            lbl.add_css_class("aero7-win32-combo-item-label")
+            lbl.set_ellipsize(Pango.EllipsizeMode.START)
+            row = Gtk.ListBoxRow()
+            row.add_css_class("aero7-win32-combo-row")
+            row.set_can_focus(False)
+            row.set_child(lbl)
+            lb.append(row)
+
+        def _pick(_l: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+            idx = row.get_index()
+            if 0 <= idx < len(matches):
+                chosen = matches[idx]
+                self._close_path_autocomplete()
+                self.addr_stack.set_visible_child_name("crumbs")
+                self.navigate(chosen)
+
+        lb.connect("row-activated", _pick)
+        pop.set_child(lb)
+        self._path_ac_popover = pop
+        pop.popup()
+
     def _on_path_entry_activate(self, entry: Gtk.Entry) -> None:
         raw = entry.get_text().strip()
+        self._close_path_autocomplete()
         self.addr_stack.set_visible_child_name("crumbs")
         if not raw:
+            return
+        if raw.lower() in ("control", "control panel") or raw == fs.CONTROL_PANEL_URI:
+            fs.open_control_panel()
             return
         if raw.startswith(("file://", "trash://", "aero7://")):
             self.navigate(raw)
@@ -1548,6 +2076,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
     def _on_path_entry_key(self, _ctrl: Any, keyval: int, _keycode: int, _state: Any) -> bool:
         if keyval == Gdk.KEY_Escape:
+            self._close_path_autocomplete()
             self.addr_stack.set_visible_child_name("crumbs")
             return True
         return False
@@ -1665,7 +2194,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if self._search_cancel_event is not None:
             self._search_cancel_event.set()
             self._search_cancel_event = None
-        self._stop_addr_scan_progress()
+        if not self._reload_active:
+            self._stop_addr_scan_progress()
+        self._sync_refresh_stop_button()
 
     def _start_recursive_search(self) -> None:
         self._cancel_active_search()
@@ -1687,6 +2218,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._render_file_view()
         self._update_details_pane()
         self._start_addr_scan_progress()
+        self._sync_refresh_stop_button()
 
         show_hid = self.show_hidden
         xdg_snap = dict(self.xdg)
@@ -1699,7 +2231,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self._render_file_view()
             self._update_details_pane()
             if done:
+                self._search_cancel_event = None
                 self._finish_addr_scan_progress()
+                self._sync_refresh_stop_button()
             return False
 
         def _worker() -> None:
@@ -1750,10 +2284,40 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 self._update_details_pane()
         return False
 
+    def _on_search_focus_enter(self, *_args: Any) -> None:
+        if self._destroyed or self.current_uri == fs.COMPUTER_URI:
+            return
+        if not self.search_entry.get_text().strip():
+            _menus.show_search_filter_popover(self, self.search_entry)
+
+    def _on_search_focus_leave(self, *_args: Any) -> None:
+        pop = getattr(self, "_search_filter_popover", None)
+        if pop is not None:
+            GLib.timeout_add(140, self._dismiss_search_filter_popover_if_unfocused)
+
+    def _dismiss_search_filter_popover_if_unfocused(self) -> bool:
+        if self._destroyed:
+            return False
+        if not self.search_entry.has_focus():
+            pop = getattr(self, "_search_filter_popover", None)
+            if pop is not None:
+                try:
+                    pop.popdown()
+                except Exception:
+                    pass
+        return False
+
     def _on_search_entry_key(self, _ctrl: Any, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
-        if keyval == Gdk.KEY_Escape and self.search_entry.get_text():
-            self.search_entry.set_text("")
-            return True
+        if keyval == Gdk.KEY_Escape:
+            pop = getattr(self, "_search_filter_popover", None)
+            if pop is not None:
+                try:
+                    pop.popdown()
+                except Exception:
+                    pass
+            if self.search_entry.get_text():
+                self.search_entry.set_text("")
+                return True
         return False
 
     def _on_search_icon_clicked(self, _btn: Any) -> None:
@@ -2214,6 +2778,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         src_label = src_items[0][1].parent.name or str(src_items[0][1].parent)
         dst_label = dest_dir.name or str(dest_dir)
         move_pairs = [(str(sp), str(dest_dir / sp.name)) for _u, sp in src_items] if is_cut else []
+        copy_pairs = [(str(sp), str(dest_dir / sp.name)) for _u, sp in src_items] if not is_cut else []
 
         def _on_done(result: OperationResult) -> None:
             global _CLIPBOARD_URIS, _CLIPBOARD_IS_CUT
@@ -2224,6 +2789,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                     _CLIPBOARD_IS_CUT = False
             if is_cut and move_pairs:
                 self._record_undo_move_completed(move_pairs)
+            elif not is_cut and copy_pairs:
+                done_copies = [
+                    (s, d) for s, d in copy_pairs if s != d and (Path(d).exists() or Path(d).is_symlink())
+                ]
+                if done_copies:
+                    self.undo_stack.record_copy(done_copies)
             if not self._destroyed:
                 self.reload()
 
@@ -2851,6 +3422,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             single_click_open=self.single_click_open,
             show_file_icon_on_thumb=self.show_file_icon_on_thumb,
             open_in_new_window=self.open_in_new_window,
+            search_filenames_only=self.search_filenames_only,
+            search_include_subfolders=self.search_include_subfolders,
+            search_partial_matches=self.search_partial_matches,
+            search_use_natural_language=self.search_use_natural_language,
+            search_include_system_dirs=self.search_include_system_dirs,
+            search_include_compressed=self.search_include_compressed,
         )
 
     def _apply_folder_options(self, state: FolderOptionsState) -> None:
@@ -2865,6 +3442,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.single_click_open = bool(state.single_click_open)
         self.show_file_icon_on_thumb = bool(state.show_file_icon_on_thumb)
         self.open_in_new_window = bool(state.open_in_new_window)
+        self.search_filenames_only = bool(getattr(state, "search_filenames_only", True))
+        self.search_include_subfolders = bool(getattr(state, "search_include_subfolders", True))
+        self.search_partial_matches = bool(getattr(state, "search_partial_matches", True))
+        self.search_use_natural_language = bool(getattr(state, "search_use_natural_language", False))
+        self.search_include_system_dirs = bool(getattr(state, "search_include_system_dirs", False))
+        self.search_include_compressed = bool(getattr(state, "search_include_compressed", False))
 
         if bool(state.show_menu_bar) != self.show_menu_bar:
             self.show_menu_bar = bool(state.show_menu_bar)
@@ -2896,12 +3479,35 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self._update_preview_pane()
         self._schedule_save_prefs()
 
+    def _apply_view_to_folder_type(self) -> None:
+        cur_p = self._current_local_path()
+        fkind = fs.classify_folder_kind(cur_p, self.xdg, self.entries)
+        self._folder_type_views[fkind] = {
+            "view_mode": self.view_mode,
+            "sort_col": self.sort_by,
+            "sort_asc": bool(self.sort_asc),
+            "group_by": self.group_by,
+        }
+        self._save_prefs_now()
+
+    def _reset_folder_type_views(self) -> None:
+        self._folder_type_views.clear()
+        self.view_mode = "large"
+        self.sort_by = "name"
+        self.sort_asc = True
+        self.group_by = "none"
+        self._sync_view_mode_icon()
+        self._save_prefs_now()
+        self.reload()
+
     def _show_folder_options_dialog(self) -> None:
         Aero7FolderOptionsDialog(
             self,
             self._get_folder_options_state(),
             self.i18n,
             on_apply=self._apply_folder_options,
+            on_apply_to_folders=self._apply_view_to_folder_type,
+            on_reset_folders=self._reset_folder_type_views,
         )
 
     def _show_about_dialog(self) -> None:

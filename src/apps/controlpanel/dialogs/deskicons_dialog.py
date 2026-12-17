@@ -20,6 +20,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_file_dialog import open_file_dialog  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     Aero7PropertySheetDialog,
@@ -147,33 +148,22 @@ def _open_change_icon_picker_dialog(
         tile_btns.append((ic_name, btn))
 
     def _on_browse(_btn: Gtk.Button) -> None:
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dicons.picker_file_title"))
-        fd.set_modal(True)
-        try:
-            filters = Gio.ListStore.new(Gtk.FileFilter)
-            f_ic = Gtk.FileFilter()
-            f_ic.set_name(t("usr.av.filter_images"))
-            for pat in ("*.png", "*.svg", "*.ico", "*.xpm", "*.jpg", "*.jpeg", "*.webp", "*.bmp"):
-                f_ic.add_pattern(pat)
-            filters.append(f_ic)
-            fd.set_filters(filters)
-            fd.set_default_filter(f_ic)
-        except Exception:
-            pass
+        def _done(chosen_path: str | None) -> None:
+            if chosen_path and _safe_is_file(Path(chosen_path)):
+                _select_name(chosen_path)
 
-        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.open_finish(res)
-            except (GLib.Error, Exception):
-                return
-            if gf is None or not gf.get_path():
-                return
-            p = gf.get_path()
-            if p and _safe_is_file(Path(p)):
-                _select_name(p)
-
-        fd.open(picker, None, _done)
+        open_file_dialog(
+            picker,
+            title=t("dicons.picker_file_title"),
+            filters=[
+                (
+                    t("usr.av.filter_images"),
+                    ["*.png", "*.svg", "*.ico", "*.xpm", "*.jpg", "*.jpeg", "*.webp", "*.bmp"],
+                ),
+            ],
+            callback=_done,
+            i18n=win.i18n,
+        )
 
     btn_browse.connect("clicked", _on_browse)
 

@@ -54,8 +54,11 @@ from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     Aero7PropertySheetDialog,
     BaseI18n,
+    Win32MenuBarController,
     Win32MenuPopover,
     make_color_icon,
+    open_file_dialog,
+    save_file_dialog,
     show_aero7_confirm_dialog,
 )
 
@@ -254,6 +257,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.webp_unsupported": "WebP export requires gdk-pixbuf WebP support or cwebp/ffmpeg",
         "err.print_failed": "Could not print image: {detail}",
         "err.open_failed": "Could not launch application: {detail}",
+        "page.indicator": "Page {cur} / {total}",
+        "page.prev": "Previous Page (Ctrl+Page Up)",
+        "page.next": "Next Page (Ctrl+Page Down)",
+        "print.title": "Print Pictures",
+        "print.layout_heading": "Choose a print layout:",
+        "print.layout.full_page": "Full page photo",
+        "print.layout.10x15": "10 x 15 cm (2)",
+        "print.layout.13x18": "13 x 18 cm (2)",
+        "print.layout.wallet": "Wallet (9)",
+        "print.layout.contact_sheet": "Contact sheet (35)",
+        "print.fit_frame": "Fit picture to frame",
+        "print.copies": "Copies of each picture:",
+        "print.btn_print": "Print",
+        "print.btn_page_setup": "Options...",
+        "print.preview_caption": "{layout} ({count} per page)",
     },
     "zh-CN": {
         "app.title": "Windows 照片查看器",
@@ -397,6 +415,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.webp_unsupported": "当前环境缺少 WebP 编码支持（需 gdk-pixbuf WebP 模块或 cwebp/ffmpeg）",
         "err.print_failed": "无法打印图片: {detail}",
         "err.open_failed": "无法启动应用程序: {detail}",
+        "page.indicator": "第 {cur} / {total} 页",
+        "page.prev": "上一页 (Ctrl+Page Up)",
+        "page.next": "下一页 (Ctrl+Page Down)",
+        "print.title": "打印图片",
+        "print.layout_heading": "选择打印布局:",
+        "print.layout.full_page": "整页照片",
+        "print.layout.10x15": "10 x 15 厘米 (2)",
+        "print.layout.13x18": "13 x 18 厘米 (2)",
+        "print.layout.wallet": "钱包大小 (9)",
+        "print.layout.contact_sheet": "缩略图印样 (35)",
+        "print.fit_frame": "适应边框打印",
+        "print.copies": "每张图片份数:",
+        "print.btn_print": "打印",
+        "print.btn_page_setup": "选项...",
+        "print.preview_caption": "{layout}（每页 {count} 张）",
     },
     "zh-TW": {
         "app.title": "Windows 相片檢視器",
@@ -540,6 +573,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.webp_unsupported": "目前環境缺少 WebP 編碼支援（需 gdk-pixbuf WebP 模組或 cwebp/ffmpeg）",
         "err.print_failed": "無法列印圖片: {detail}",
         "err.open_failed": "無法啟動應用程式: {detail}",
+        "page.indicator": "第 {cur} / {total} 頁",
+        "page.prev": "上一頁 (Ctrl+Page Up)",
+        "page.next": "下一頁 (Ctrl+Page Down)",
+        "print.title": "列印圖片",
+        "print.layout_heading": "選擇列印版面配置:",
+        "print.layout.full_page": "整頁相片",
+        "print.layout.10x15": "10 x 15 公分 (2)",
+        "print.layout.13x18": "13 x 18 公分 (2)",
+        "print.layout.wallet": "皮夾大小 (9)",
+        "print.layout.contact_sheet": "縮圖目錄 (35)",
+        "print.fit_frame": "符合框架大小",
+        "print.copies": "每張圖片的份數:",
+        "print.btn_print": "列印",
+        "print.btn_page_setup": "選項...",
+        "print.preview_caption": "{layout}（每頁 {count} 張）",
     },
     "ja": {
         "app.title": "Windows フォト ビューアー",
@@ -683,6 +731,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.webp_unsupported": "WebP 書き出しには gdk-pixbuf WebP または cwebp/ffmpeg が必要です",
         "err.print_failed": "画像を印刷できませんでした: {detail}",
         "err.open_failed": "アプリを起動できませんでした: {detail}",
+        "page.indicator": "ページ {cur} / {total}",
+        "page.prev": "前のページ (Ctrl+Page Up)",
+        "page.next": "次のページ (Ctrl+Page Down)",
+        "print.title": "画像の印刷",
+        "print.layout_heading": "印刷レイアウトを選択:",
+        "print.layout.full_page": "フル ページ写真",
+        "print.layout.10x15": "10 x 15 cm (2)",
+        "print.layout.13x18": "13 x 18 cm (2)",
+        "print.layout.wallet": "財布サイズ (9)",
+        "print.layout.contact_sheet": "コンタクト シート (35)",
+        "print.fit_frame": "写真をフレームに合わせる",
+        "print.copies": "各画像の部数:",
+        "print.btn_print": "印刷",
+        "print.btn_page_setup": "オプション...",
+        "print.preview_caption": "{layout}（1 ページに {count} 枚）",
     },
     "ko": {
         "app.title": "Windows 사진 뷰어",
@@ -826,6 +889,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "err.webp_unsupported": "WebP 내보내기는 gdk-pixbuf WebP 지원 또는 cwebp/ffmpeg가 필요합니다",
         "err.print_failed": "이미지를 인쇄할 수 없습니다: {detail}",
         "err.open_failed": "응용 프로그램을 실행할 수 없습니다: {detail}",
+        "page.indicator": "페이지 {cur} / {total}",
+        "page.prev": "이전 페이지 (Ctrl+Page Up)",
+        "page.next": "다음 페이지 (Ctrl+Page Down)",
+        "print.title": "사진 인쇄",
+        "print.layout_heading": "인쇄 레이아웃 선택:",
+        "print.layout.full_page": "전체 페이지 사진",
+        "print.layout.10x15": "10 x 15 cm (2)",
+        "print.layout.13x18": "13 x 18 cm (2)",
+        "print.layout.wallet": "지갑 크기 (9)",
+        "print.layout.contact_sheet": "밀착 인화지 (35)",
+        "print.fit_frame": "프레임에 사진 맞추기",
+        "print.copies": "각 사진의 인쇄 매수:",
+        "print.btn_print": "인쇄",
+        "print.btn_page_setup": "옵션...",
+        "print.preview_caption": "{layout} (페이지당 {count}장)",
     },
 }
 
@@ -886,6 +964,155 @@ _EXIF_TYPE_SIZES: dict[int, int] = {
     9: 4,   # SLONG
     10: 8,  # SRATIONAL
 }
+
+
+def inspect_tiff_pages(source: Path | str | bytes) -> list[int]:
+    """
+    Pure-stdlib TIFF IFD chain walker returning byte offsets of every page/IFD.
+    Supports both little-endian (`II`) and big-endian (`MM`) classic 32-bit TIFFs.
+    Returns an empty list for non-TIFF or malformed inputs.
+    """
+    try:
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            data = bytes(source)
+        else:
+            p = Path(source)
+            if not p.is_file():
+                return []
+            data = p.read_bytes()
+    except OSError:
+        return []
+
+    n = len(data)
+    if n < 8:
+        return []
+    bom = data[0:2]
+    if bom == b"II":
+        endian = "<"
+    elif bom == b"MM":
+        endian = ">"
+    else:
+        return []
+    magic, ifd_off = struct.unpack_from(endian + "HI", data, 2)
+    if magic != 42:
+        return []
+
+    offsets: list[int] = []
+    visited: set[int] = set()
+    while 0 < ifd_off < n and ifd_off not in visited and len(offsets) < 4096:
+        if ifd_off + 2 > n:
+            break
+        visited.add(ifd_off)
+        offsets.append(ifd_off)
+        count = struct.unpack_from(endian + "H", data, ifd_off)[0]
+        next_ptr_off = ifd_off + 2 + count * 12
+        if next_ptr_off + 4 > n:
+            break
+        ifd_off = struct.unpack_from(endian + "I", data, next_ptr_off)[0]
+    return offsets
+
+
+def count_tiff_pages(source: Path | str | bytes) -> int:
+    """Return the number of pages (IFDs) in a TIFF file/buffer, or 0 if not a TIFF."""
+    return len(inspect_tiff_pages(source))
+
+
+def extract_tiff_page_bytes(data: bytes, page_index: int) -> bytes:
+    """
+    Return a single-page TIFF byte buffer pointing directly at IFD `page_index`,
+    allowing GdkPixbufLoader to decode any page of a multi-page TIFF with zero pip deps.
+    """
+    offsets = inspect_tiff_pages(data)
+    if not offsets:
+        return data
+    idx = max(0, min(len(offsets) - 1, int(page_index)))
+    endian = "<" if data[0:2] == b"II" else ">"
+    target_off = offsets[idx]
+    buf = bytearray(data)
+    struct.pack_into(endian + "I", buf, 4, target_off)
+    if target_off + 2 <= len(buf):
+        count = struct.unpack_from(endian + "H", buf, target_off)[0]
+        next_ptr_off = target_off + 2 + count * 12
+        if next_ptr_off + 4 <= len(buf):
+            struct.pack_into(endian + "I", buf, next_ptr_off, 0)
+    return bytes(buf)
+
+
+def _decode_pixbuf_from_bytes(raw: bytes) -> GdkPixbuf.Pixbuf | None:
+    """Decode raw image bytes into an oriented GdkPixbuf via PixbufLoader."""
+    loader = GdkPixbuf.PixbufLoader()
+    try:
+        loader.write(raw)
+        loader.close()
+        pb = loader.get_pixbuf()
+        if pb is not None:
+            oriented = pb.apply_embedded_orientation()
+            if oriented is not None:
+                pb = oriented
+        return pb
+    except Exception:
+        try:
+            loader.close()
+        except Exception:
+            pass
+        return None
+
+
+# Classic Windows 7 Print Pictures layouts: (id, i18n_key, cols, rows, per_page, aspect_w_mm, aspect_h_mm)
+PRINT_LAYOUTS: tuple[tuple[str, str, int, int, int, float, float], ...] = (
+    ("full_page", "print.layout.full_page", 1, 1, 1, 210.0, 297.0),
+    ("10x15", "print.layout.10x15", 1, 2, 2, 150.0, 100.0),
+    ("13x18", "print.layout.13x18", 1, 2, 2, 180.0, 130.0),
+    ("wallet", "print.layout.wallet", 3, 3, 9, 63.5, 88.9),
+    ("contact_sheet", "print.layout.contact_sheet", 5, 7, 35, 36.0, 36.0),
+)
+
+_PRINT_LAYOUT_MAP = {spec[0]: spec for spec in PRINT_LAYOUTS}
+
+
+def compute_print_layout_rects(
+    layout_id: str,
+    page_w: float,
+    page_h: float,
+    img_w: float,
+    img_h: float,
+    *,
+    fit_to_frame: bool = True,
+    margin_ratio: float = 0.04,
+) -> list[tuple[float, float, float, float]]:
+    """
+    Pure geometry calculator returning `(x, y, w, h)` placement slots on a page for
+    any Windows 7 Print Pictures layout (`full_page`, `10x15`, `13x18`, `wallet`, `contact_sheet`).
+    """
+    if page_w <= 0.0 or page_h <= 0.0 or img_w <= 0.0 or img_h <= 0.0:
+        return []
+    spec = _PRINT_LAYOUT_MAP.get(layout_id, PRINT_LAYOUTS[0])
+    _, _, cols, rows, _, _aw, _ah = spec
+    if page_w > page_h and rows > cols:
+        cols, rows = rows, cols
+
+    pad_x = page_w * margin_ratio
+    pad_y = page_h * margin_ratio
+    gap_x = page_w * (0.015 if cols > 1 else 0.0)
+    gap_y = page_h * (0.015 if rows > 1 else 0.0)
+    usable_w = max(1.0, page_w - 2.0 * pad_x - gap_x * max(0, cols - 1))
+    usable_h = max(1.0, page_h - 2.0 * pad_y - gap_y * max(0, rows - 1))
+    cell_w = usable_w / float(cols)
+    cell_h = usable_h / float(rows)
+
+    rects: list[tuple[float, float, float, float]] = []
+    for r in range(rows):
+        for c in range(cols):
+            cx = pad_x + c * (cell_w + gap_x)
+            cy = pad_y + r * (cell_h + gap_y)
+            if fit_to_frame:
+                rects.append((cx, cy, cell_w, cell_h))
+            else:
+                scale = min(cell_w / img_w, cell_h / img_h)
+                dw = img_w * scale
+                dh = img_h * scale
+                rects.append((cx + (cell_w - dw) * 0.5, cy + (cell_h - dh) * 0.5, dw, dh))
+    return rects
 
 
 def _read_tiff_ifd(tiff: bytes, endian: str, offset: int, wanted: set[int]) -> dict[int, object]:
@@ -1498,6 +1725,340 @@ def _load_pv_sprite(filename: str) -> cairo.ImageSurface | None:
     return surf
 
 
+def load_pv_chrome_sprites() -> dict[str, cairo.ImageSurface | None]:
+    """Load optional authentic PhotoViewer.dll capsule wing & orb-collar sprites."""
+    return {
+        "wing_left": _load_pv_sprite("pv-wing-left.png"),
+        "wing_mid": _load_pv_sprite("pv-wing-mid.png"),
+        "wing_right": _load_pv_sprite("pv-wing-right.png"),
+        "wing_sep": _load_pv_sprite("pv-wing-sep.png"),
+        "orb_collar": _load_pv_sprite("pv-orb-collar.png"),
+    }
+
+
+def _make_pv_capsule_backdrop(sprites: dict[str, cairo.ImageSurface | None]) -> Gtk.DrawingArea | None:
+    """Render authentic PhotoViewer.dll 3-piece glass capsule wings behind the bottom toolbar."""
+    wl = sprites.get("wing_left")
+    wm = sprites.get("wing_mid")
+    wr = sprites.get("wing_right")
+    if wl is None or wm is None or wr is None:
+        return None
+    area = Gtk.DrawingArea()
+    area.add_css_class("pv-wing-backdrop")
+    area.set_can_target(False)
+    area.set_hexpand(True)
+    area.set_vexpand(False)
+    area.set_valign(Gtk.Align.CENTER)
+    area.set_content_height(33)
+
+    def _draw(_widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        lw = float(wl.get_width())
+        lh = float(wl.get_height())
+        rw = float(wr.get_width())
+        mw = float(wm.get_width())
+        if lw <= 0 or lh <= 0 or rw <= 0 or mw <= 0:
+            return
+        scale_y = min(1.0, float(h) / lh) if lh > float(h) else (float(h) / lh)
+        draw_h = lh * scale_y
+        oy = (float(h) - draw_h) * 0.5
+        draw_lw = lw * scale_y
+        draw_rw = rw * scale_y
+        mid_w = max(0.0, float(w) - draw_lw - draw_rw)
+
+        cr.save()
+        cr.translate(0.0, oy)
+        cr.scale(scale_y, scale_y)
+        cr.set_source_surface(wl, 0.0, 0.0)
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+
+        if mid_w > 0.0:
+            cr.save()
+            cr.translate(draw_lw, oy)
+            cr.scale(mid_w / mw, scale_y)
+            cr.set_source_surface(wm, 0.0, 0.0)
+            cr.get_source().set_filter(cairo.FILTER_BEST)
+            cr.paint()
+            cr.restore()
+
+        cr.save()
+        cr.translate(float(w) - draw_rw, oy)
+        cr.scale(scale_y, scale_y)
+        cr.set_source_surface(wr, 0.0, 0.0)
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+def _make_pv_orb_collar_sprite(collar_surf: cairo.ImageSurface | None) -> Gtk.DrawingArea | None:
+    """Render authentic PhotoViewer.dll circular Play-orb collar sprite (pv-orb-collar.png)."""
+    if collar_surf is None:
+        return None
+    area = Gtk.DrawingArea()
+    area.add_css_class("pv-orb-collar-sprite")
+    area.set_can_target(False)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+    area.set_content_width(48)
+    area.set_content_height(50)
+
+    def _draw(_widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        sw = float(collar_surf.get_width())
+        sh = float(collar_surf.get_height())
+        if sw <= 0 or sh <= 0 or w <= 0 or h <= 0:
+            return
+        scale = min(float(w) / sw, float(h) / sh)
+        dw = sw * scale
+        dh = sh * scale
+        ox = (float(w) - dw) * 0.5
+        oy = (float(h) - dh) * 0.5
+        cr.save()
+        cr.translate(ox, oy)
+        cr.scale(scale, scale)
+        cr.set_source_surface(collar_surf, 0.0, 0.0)
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+class Aero7PrintPicturesDialog(Aero7DialogWindow):
+    """Authentic Windows 7 Print Pictures layout dialog with live Cairo page preview."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window,
+        i18n: BaseI18n,
+        surface: cairo.ImageSurface | None,
+        img_w: int,
+        img_h: int,
+        on_print: Callable[[str, bool, int], None],
+        on_page_setup: Callable[[], None] | None = None,
+        initial_layout: str = "full_page",
+    ) -> None:
+        t = i18n.t
+        super().__init__(
+            parent,
+            title=t("print.title"),
+            icon_name="document-print",
+            width=660,
+            height=456,
+            modal=True,
+            resizable=False,
+            white_client=False,
+        )
+        self.add_css_class("pv-print-dialog")
+        self._i18n = i18n
+        self._surface = surface
+        self._img_w = max(1, int(img_w))
+        self._img_h = max(1, int(img_h))
+        self._on_print = on_print
+        self._on_page_setup = on_page_setup
+        self.selected_layout: str = initial_layout if initial_layout in _PRINT_LAYOUT_MAP else "full_page"
+        self.fit_to_frame: bool = True
+        self.copies: int = 1
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-dialog-body")
+        body.add_css_class("gray-bg")
+        body.set_vexpand(True)
+
+        # Left column: live white paper preview + caption + bottom controls
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        left_col.set_hexpand(True)
+        left_col.set_vexpand(True)
+
+        self.preview_area = Gtk.DrawingArea()
+        self.preview_area.add_css_class("pv-print-preview")
+        self.preview_area.set_hexpand(True)
+        self.preview_area.set_vexpand(True)
+        self.preview_area.set_size_request(340, 290)
+        self.preview_area.set_draw_func(self._draw_preview)
+        left_col.append(self.preview_area)
+
+        self.preview_caption = Gtk.Label(xalign=0.5)
+        self.preview_caption.add_css_class("pv-print-caption")
+        left_col.append(self.preview_caption)
+
+        opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.chk_fit = Gtk.CheckButton(label=t("print.fit_frame"))
+        self.chk_fit.set_active(True)
+        self.chk_fit.connect("toggled", self._on_fit_toggled)
+        opts_row.append(self.chk_fit)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        opts_row.append(spacer)
+
+        copies_lbl = Gtk.Label(label=t("print.copies"))
+        opts_row.append(copies_lbl)
+        self.spin_copies = Gtk.SpinButton.new_with_range(1, 99, 1)
+        self.spin_copies.set_value(1)
+        self.spin_copies.set_width_chars(3)
+        self.spin_copies.connect("value-changed", self._on_copies_changed)
+        opts_row.append(self.spin_copies)
+        left_col.append(opts_row)
+        body.append(left_col)
+
+        # Right column: classic Win7 Print Pictures layout selector list
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        right_col.add_css_class("pv-print-layout-pane")
+        right_col.set_size_request(224, -1)
+
+        hdr = Gtk.Label(label=t("print.layout_heading"), xalign=0.0)
+        hdr.add_css_class("pv-info-title")
+        right_col.append(hdr)
+
+        self.layout_list = Gtk.ListBox()
+        self.layout_list.add_css_class("pv-print-layout-list")
+        self.layout_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._row_to_layout: dict[Gtk.ListBoxRow, str] = {}
+        first_selected: Gtk.ListBoxRow | None = None
+        for lid, lkey, _c, _r, _n, _aw, _ah in PRINT_LAYOUTS:
+            row = Gtk.ListBoxRow()
+            row.add_css_class("pv-print-layout-row")
+            lbl = Gtk.Label(label=t(lkey), xalign=0.0)
+            lbl.set_margin_start(8)
+            lbl.set_margin_end(8)
+            lbl.set_margin_top(6)
+            lbl.set_margin_bottom(6)
+            row.set_child(lbl)
+            self._row_to_layout[row] = lid
+            self.layout_list.append(row)
+            if lid == self.selected_layout:
+                first_selected = row
+        self.layout_list.connect("row-selected", self._on_layout_selected)
+        if first_selected is not None:
+            self.layout_list.select_row(first_selected)
+        right_col.append(self.layout_list)
+
+        if self._on_page_setup is not None:
+            btn_opt = Gtk.Button(label=t("print.btn_page_setup"))
+            btn_opt.add_css_class("aero7-win7-btn")
+            btn_opt.set_halign(Gtk.Align.START)
+            btn_opt.connect("clicked", lambda _b: self._on_page_setup())
+            right_col.append(btn_opt)
+
+        body.append(right_col)
+        self.client_box.append(body)
+
+        self._update_caption()
+        btns = self.add_footer_buttons(
+            [
+                (t("print.btn_print"), self._do_print, True),
+                (t("dlg.cancel"), self.close, False),
+            ]
+        )
+        btns[0].grab_focus()
+
+    def _update_caption(self) -> None:
+        t = self._i18n.t
+        spec = _PRINT_LAYOUT_MAP.get(self.selected_layout, PRINT_LAYOUTS[0])
+        self.preview_caption.set_text(
+            t("print.preview_caption", layout=t(spec[1]), count=spec[4])
+        )
+
+    def _on_layout_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+        if row is None:
+            return
+        lid = self._row_to_layout.get(row)
+        if lid:
+            self.selected_layout = lid
+            self._update_caption()
+            self.preview_area.queue_draw()
+
+    def _on_fit_toggled(self, chk: Gtk.CheckButton) -> None:
+        self.fit_to_frame = bool(chk.get_active())
+        self.preview_area.queue_draw()
+
+    def _on_copies_changed(self, spin: Gtk.SpinButton) -> None:
+        self.copies = max(1, int(spin.get_value_as_int()))
+
+    def _do_print(self) -> None:
+        lid = self.selected_layout
+        fit = self.fit_to_frame
+        copies = self.copies
+        self.close()
+        self._on_print(lid, fit, copies)
+
+    def _draw_preview(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if w <= 2 or h <= 2:
+            return
+        # Soft Win7 print-stage backdrop
+        cr.set_source_rgb(0.88, 0.91, 0.95)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        # Portrait letter/A4 sheet proportions centered in stage
+        pad = 14.0
+        sheet_aspect = 210.0 / 297.0
+        avail_w = max(40.0, float(w) - 2.0 * pad)
+        avail_h = max(40.0, float(h) - 2.0 * pad)
+        if avail_w / avail_h > sheet_aspect:
+            sheet_h = avail_h
+            sheet_w = sheet_h * sheet_aspect
+        else:
+            sheet_w = avail_w
+            sheet_h = sheet_w / sheet_aspect
+        sx = (float(w) - sheet_w) * 0.5
+        sy = (float(h) - sheet_h) * 0.5
+
+        # Drop shadow + paper sheet
+        cr.set_source_rgba(0.05, 0.12, 0.24, 0.22)
+        cr.rectangle(sx + 3.0, sy + 4.0, sheet_w, sheet_h)
+        cr.fill()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(sx, sy, sheet_w, sheet_h)
+        cr.fill()
+        cr.set_source_rgb(0.68, 0.74, 0.82)
+        cr.set_line_width(1.0)
+        cr.rectangle(sx + 0.5, sy + 0.5, sheet_w - 1.0, sheet_h - 1.0)
+        cr.stroke()
+
+        rects = compute_print_layout_rects(
+            self.selected_layout,
+            sheet_w,
+            sheet_h,
+            float(self._img_w),
+            float(self._img_h),
+            fit_to_frame=self.fit_to_frame,
+        )
+        for rx, ry, rw, rh in rects:
+            cr.save()
+            cr.rectangle(sx + rx, sy + ry, rw, rh)
+            cr.clip()
+            if self._surface is not None:
+                if self.fit_to_frame:
+                    sc = max(rw / float(self._img_w), rh / float(self._img_h))
+                else:
+                    sc = min(rw / float(self._img_w), rh / float(self._img_h))
+                dw = float(self._img_w) * sc
+                dh = float(self._img_h) * sc
+                dx = sx + rx + (rw - dw) * 0.5
+                dy = sy + ry + (rh - dh) * 0.5
+                cr.translate(dx, dy)
+                cr.scale(sc, sc)
+                cr.set_source_surface(self._surface, 0.0, 0.0)
+                cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+                cr.paint()
+            else:
+                cr.set_source_rgb(0.76, 0.86, 0.96)
+                cr.paint()
+            cr.restore()
+            cr.set_source_rgba(0.55, 0.64, 0.76, 0.65)
+            cr.set_line_width(0.75)
+            cr.rectangle(sx + rx + 0.5, sy + ry + 0.5, max(1.0, rw - 1.0), max(1.0, rh - 1.0))
+            cr.stroke()
+
+
 def attach_win7_sprite_button(
     btn: Gtk.Button,
     sprite_file: str,
@@ -1978,10 +2539,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._rot_prompt_open: bool = False
         self._force_closing: bool = False
 
-        # Multi-frame animation playback (GIF / WebP)
+        # Multi-frame animation playback (GIF / WebP) & multi-page TIFF navigation
         self._anim: GdkPixbuf.PixbufAnimation | None = None
         self._anim_iter: GdkPixbuf.PixbufAnimationIter | None = None
         self._anim_timer: int = 0
+        self._tiff_raw_bytes: bytes | None = None
+        self._page_count: int = 1
+        self._page_index: int = 0
+        self._last_print_layout: str = "full_page"
 
         self.fit_mode: bool = True
         self.zoom: float = 1.0
@@ -2061,20 +2626,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_file = Gtk.Button()
         self.btn_file.add_css_class("pv-cmd-btn")
         self.btn_file.set_focus_on_click(False)
-        self.btn_file.connect("clicked", self._show_file_popover)
         self.cmd_bar.append(self.btn_file)
 
         self.btn_print = Gtk.Button()
         self.btn_print.add_css_class("pv-cmd-btn")
         self.btn_print.set_focus_on_click(False)
-        self.btn_print.connect("clicked", self._show_print_popover)
         self.cmd_bar.append(self.btn_print)
 
         self.btn_open_with = Gtk.Button()
         self.btn_open_with.add_css_class("pv-cmd-btn")
         self.btn_open_with.set_focus_on_click(False)
-        self.btn_open_with.connect("clicked", self._show_open_popover)
         self.cmd_bar.append(self.btn_open_with)
+
+        # Authentic Win32 hover-switching & Left/Right arrow switching across File / Print / Open
+        self.menu_bar_ctrl = Win32MenuBarController(menubar=self.cmd_bar, window=self)
+        self.menu_bar_ctrl.register(self.btn_file, self._build_file_popover)
+        self.menu_bar_ctrl.register(self.btn_print, self._build_print_popover)
+        self.menu_bar_ctrl.register(self.btn_open_with, self._build_open_popover)
 
         sep2 = Gtk.Box()
         sep2.add_css_class("pv-cmd-sep")
@@ -2091,6 +2659,31 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_info.set_focus_on_click(False)
         self.btn_info.connect("clicked", self._show_info_popover)
         self.cmd_bar.append(self.btn_info)
+
+        # Multi-page TIFF page navigation controls (visible only on multi-page TIFFs)
+        self.tiff_page_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        self.tiff_page_box.add_css_class("pv-tiff-page-box")
+        self.tiff_page_box.set_valign(Gtk.Align.CENTER)
+        self.tiff_page_box.set_visible(False)
+
+        self.btn_page_prev = Gtk.Button(label="◀")
+        self.btn_page_prev.add_css_class("pv-cmd-btn")
+        self.btn_page_prev.add_css_class("pv-page-btn")
+        self.btn_page_prev.set_focus_on_click(False)
+        self.btn_page_prev.connect("clicked", lambda _b: self.go_prev_page())
+        self.tiff_page_box.append(self.btn_page_prev)
+
+        self.tiff_page_lbl = Gtk.Label(label="")
+        self.tiff_page_lbl.add_css_class("pv-page-indicator")
+        self.tiff_page_box.append(self.tiff_page_lbl)
+
+        self.btn_page_next = Gtk.Button(label="▶")
+        self.btn_page_next.add_css_class("pv-cmd-btn")
+        self.btn_page_next.add_css_class("pv-page-btn")
+        self.btn_page_next.set_focus_on_click(False)
+        self.btn_page_next.connect("clicked", lambda _b: self.go_next_page())
+        self.tiff_page_box.append(self.btn_page_next)
+        self.cmd_bar.append(self.tiff_page_box)
 
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
@@ -2308,8 +2901,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.footer_bar.set_start_widget(self.status_lbl)
 
         # Centerpiece: Symmetric 30px Sculpted Silver-Wing Capsule + Centered 44px Protruding Play Orb
+        chrome_sprites = load_pv_chrome_sprites()
+        wing_backdrop = _make_pv_capsule_backdrop(chrome_sprites)
+        collar_sprite = _make_pv_orb_collar_sprite(chrome_sprites.get("orb_collar"))
+
         capsule_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         capsule_row.add_css_class("pv-capsule-row")
+        if wing_backdrop is not None:
+            capsule_row.add_css_class("pv-has-wing-sprites")
         capsule_row.set_halign(Gtk.Align.CENTER)
         capsule_row.set_valign(Gtk.Align.CENTER)
 
@@ -2380,12 +2979,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         trio_overlay.set_child(cap_mid)
 
         # Sculpted circular silver-glass outer collar wrapping the protruding 36px Play Orb
-        orb_collar = Gtk.Box()
-        orb_collar.add_css_class("pv-orb-collar")
-        orb_collar.set_halign(Gtk.Align.CENTER)
-        orb_collar.set_valign(Gtk.Align.CENTER)
-        orb_collar.set_can_target(False)
-        trio_overlay.add_overlay(orb_collar)
+        if collar_sprite is not None:
+            trio_overlay.add_overlay(collar_sprite)
+        else:
+            orb_collar = Gtk.Box()
+            orb_collar.add_css_class("pv-orb-collar")
+            orb_collar.set_halign(Gtk.Align.CENTER)
+            orb_collar.set_valign(Gtk.Align.CENTER)
+            orb_collar.set_can_target(False)
+            trio_overlay.add_overlay(orb_collar)
 
         # Oversized Protruding Crystal-Blue Play Slideshow Orb (36px, strictly vertically centered)
         self.btn_play_orb = Gtk.Button()
@@ -2447,7 +3049,16 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         cap_right.append(self.btn_delete)
         capsule_row.append(cap_right)
 
-        self.footer_bar.set_center_widget(capsule_row)
+        if wing_backdrop is not None:
+            capsule_overlay = Gtk.Overlay()
+            capsule_overlay.add_css_class("pv-capsule-overlay")
+            capsule_overlay.set_halign(Gtk.Align.CENTER)
+            capsule_overlay.set_valign(Gtk.Align.CENTER)
+            capsule_overlay.set_child(wing_backdrop)
+            capsule_overlay.add_overlay(capsule_row)
+            self.footer_bar.set_center_widget(capsule_overlay)
+        else:
+            self.footer_bar.set_center_widget(capsule_row)
 
         # Right subtle metadata readout (format + size)
         self.meta_lbl = Gtk.Label(xalign=1.0)
@@ -2506,7 +3117,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         if ctrl and keyval in (Gdk.KEY_p, Gdk.KEY_P):
             if self._cairo_surface is not None:
-                self._print_current_image()
+                self._show_print_pictures_dialog()
+            return True
+
+        if ctrl and keyval == Gdk.KEY_Page_Up and self._page_count > 1:
+            self.go_prev_page()
+            return True
+
+        if ctrl and keyval == Gdk.KEY_Page_Down and self._page_count > 1:
+            self.go_next_page()
             return True
 
         if ctrl and shift and keyval in (Gdk.KEY_x, Gdk.KEY_X):
@@ -2660,6 +3279,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._display_cache.clear()
         self._preload_cache.shutdown()
         self._close_popover()
+        if hasattr(self, "menu_bar_ctrl"):
+            self.menu_bar_ctrl.close_all()
         return False
 
     def _on_fullscreen_changed(self, *_args) -> None:
@@ -2876,12 +3497,62 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._anim_iter = anim_iter
             self._schedule_next_anim_frame()
 
+        self._tiff_raw_bytes = None
+        self._page_count = 1
+        self._page_index = 0
+        if target.suffix.lower() in (".tif", ".tiff"):
+            try:
+                raw_tiff = target.read_bytes()
+                page_offsets = inspect_tiff_pages(raw_tiff)
+                if len(page_offsets) > 1:
+                    self._tiff_raw_bytes = raw_tiff
+                    self._page_count = len(page_offsets)
+                    self._page_index = 0
+            except OSError:
+                pass
+
         self._update_title_and_status()
         self._sync_controls()
         self._update_canvas_cursor()
         self.canvas.queue_draw()
         self._preload_cache.schedule_neighbors(self.siblings, self.current_index, radius=PRELOAD_RADIUS)
         return True
+
+    def load_tiff_page(self, page_index: int) -> bool:
+        """Decode and display a specific 0-based page from the active multi-page TIFF."""
+        if self._tiff_raw_bytes is None or self._page_count <= 1:
+            return False
+        idx = max(0, min(self._page_count - 1, int(page_index)))
+        page_bytes = extract_tiff_page_bytes(self._tiff_raw_bytes, idx)
+        pb = _decode_pixbuf_from_bytes(page_bytes)
+        if pb is None:
+            return False
+        if self.rotation_deg:
+            pb = _rotate_pixbuf_by_deg(pb, self.rotation_deg)
+        surf = pixbuf_to_cairo_surface(pb)
+        if surf is None:
+            return False
+        self._page_index = idx
+        self._pixbuf = pb
+        self._cairo_surface = surf
+        self._img_w = pb.get_width()
+        self._img_h = pb.get_height()
+        self._has_alpha = bool(pb.get_has_alpha())
+        self._display_cache.clear()
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._update_title_and_status()
+        self._sync_controls()
+        self.canvas.queue_draw()
+        return True
+
+    def go_prev_page(self) -> None:
+        if self._page_count > 1 and self._page_index > 0:
+            self.load_tiff_page(self._page_index - 1)
+
+    def go_next_page(self) -> None:
+        if self._page_count > 1 and self._page_index < self._page_count - 1:
+            self.load_tiff_page(self._page_index + 1)
 
     def _clear_to_empty(self) -> None:
         self._stop_animation()
@@ -2904,6 +3575,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._file_mtime = 0.0
         self._file_format = ""
         self._exif_data = {}
+        self._tiff_raw_bytes = None
+        self._page_count = 1
+        self._page_index = 0
         self.rotation_deg = 0
         self._rotation_dirty = False
         self.fit_mode = True
@@ -3809,54 +4483,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             return
         self._pixbuf.copy_area(cx, cy, cw, ch, cropped, 0, 0)
 
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dlg.crop_save_title"))
-
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        f_png = Gtk.FileFilter()
-        f_png.set_name(t("filter.export_png"))
-        f_png.add_mime_type("image/png")
-        f_png.add_pattern("*.png")
-        filters.append(f_png)
-
-        f_jpg = Gtk.FileFilter()
-        f_jpg.set_name(t("filter.export_jpeg"))
-        f_jpg.add_mime_type("image/jpeg")
-        f_jpg.add_pattern("*.jpg")
-        f_jpg.add_pattern("*.jpeg")
-        filters.append(f_jpg)
-
-        f_webp = Gtk.FileFilter()
-        f_webp.set_name(t("filter.export_webp"))
-        f_webp.add_mime_type("image/webp")
-        f_webp.add_pattern("*.webp")
-        filters.append(f_webp)
-
-        fd.set_filters(filters)
-
         src_ext = self.current_path.suffix.lower()
+        png_flt = (t("filter.export_png"), ["*.png"])
+        jpg_flt = (t("filter.export_jpeg"), ["*.jpg", "*.jpeg"])
+        webp_flt = (t("filter.export_webp"), ["*.webp"])
         if src_ext in (".jpg", ".jpeg"):
             default_ext = ".jpg"
-            fd.set_default_filter(f_jpg)
+            save_filters = [jpg_flt, png_flt, webp_flt]
         elif src_ext == ".webp":
             default_ext = ".webp"
-            fd.set_default_filter(f_webp)
+            save_filters = [webp_flt, png_flt, jpg_flt]
         else:
             default_ext = ".png"
-            fd.set_default_filter(f_png)
+            save_filters = [png_flt, jpg_flt, webp_flt]
 
-        try:
-            fd.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
-            fd.set_initial_name(f"{self.current_path.stem}_cropped{default_ext}")
-        except Exception:
-            pass
-
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+        def _on_selected(path_str: str) -> None:
             try:
-                gf = dialog.save_finish(res)
-                if gf is None or not gf.get_path():
-                    return
-                dest = Path(gf.get_path())
+                dest = Path(path_str)
                 if dest.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
                     dest = dest.with_suffix(default_ext)
                 _save_pixbuf_as_format(cropped, dest, t("err.webp_unsupported"))
@@ -3878,21 +4521,52 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                     except Exception:
                         pass
                 self._exit_crop_mode()
-            except GLib.Error as exc:
-                if "Dismissed" not in str(exc):
-                    self._show_toast(t("err.crop_save_failed", detail=str(exc)))
             except Exception as exc:
                 self._show_toast(t("err.crop_save_failed", detail=str(exc)))
 
-        fd.save(self, None, _on_done)
+        save_file_dialog(
+            self,
+            title=t("dlg.crop_save_title"),
+            initial_dir=self.current_path.parent,
+            initial_name=f"{self.current_path.stem}_cropped{default_ext}",
+            filters=save_filters,
+            on_select=_on_selected,
+            i18n=self.i18n,
+        )
 
     # ------------------------------------------------------------------
-    # Native GTK4 Printing (Gtk.PrintOperation -> Centered Cairo Fit)
+    # Native GTK4 Printing (Win7 Print Pictures Layout Dialog + Cairo)
     # ------------------------------------------------------------------
 
-    def _print_current_image(self) -> None:
+    def _show_print_pictures_dialog(self) -> None:
         if self._cairo_surface is None or self._img_w <= 0 or self._img_h <= 0:
             return
+        dlg = Aero7PrintPicturesDialog(
+            self,
+            self.i18n,
+            self._cairo_surface,
+            self._img_w,
+            self._img_h,
+            on_print=lambda lid, fit, copies: self._print_current_image(
+                layout_id=lid,
+                fit_to_frame=fit,
+                copies=copies,
+            ),
+            on_page_setup=self._run_page_setup,
+            initial_layout=self._last_print_layout,
+        )
+        dlg.present()
+
+    def _print_current_image(
+        self,
+        *,
+        layout_id: str = "full_page",
+        fit_to_frame: bool = True,
+        copies: int = 1,
+    ) -> None:
+        if self._cairo_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return
+        self._last_print_layout = layout_id if layout_id in _PRINT_LAYOUT_MAP else "full_page"
         t = self.i18n.t
         surface = self._cairo_surface
         iw = self._img_w
@@ -3908,12 +4582,16 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         op.set_embed_page_setup(True)
         op.set_show_progress(True)
 
-        if self._print_settings is not None:
-            op.set_print_settings(self._print_settings)
+        ps = self._print_settings or Gtk.PrintSettings()
+        try:
+            ps.set_n_copies(max(1, int(copies)))
+        except Exception:
+            pass
+        op.set_print_settings(ps)
 
         if self._page_setup is not None:
             op.set_default_page_setup(self._page_setup)
-        elif iw > ih:
+        elif layout_id == "full_page" and iw > ih:
             setup = Gtk.PageSetup()
             setup.set_orientation(Gtk.PageOrientation.LANDSCAPE)
             op.set_default_page_setup(setup)
@@ -3928,23 +4606,37 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             page_h = float(context.get_height())
             if page_w <= 0.0 or page_h <= 0.0:
                 return
-            scale = min(page_w / float(iw), page_h / float(ih))
-            draw_w = iw * scale
-            draw_h = ih * scale
-            x0 = (page_w - draw_w) / 2.0
-            y0 = (page_h - draw_h) / 2.0
-
-            cr.save()
-            if has_alpha:
-                cr.set_source_rgb(1.0, 1.0, 1.0)
-                cr.rectangle(x0, y0, draw_w, draw_h)
-                cr.fill()
-            cr.translate(x0, y0)
-            cr.scale(scale, scale)
-            cr.set_source_surface(surface, 0.0, 0.0)
-            cr.get_source().set_filter(cairo.FILTER_BEST)
-            cr.paint()
-            cr.restore()
+            rects = compute_print_layout_rects(
+                self._last_print_layout,
+                page_w,
+                page_h,
+                float(iw),
+                float(ih),
+                fit_to_frame=fit_to_frame,
+                margin_ratio=0.0 if self._last_print_layout == "full_page" else 0.03,
+            )
+            for rx, ry, rw, rh in rects:
+                cr.save()
+                cr.rectangle(rx, ry, rw, rh)
+                cr.clip()
+                if has_alpha:
+                    cr.set_source_rgb(1.0, 1.0, 1.0)
+                    cr.rectangle(rx, ry, rw, rh)
+                    cr.fill()
+                if fit_to_frame and self._last_print_layout != "full_page":
+                    scale = max(rw / float(iw), rh / float(ih))
+                else:
+                    scale = min(rw / float(iw), rh / float(ih))
+                draw_w = float(iw) * scale
+                draw_h = float(ih) * scale
+                x0 = rx + (rw - draw_w) * 0.5
+                y0 = ry + (rh - draw_h) * 0.5
+                cr.translate(x0, y0)
+                cr.scale(scale, scale)
+                cr.set_source_surface(surface, 0.0, 0.0)
+                cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
 
         op.connect("draw-page", _on_draw_page)
 
@@ -4263,11 +4955,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._active_popover = pop
         return pop
 
-    def _show_file_popover(self, anchor: Gtk.Widget) -> None:
+    def _build_file_popover(self, anchor: Gtk.Widget) -> Win32MenuPopover:
         t = self.i18n.t
         has_file = self.current_path is not None
         has_img = self._pixbuf is not None
-        pop = self._make_win32_menu(anchor, min_width=216)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=216)
 
         pop.add_item(
             t("menu.open_file"),
@@ -4310,7 +5003,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         )
         pop.add_item(
             t("menu.print"),
-            self._print_current_image,
+            self._show_print_pictures_dialog,
             icon_name="document-print",
             shortcut="Ctrl+P",
             sensitive=has_img,
@@ -4344,16 +5037,20 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             icon_name="application-exit",
             shortcut="Ctrl+Q",
         )
-        pop.popup()
+        return pop
 
-    def _show_print_popover(self, anchor: Gtk.Widget) -> None:
+    def _show_file_popover(self, anchor: Gtk.Widget) -> None:
+        self.menu_bar_ctrl.open_index(0, focus_first=False)
+
+    def _build_print_popover(self, anchor: Gtk.Widget) -> Win32MenuPopover | None:
         if self._cairo_surface is None:
-            return
+            return None
         t = self.i18n.t
-        pop = self._make_win32_menu(anchor, min_width=184)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=184)
         pop.add_item(
             t("menu.print"),
-            self._print_current_image,
+            self._show_print_pictures_dialog,
             icon_name="document-print",
             shortcut="Ctrl+P",
             bold=True,
@@ -4363,13 +5060,19 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._run_page_setup,
             icon_name="document-page-setup",
         )
-        pop.popup()
+        return pop
 
-    def _show_open_popover(self, anchor: Gtk.Widget) -> None:
-        if self.current_path is None:
+    def _show_print_popover(self, anchor: Gtk.Widget) -> None:
+        if self._cairo_surface is None:
             return
+        self.menu_bar_ctrl.open_index(1, focus_first=False)
+
+    def _build_open_popover(self, anchor: Gtk.Widget) -> Win32MenuPopover | None:
+        if self.current_path is None:
+            return None
         t = self.i18n.t
-        pop = self._make_win32_menu(anchor, min_width=204)
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=204)
 
         pop.add_item(
             t("menu.open_default"),
@@ -4399,7 +5102,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                     icon_name="application-x-executable",
                 )
 
-        pop.popup()
+        return pop
+
+    def _show_open_popover(self, anchor: Gtk.Widget) -> None:
+        if self.current_path is None:
+            return
+        self.menu_bar_ctrl.open_index(2, focus_first=False)
 
     def _show_info_popover(self, anchor: Gtk.Widget) -> None:
         if self.current_path is None:
@@ -4599,53 +5307,24 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
     def _open_file_dialog_direct(self) -> None:
         t = self.i18n.t
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dlg.open_title"))
-
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        f_img = Gtk.FileFilter()
-        f_img.set_name(t("filter.images"))
-        for mime in (
-            "image/png",
-            "image/jpeg",
-            "image/webp",
-            "image/gif",
-            "image/bmp",
-            "image/svg+xml",
-            "image/tiff",
-            "image/x-icon",
-            "image/avif",
-        ):
-            f_img.add_mime_type(mime)
-        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.svg", "*.tif", "*.tiff"):
-            f_img.add_pattern(pat)
-        filters.append(f_img)
-
-        f_all = Gtk.FileFilter()
-        f_all.set_name(t("filter.all"))
-        f_all.add_pattern("*")
-        filters.append(f_all)
-
-        fd.set_filters(filters)
-        fd.set_default_filter(f_img)
-
         init_dir = self.current_path.parent if self.current_path else Path.home() / "Pictures"
         if not init_dir.is_dir():
             init_dir = Path.home()
-        try:
-            fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
-        except Exception:
-            pass
 
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.open_finish(res)
-                if gf is not None and gf.get_path():
-                    self.load_path(Path(gf.get_path()), rescan=True)
-            except Exception:
-                pass
-
-        fd.open(self, None, _on_done)
+        open_file_dialog(
+            self,
+            title=t("dlg.open_title"),
+            initial_dir=init_dir,
+            filters=[
+                (
+                    t("filter.images"),
+                    ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.svg", "*.tif", "*.tiff", "*.ico", "*.avif"],
+                ),
+                (t("filter.all"), ["*"]),
+            ],
+            on_select=lambda path_str: self.load_path(Path(path_str), rescan=True),
+            i18n=self.i18n,
+        )
 
     def _save_rotated_copy_dialog(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._pixbuf is None or self.current_path is None:
@@ -4655,24 +5334,25 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         source_path = self.current_path
         was_rotated = self.rotation_deg != 0
         t = self.i18n.t
-        fd = Gtk.FileDialog()
-        fd.set_title(t("dlg.save_title"))
-        try:
-            fd.set_initial_folder(Gio.File.new_for_path(str(source_path.parent)))
-            stem = source_path.stem
-            ext = source_path.suffix.lower()
-            out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
-            suffix = "_rotated" if was_rotated else "_copy"
-            fd.set_initial_name(f"{stem}{suffix}{out_ext}")
-        except Exception:
-            pass
 
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+        stem = source_path.stem
+        ext = source_path.suffix.lower()
+        out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
+        suffix = "_rotated" if was_rotated else "_copy"
+
+        png_flt = (t("filter.export_png"), ["*.png"])
+        jpg_flt = (t("filter.export_jpeg"), ["*.jpg", "*.jpeg"])
+        webp_flt = (t("filter.export_webp"), ["*.webp"])
+        if out_ext in (".jpg", ".jpeg"):
+            save_filters = [jpg_flt, png_flt, webp_flt]
+        elif out_ext == ".webp":
+            save_filters = [webp_flt, png_flt, jpg_flt]
+        else:
+            save_filters = [png_flt, jpg_flt, webp_flt]
+
+        def _on_selected(path_str: str) -> None:
             try:
-                gf = dialog.save_finish(res)
-                if gf is None or not gf.get_path():
-                    return
-                dest = Path(gf.get_path())
+                dest = Path(path_str)
                 _save_pixbuf_as_format(source_pixbuf, dest, t("err.webp_unsupported"))
                 try:
                     self._preload_cache.evict(dest.resolve())
@@ -4696,13 +5376,18 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                         pass
                 if on_saved is not None:
                     on_saved()
-            except GLib.Error as exc:
-                if "Dismissed" not in str(exc):
-                    self._show_toast(t("err.save_failed", detail=str(exc)))
             except Exception as exc:
                 self._show_toast(t("err.save_failed", detail=str(exc)))
 
-        fd.save(self, None, _on_done)
+        save_file_dialog(
+            self,
+            title=t("dlg.save_title"),
+            initial_dir=source_path.parent,
+            initial_name=f"{stem}{suffix}{out_ext}",
+            filters=save_filters,
+            on_select=_on_selected,
+            i18n=self.i18n,
+        )
 
     def _open_containing_folder(self) -> None:
         if self.current_path is None:
@@ -5084,6 +5769,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_cmd_crop.set_label(t("cmd.crop"))
         self.btn_cmd_crop.set_tooltip_text(t("tip.crop"))
         self.btn_info.set_label(t("cmd.info"))
+        self.btn_page_prev.set_tooltip_text(t("page.prev"))
+        self.btn_page_next.set_tooltip_text(t("page.next"))
 
         self.crop_hint_lbl.set_text(t("crop.hint"))
         self.btn_crop_reset.set_label(t("crop.reset"))
@@ -5167,6 +5854,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_rot_ccw.set_sensitive(has_img)
         self.btn_rot_cw.set_sensitive(has_img)
         self.btn_delete.set_sensitive(has_file)
+
+        has_pages = self._page_count > 1
+        self.tiff_page_box.set_visible(has_pages)
+        if has_pages:
+            self.tiff_page_lbl.set_text(
+                self.i18n.t("page.indicator", cur=self._page_index + 1, total=self._page_count)
+            )
+            self.btn_page_prev.set_sensitive(self._page_index > 0)
+            self.btn_page_next.set_sensitive(self._page_index < self._page_count - 1)
 
         self.btn_hud_prev.set_sensitive(has_multi)
         self.btn_hud_next.set_sensitive(has_multi)

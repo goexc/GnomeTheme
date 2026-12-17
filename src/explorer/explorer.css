@@ -2253,3 +2253,51 @@ label.aero7-fopt-branch-lbl {
   border-color: #5ca2e6;
   box-shadow: inset 0 0 0 1px rgba(92, 162, 230, 0.88);
 }
+
+/* ==========================================================================
+   18. Phase 4A: Recursive Nav Tree Rows, Search Filter Popover & Drive Pie
+   ========================================================================== */
+
+.aero7-nav-tree-row {
+  padding: 0 2px;
+}
+
+button.aero7-crumb-overflow {
+  font-weight: 700;
+  padding: 0 6px;
+}
+
+.aero7-search-filter-box {
+  padding: 6px 8px;
+  min-width: 210px;
+  background-color: #ffffff;
+}
+
+label.aero7-search-filter-hdr {
+  color: #003399;
+  font-size: 9pt;
+  font-weight: 600;
+  padding: 2px 4px 4px 4px;
+  border-bottom: 1px solid #d5dfe5;
+}
+
+button.aero7-search-filter-item {
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #1e395b;
+  font-size: 9pt;
+  box-shadow: none;
+}
+
+button.aero7-search-filter-item:hover {
+  border-color: #b8d6fb;
+  background-image: linear-gradient(to bottom, #f6faff 0%, #e5f1ff 100%);
+}
+
+.aero7-props-drive-pie {
+  margin-top: 6px;
+}

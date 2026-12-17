@@ -811,3 +811,67 @@ dropdown.aero7-slide-dropdown > button:hover {
     #def0fd 100%
   );
 }
+
+/* --------------------------------------------------------------------------
+   7. Weather, Feed Headlines & BYOA sidebar.exe Hover Chrome Sprites
+   -------------------------------------------------------------------------- */
+button.aero7-pill-btn.aero7-pill-sprite,
+button.aero7-pill-btn.aero7-pill-sprite:hover,
+button.aero7-pill-btn.aero7-pill-sprite:active {
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.aero7-feeds-gadget {
+  border-radius: 7px;
+  border: 1px solid rgba(114, 146, 178, 0.85);
+  background-color: rgba(246, 250, 255, 0.94);
+  box-shadow: 0 3px 12px rgba(8, 20, 38, 0.34);
+}
+
+.aero7-feeds-header {
+  padding: 5px 8px;
+  border-radius: 6px 6px 0 0;
+  background-image: linear-gradient(
+    to bottom,
+    #fd9c28 0%,
+    #e26c0c 52%,
+    #c65804 100%
+  );
+  border-bottom: 1px solid #a84800;
+}
+
+.aero7-feeds-badge {
+  color: #ffffff;
+  font-size: 9pt;
+}
+
+.aero7-feeds-title {
+  color: #ffffff;
+  font-size: 8.8pt;
+  font-weight: 600;
+  text-shadow: 0 1px 1px rgba(80, 28, 0, 0.55);
+}
+
+.aero7-feeds-list {
+  padding: 6px 8px;
+}
+
+.aero7-feeds-row {
+  padding: 3px 2px;
+  border-bottom: 1px solid rgba(180, 198, 218, 0.45);
+}
+
+.aero7-feeds-item-title {
+  color: #0e3866;
+  font-size: 8.3pt;
+  font-weight: 600;
+}
+
+.aero7-feeds-sub {
+  color: #546a82;
+  font-size: 7.6pt;
+}

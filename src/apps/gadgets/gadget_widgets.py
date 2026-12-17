@@ -53,26 +53,40 @@ _GADGETS_HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_GADGETS_HERE.parent))
 sys.path.insert(0, str(_GADGETS_HERE))
 from common.aero7_pixbuf import pixbuf_to_cairo_surface  # noqa: E402
+from common.aero7_dwm_bridge import (  # noqa: E402
+    AeroDwmWindowController,
+    DWM_FLAG_ALWAYS_ON_TOP,
+    DWM_FLAG_DISABLE_PEEK,
+    DWM_FLAG_SKIP_TASKBAR,
+    build_window_flags,
+)
 from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     BaseI18n,
     Win32MenuPopover,
     ensure_aero7_css,
+    select_folder_dialog,
 )
 from gadgets_core import (  # noqa: E402
     CPU_STYLE_COUNT,
+    DEFAULT_FEED_HEADLINES,
     DEFAULT_SLIDESHOW_INTERVAL,
+    DEFAULT_WEATHER_FORECAST,
+    DEFAULT_WEATHER_PRESETS,
     GADGETS_CONFIG_PATH,
     SLIDESHOW_INTERVALS,
     STICKY_NOTES_PATH,
     GadgetsConfig,
     SlideShowDeck,
     default_pictures_dir,
+    format_weather_temp,
     load_json_safe,
     normalize_slideshow_interval,
+    parse_rss_feed_xml,
     resolve_slideshow_dir,
     save_json_atomic,
     scan_image_folder,
+    snap_gadget_position,
 )
 
 CLOCK_FACE_COUNT = 8
@@ -212,6 +226,23 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.slideshow.name": "Slide Show",
         "gadget.slideshow.desc": "Classic Windows 7 Aero Glass photo frame displaying a smooth fading slide show of your pictures.",
         "gadget.slideshow.kw": "slide show slideshow photo picture frame album gallery",
+        "gadget.weather.name": "Weather",
+        "gadget.weather.desc": "View current temperature and 3-day local weather forecast in classic Windows 7 glass style.",
+        "gadget.weather.kw": "weather forecast temperature rain sun cloud celsius fahrenheit",
+        "gadget.feeds.name": "Feed Headlines",
+        "gadget.feeds.desc": "Track the latest headlines from RSS and Atom news feeds directly on your desktop.",
+        "gadget.feeds.kw": "feed feeds rss atom headlines news reader",
+        "weather.unit_c": "Celsius (°C)",
+        "weather.unit_f": "Fahrenheit (°F)",
+        "weather.humidity": "Humidity {pct}%",
+        "weather.next_city": "Switch City",
+        "weather.cond.sunny": "Sunny",
+        "weather.cond.partly_cloudy": "Partly Cloudy",
+        "weather.cond.cloudy": "Cloudy",
+        "weather.cond.rain": "Showers",
+        "feeds.refresh": "Refresh Headlines",
+        "feeds.empty": "No headlines available",
+        "feeds.offline_tag": "Local / Offline Feeds",
         "clock.face.0": "Modern Silver",
         "clock.face.1": "Classic Roman",
         "clock.face.2": "Aero Blue Glass",
@@ -245,6 +276,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.open_gallery": "Open Gadgets Gallery",
         "tip.close_strip": "Close Showcase Strip",
         "tip.slideshow_options": "Slide Show options",
+        "tip.toggle_unit": "Switch °C / °F",
+        "tip.refresh_feeds": "Refresh feed headlines",
         "tip.slide_prev": "Previous picture",
         "tip.slide_next": "Next picture",
         "tip.slide_pause": "Pause slide show",
@@ -357,6 +390,23 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.slideshow.name": "图片幻灯片",
         "gadget.slideshow.desc": "经典 Windows 7 立体毛玻璃相框，自动轮播图片文件夹并支持平滑淡入淡出与悬停控制。",
         "gadget.slideshow.kw": "图片 幻灯片 相框 照片 轮播 slideshow photo picture",
+        "gadget.weather.name": "天气",
+        "gadget.weather.desc": "以经典 Windows 7 毛玻璃样式查看当前温度及未来三天天气预报。",
+        "gadget.weather.kw": "天气 预报 温度 晴 雨 多云 weather forecast",
+        "gadget.feeds.name": "源标题",
+        "gadget.feeds.desc": "在桌面上实时查看 RSS 与 Atom 新闻源的最新头条标题。",
+        "gadget.feeds.kw": "源 标题 新闻 RSS Atom feeds headlines",
+        "weather.unit_c": "摄氏度 (°C)",
+        "weather.unit_f": "华氏度 (°F)",
+        "weather.humidity": "湿度 {pct}%",
+        "weather.next_city": "切换城市",
+        "weather.cond.sunny": "晴朗",
+        "weather.cond.partly_cloudy": "多云间晴",
+        "weather.cond.cloudy": "阴天",
+        "weather.cond.rain": "阵雨",
+        "feeds.refresh": "刷新标题",
+        "feeds.empty": "暂无新闻标题",
+        "feeds.offline_tag": "本地 / 离线订阅源",
         "clock.face.0": "现代银辉",
         "clock.face.1": "经典罗马",
         "clock.face.2": "Aero 琉璃蓝",
@@ -390,6 +440,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.open_gallery": "打开桌面小工具库",
         "tip.close_strip": "关闭小工具展示栏",
         "tip.slideshow_options": "幻灯片选项",
+        "tip.toggle_unit": "切换摄氏度 / 华氏度",
+        "tip.refresh_feeds": "刷新源标题",
         "tip.slide_prev": "上一张图片",
         "tip.slide_next": "下一张图片",
         "tip.slide_pause": "暂停播放",
@@ -502,6 +554,23 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.slideshow.name": "圖片投影片放映",
         "gadget.slideshow.desc": "經典 Windows 7 立體毛玻璃相框，自動輪播圖片資料夾並支援平滑淡入淡出與懸停控制。",
         "gadget.slideshow.kw": "圖片 投影片 相框 照片 輪播 slideshow photo picture",
+        "gadget.weather.name": "天氣",
+        "gadget.weather.desc": "以經典 Windows 7 毛玻璃樣式檢視目前氣溫與三天預報。",
+        "gadget.weather.kw": "天氣 預報 溫度 晴 雨 多雲 weather forecast",
+        "gadget.feeds.name": "摘要標題",
+        "gadget.feeds.desc": "直接在桌面上追蹤 RSS 與 Atom 新聞摘要的最新標題。",
+        "gadget.feeds.kw": "摘要 標題 新聞 RSS Atom feeds headlines",
+        "weather.unit_c": "攝氏 (°C)",
+        "weather.unit_f": "華氏 (°F)",
+        "weather.humidity": "濕度 {pct}%",
+        "weather.next_city": "切換城市",
+        "weather.cond.sunny": "晴朗",
+        "weather.cond.partly_cloudy": "多雲時晴",
+        "weather.cond.cloudy": "陰天",
+        "weather.cond.rain": "陣雨",
+        "feeds.refresh": "重新整理標題",
+        "feeds.empty": "目前沒有摘要標題",
+        "feeds.offline_tag": "本機 / 離線摘要",
         "clock.face.0": "現代銀輝",
         "clock.face.1": "經典羅馬",
         "clock.face.2": "Aero 琉璃藍",
@@ -535,6 +604,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.open_gallery": "開啟桌面小工具庫",
         "tip.close_strip": "關閉小工具展示欄",
         "tip.slideshow_options": "投影片放映選項",
+        "tip.toggle_unit": "切換攝氏 / 華氏",
+        "tip.refresh_feeds": "重新整理摘要標題",
         "tip.slide_prev": "上一張圖片",
         "tip.slide_next": "下一張圖片",
         "tip.slide_pause": "暫停播放",
@@ -647,6 +718,23 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.slideshow.name": "スライド ショー",
         "gadget.slideshow.desc": "写真を滑らかなフェード効果で表示するクラシックな Windows 7 Aero ガラス フォト フレームです。",
         "gadget.slideshow.kw": "スライド ショー 写真 フォト フレーム 画像 slideshow photo picture",
+        "gadget.weather.name": "天気",
+        "gadget.weather.desc": "クラシックな Windows 7 ガラス スタイルで現在の気温と 3 日間の天気予報を表示します。",
+        "gadget.weather.kw": "天気 予報 気温 晴れ 雨 曇り weather forecast",
+        "gadget.feeds.name": "フィード ヘッドライン",
+        "gadget.feeds.desc": "RSS / Atom ニュース フィードの最新見出しをデスクトップ上に表示します。",
+        "gadget.feeds.kw": "フィード ヘッドライン ニュース RSS Atom feeds",
+        "weather.unit_c": "摂氏 (°C)",
+        "weather.unit_f": "華氏 (°F)",
+        "weather.humidity": "湿度 {pct}%",
+        "weather.next_city": "都市を切り替え",
+        "weather.cond.sunny": "晴れ",
+        "weather.cond.partly_cloudy": "晴れ時々曇り",
+        "weather.cond.cloudy": "曇り",
+        "weather.cond.rain": "にわか雨",
+        "feeds.refresh": "見出しを更新",
+        "feeds.empty": "ヘッドラインがありません",
+        "feeds.offline_tag": "ローカル / オフライン フィード",
         "clock.face.0": "モダン シルバー",
         "clock.face.1": "クラシック ローマ",
         "clock.face.2": "Aero ブルー ガラス",
@@ -680,6 +768,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.open_gallery": "ガジェット ギャラリーを開く",
         "tip.close_strip": "ガジェット バーを閉じる",
         "tip.slideshow_options": "スライド ショーのオプション",
+        "tip.toggle_unit": "°C / °F 切り替え",
+        "tip.refresh_feeds": "フィード見出しを更新",
         "tip.slide_prev": "前の画像",
         "tip.slide_next": "次の画像",
         "tip.slide_pause": "スライド ショーを一時停止",
@@ -792,6 +882,23 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.slideshow.name": "슬라이드 쇼",
         "gadget.slideshow.desc": "부드러운 페이드 전환과 호버 컨트롤을 지원하는 클래식 Windows 7 에어로 글래스 액자입니다.",
         "gadget.slideshow.kw": "슬라이드 쇼 사진 액자 이미지 갤러리 slideshow photo picture",
+        "gadget.weather.name": "날씨",
+        "gadget.weather.desc": "클래식 Windows 7 글래스 스타일로 현재 기온과 3일 일기 예보를 확인합니다.",
+        "gadget.weather.kw": "날씨 예보 기온 맑음 비 흐림 weather forecast",
+        "gadget.feeds.name": "피드 헤드라인",
+        "gadget.feeds.desc": "RSS 및 Atom 뉴스 피드의 최신 헤드라인을 바탕 화면에서 바로 확인합니다.",
+        "gadget.feeds.kw": "피드 헤드라인 뉴스 RSS Atom feeds",
+        "weather.unit_c": "섭씨 (°C)",
+        "weather.unit_f": "화씨 (°F)",
+        "weather.humidity": "습도 {pct}%",
+        "weather.next_city": "도시 전환",
+        "weather.cond.sunny": "맑음",
+        "weather.cond.partly_cloudy": "구름 조금",
+        "weather.cond.cloudy": "흐림",
+        "weather.cond.rain": "소나기",
+        "feeds.refresh": "헤드라인 새로 고침",
+        "feeds.empty": "표시할 헤드라인이 없습니다",
+        "feeds.offline_tag": "로컬 / 오프라인 피드",
         "clock.face.0": "모던 실버",
         "clock.face.1": "클래식 로마",
         "clock.face.2": "Aero 블루 글래스",
@@ -825,6 +932,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.open_gallery": "가젯 갤러리 열기",
         "tip.close_strip": "가젯 스트립 닫기",
         "tip.slideshow_options": "슬라이드 쇼 옵션",
+        "tip.toggle_unit": "°C / °F 전환",
+        "tip.refresh_feeds": "피드 헤드라인 새로 고침",
         "tip.slide_prev": "이전 사진",
         "tip.slide_next": "다음 사진",
         "tip.slide_pause": "슬라이드 쇼 일시 중지",
@@ -4979,30 +5088,15 @@ class SlideShowOptionsDialog(Aero7DialogWindow):
         self._update_folder_status()
 
     def _on_browse_clicked(self, *_args) -> None:
-        fd = Gtk.FileDialog()
-        fd.set_title(self.i18n.t("slideshow.opt_browse_title"))
-        fd.set_modal(True)
         cur = resolve_slideshow_dir(self.folder_entry.get_text().strip())
-        try:
-            if cur.is_dir():
-                fd.set_initial_folder(Gio.File.new_for_path(str(cur)))
-        except Exception:
-            pass
-
-        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gfile = dialog.select_folder_finish(res)
-                if gfile is not None:
-                    chosen = gfile.get_path()
-                    if chosen:
-                        self.folder_entry.set_text(chosen)
-            except Exception:
-                pass
-
-        try:
-            fd.select_folder(self, None, _on_done)
-        except Exception:
-            pass
+        init_dir = cur if cur.is_dir() else Path.home()
+        select_folder_dialog(
+            self,
+            title=self.i18n.t("slideshow.opt_browse_title"),
+            initial_dir=init_dir,
+            on_select=lambda chosen: self.folder_entry.set_text(chosen) if chosen else None,
+            i18n=self.i18n,
+        )
 
     def _on_ok_clicked(self) -> None:
         folder = self.folder_entry.get_text().strip() or default_pictures_dir()
@@ -5540,6 +5634,443 @@ class SlideShowGadget(Gtk.Box):
 
 
 # ---------------------------------------------------------------------------
+# Authentic 125% DPI sidebar.exe Chrome Sprite & Skin Loader + Weather / Feeds
+# ---------------------------------------------------------------------------
+
+_GADGET_CHROME_CACHE: dict[str, cairo.ImageSurface | None] = {}
+
+
+def find_gadget_chrome_asset(filename: str) -> Path | None:
+    """Locate optional BYOA `sidebar.exe` hover-toolbar PNG sprite (`assets/gadget-*.png`)."""
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parent / "assets" / filename,
+        Path.home() / ".local" / "share" / "aero7-apps" / "gadgets" / "assets" / filename,
+    ]
+    for up in (2, 3):
+        if len(here.parents) > up:
+            candidates.append(here.parents[up] / "local-assets" / "ui" / "gadgets" / filename)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _load_gadget_chrome_surface(filename: str) -> cairo.ImageSurface | None:
+    if filename in _GADGET_CHROME_CACHE:
+        return _GADGET_CHROME_CACHE[filename]
+    p = find_gadget_chrome_asset(filename)
+    surf: cairo.ImageSurface | None = None
+    if p is not None:
+        try:
+            surf = cairo.ImageSurface.create_from_png(str(p))
+        except Exception:
+            surf = None
+    _GADGET_CHROME_CACHE[filename] = surf
+    return surf
+
+
+def discover_gadget_skins() -> list[Path]:
+    """Discover optional local `.Gadget` skin packs under `assets/skins/` (empty when absent)."""
+    here = Path(__file__).resolve()
+    dirs = [
+        here.parent / "assets" / "skins",
+        Path.home() / ".local" / "share" / "aero7-apps" / "gadgets" / "assets" / "skins",
+    ]
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for item in sorted(d.glob("*.Gadget")):
+                res = item.resolve()
+                if res not in seen:
+                    seen.add(res)
+                    found.append(res)
+        except OSError:
+            continue
+    return found
+
+
+def _attach_sidebar_chrome_button(btn: Gtk.Button, prefix: str, size: int = 18) -> bool:
+    """Mount authentic 3-state `sidebar.exe` PNG chrome (`{prefix}-normal/hover/pressed.png`)."""
+    normal = _load_gadget_chrome_surface(f"{prefix}-normal.png")
+    if normal is None:
+        return False
+    hover = _load_gadget_chrome_surface(f"{prefix}-hover.png") or normal
+    pressed = _load_gadget_chrome_surface(f"{prefix}-pressed.png") or hover
+
+    btn.add_css_class("aero7-pill-sprite")
+    area = Gtk.DrawingArea()
+    area.set_content_width(size)
+    area.set_content_height(size)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        flags = btn.get_state_flags()
+        if flags & Gtk.StateFlags.ACTIVE:
+            surf = pressed
+        elif flags & Gtk.StateFlags.PRELIGHT:
+            surf = hover
+        else:
+            surf = normal
+        sw, sh = float(surf.get_width()), float(surf.get_height())
+        if sw <= 0 or sh <= 0 or w <= 0 or h <= 0:
+            return
+        sc = min(float(w) / sw, float(h) / sh)
+        dw, dh = sw * sc, sh * sc
+        cr.save()
+        cr.translate((float(w) - dw) * 0.5, (float(h) - dh) * 0.5)
+        cr.scale(sc, sc)
+        cr.set_source_surface(surf, 0.0, 0.0)
+        if hasattr(cairo, "FILTER_BEST"):
+            cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+
+    area.set_draw_func(_draw)
+    btn.set_child(area)
+    btn.connect("state-flags-changed", lambda *_a: area.queue_draw())
+    return True
+
+
+def _draw_weather_glyph(cr: cairo.Context, cx: float, cy: float, r: float, condition: str) -> None:
+    """Crisp clean-room Win7 sun/cloud/rain vector glyph."""
+    if condition in ("sunny", "partly_cloudy"):
+        cr.save()
+        grad = cairo.RadialGradient(cx - r * 0.15, cy - r * 0.15, r * 0.1, cx, cy, r * 0.8)
+        grad.add_color_stop_rgba(0.0, 1.0, 0.96, 0.55, 1.0)
+        grad.add_color_stop_rgba(0.7, 1.0, 0.78, 0.14, 1.0)
+        grad.add_color_stop_rgba(1.0, 0.96, 0.56, 0.04, 0.95)
+        cr.set_source(grad)
+        cr.arc(cx - (r * 0.2 if condition == "partly_cloudy" else 0.0), cy - r * 0.08, r * 0.52, 0, math.tau)
+        cr.fill()
+        cr.restore()
+    if condition in ("partly_cloudy", "cloudy", "rain"):
+        cr.save()
+        oy = cy + r * 0.14
+        cr.set_source_rgba(0.95, 0.98, 1.0, 0.96)
+        cr.arc(cx - r * 0.28, oy + r * 0.08, r * 0.30, 0, math.tau)
+        cr.arc(cx + r * 0.04, oy - r * 0.06, r * 0.36, 0, math.tau)
+        cr.arc(cx + r * 0.34, oy + r * 0.10, r * 0.26, 0, math.tau)
+        cr.rectangle(cx - r * 0.30, oy + r * 0.08, r * 0.66, r * 0.30)
+        cr.fill()
+        if condition == "rain":
+            cr.set_source_rgba(0.45, 0.80, 1.0, 0.92)
+            cr.set_line_width(1.6)
+            for dx in (-0.28, 0.0, 0.28):
+                cr.move_to(cx + r * dx, oy + r * 0.44)
+                cr.line_to(cx + r * (dx - 0.10), oy + r * 0.68)
+            cr.stroke()
+        cr.restore()
+
+
+def draw_weather_artwork(
+    cr: cairo.Context,
+    w: int,
+    h: int,
+    *,
+    forecast: dict[str, Any] | None = None,
+    unit: str = "C",
+    i18n: BaseI18n | None = None,
+) -> None:
+    """Render authentic Windows 7 sky-glass Weather gadget card."""
+    data = forecast or DEFAULT_WEATHER_FORECAST
+    wf, hf = float(max(1, w)), float(max(1, h))
+    cr.save()
+    _rounded_rect(cr, 1.5, 1.5, wf - 3.0, hf - 3.0, 9.0)
+    bg = cairo.LinearGradient(0.0, 0.0, 0.0, hf)
+    cond = str(data.get("condition", "partly_cloudy"))
+    if cond == "rain":
+        bg.add_color_stop_rgba(0.0, 0.20, 0.34, 0.50, 0.94)
+        bg.add_color_stop_rgba(1.0, 0.10, 0.18, 0.30, 0.96)
+    elif cond == "cloudy":
+        bg.add_color_stop_rgba(0.0, 0.32, 0.48, 0.64, 0.94)
+        bg.add_color_stop_rgba(1.0, 0.16, 0.28, 0.44, 0.96)
+    else:
+        bg.add_color_stop_rgba(0.0, 0.18, 0.54, 0.88, 0.94)
+        bg.add_color_stop_rgba(0.55, 0.11, 0.36, 0.68, 0.95)
+        bg.add_color_stop_rgba(1.0, 0.07, 0.22, 0.46, 0.96)
+    cr.set_source(bg)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.84, 0.94, 1.0, 0.62)
+    cr.set_line_width(1.2)
+    cr.stroke()
+
+    # Gloss highlight band
+    _rounded_rect(cr, 3.0, 3.0, wf - 6.0, hf * 0.44, 7.0)
+    gl = cairo.LinearGradient(0.0, 3.0, 0.0, hf * 0.47)
+    gl.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.34)
+    gl.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.02)
+    cr.set_source(gl)
+    cr.fill()
+
+    icon_r = min(wf, hf) * 0.20
+    _draw_weather_glyph(cr, wf * 0.74, hf * 0.34, icon_r, cond)
+
+    temp_txt = format_weather_temp(float(data.get("temp_c", 21)), unit=unit)
+    city_txt = str(data.get("city", "Redmond, WA"))
+    cond_key = f"weather.cond.{cond}"
+    cond_txt = i18n.t(cond_key) if i18n is not None else cond.replace("_", " ").title()
+
+    lay = PangoCairo.create_layout(cr)
+    lay.set_font_description(Pango.FontDescription.from_string(f"Segoe UI Bold {max(12, int(hf * 0.20))}"))
+    lay.set_text(temp_txt, -1)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
+    cr.move_to(wf * 0.08, hf * 0.14)
+    PangoCairo.show_layout(cr, lay)
+
+    lay.set_font_description(Pango.FontDescription.from_string(f"Segoe UI Semibold {max(7, int(hf * 0.085))}"))
+    lay.set_text(city_txt, -1)
+    cr.set_source_rgba(0.92, 0.97, 1.0, 0.94)
+    cr.move_to(wf * 0.08, hf * 0.56)
+    PangoCairo.show_layout(cr, lay)
+
+    if hf >= 92.0:
+        hi = format_weather_temp(float(data.get("high_c", 24)), unit=unit)
+        lo = format_weather_temp(float(data.get("low_c", 14)), unit=unit)
+        lay.set_font_description(Pango.FontDescription.from_string(f"Segoe UI {max(7, int(hf * 0.075))}"))
+        lay.set_text(f"{cond_txt}  {hi} / {lo}", -1)
+        cr.set_source_rgba(0.82, 0.92, 1.0, 0.88)
+        cr.move_to(wf * 0.08, hf * 0.74)
+        PangoCairo.show_layout(cr, lay)
+    cr.restore()
+
+
+class WeatherGadget(Gtk.Box):
+    """Windows 7 Aero Glass Weather Gadget (offline-safe 3-city / °C-°F forecast)."""
+
+    GADGET_ID = "weather"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        width: int = 166,
+        height: int = 124,
+        unit: str = "C",
+        preset_index: int = 0,
+        interactive: bool = True,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add_css_class("aero7-weather-gadget")
+        self.i18n = i18n
+        self.unit: str = "F" if str(unit).upper() == "F" else "C"
+        self.preset_index: int = int(preset_index) % len(DEFAULT_WEATHER_PRESETS)
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._active_menu: Win32MenuPopover | None = None
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_content_width(width)
+        self.area.set_content_height(height)
+        self.area.set_draw_func(self._on_draw)
+        self.append(self.area)
+
+        if interactive:
+            rclick = Gtk.GestureClick(button=3)
+            rclick.connect("pressed", self._on_right_click)
+            self.add_controller(rclick)
+
+    def current_forecast(self) -> dict[str, Any]:
+        return dict(DEFAULT_WEATHER_PRESETS[self.preset_index])
+
+    def cycle_style(self) -> None:
+        self.unit = "F" if self.unit == "C" else "C"
+        self.area.queue_draw()
+
+    def cycle_city(self) -> None:
+        self.preset_index = (self.preset_index + 1) % len(DEFAULT_WEATHER_PRESETS)
+        self.area.queue_draw()
+
+    def refresh_i18n(self) -> None:
+        self.area.queue_draw()
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_weather_artwork(cr, w, h, forecast=self.current_forecast(), unit=self.unit, i18n=self.i18n)
+
+    def _on_right_click(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        if self._active_menu is not None:
+            try:
+                self._active_menu.popdown()
+                if self._active_menu.get_parent() is not None:
+                    self._active_menu.unparent()
+            except Exception:
+                pass
+        pop = Win32MenuPopover(self, min_width=190)
+        t = self.i18n.t
+        pop.add_item(t("weather.unit_c"), lambda: self._set_unit("C"), checked=(self.unit == "C"), radio=True)
+        pop.add_item(t("weather.unit_f"), lambda: self._set_unit("F"), checked=(self.unit == "F"), radio=True)
+        pop.add_item(t("weather.next_city"), self.cycle_city)
+        _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
+        self._active_menu = pop
+        pop.popup_at(x, y)
+
+    def _set_unit(self, unit: str) -> None:
+        self.unit = "F" if unit == "F" else "C"
+        self.area.queue_draw()
+
+
+def draw_feeds_artwork(cr: cairo.Context, w: int, h: int) -> None:
+    """Render compact Windows 7 orange-RSS Feed Headlines icon/preview tile."""
+    wf, hf = float(max(1, w)), float(max(1, h))
+    cr.save()
+    _rounded_rect(cr, 2.0, 2.0, wf - 4.0, hf - 4.0, 7.0)
+    bg = cairo.LinearGradient(0.0, 0.0, 0.0, hf)
+    bg.add_color_stop_rgba(0.0, 0.96, 0.98, 1.0, 0.96)
+    bg.add_color_stop_rgba(1.0, 0.86, 0.91, 0.96, 0.96)
+    cr.set_source(bg)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.45, 0.58, 0.72, 0.85)
+    cr.set_line_width(1.2)
+    cr.stroke()
+
+    # Orange Win7 RSS header bar
+    _rounded_rect(cr, 3.0, 3.0, wf - 6.0, hf * 0.30, 5.0)
+    hdr = cairo.LinearGradient(0.0, 3.0, 0.0, hf * 0.33)
+    hdr.add_color_stop_rgba(0.0, 0.99, 0.62, 0.16, 1.0)
+    hdr.add_color_stop_rgba(1.0, 0.86, 0.38, 0.04, 1.0)
+    cr.set_source(hdr)
+    cr.fill()
+
+    # RSS dot + arcs
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+    rx, ry = wf * 0.16, hf * 0.23
+    cr.arc(rx, ry, max(1.8, hf * 0.03), 0, math.tau)
+    cr.fill()
+    cr.set_line_width(max(1.2, hf * 0.024))
+    cr.arc(rx, ry, hf * 0.08, -math.pi * 0.5, 0.0)
+    cr.stroke()
+    cr.arc(rx, ry, hf * 0.14, -math.pi * 0.5, 0.0)
+    cr.stroke()
+
+    # Miniature headline lines
+    cr.set_source_rgba(0.18, 0.32, 0.50, 0.72)
+    for idx in range(3):
+        yy = hf * (0.46 + idx * 0.17)
+        cr.rectangle(wf * 0.12, yy, wf * (0.74 if idx != 2 else 0.54), max(2.2, hf * 0.055))
+    cr.fill()
+    cr.restore()
+
+
+class FeedHeadlinesGadget(Gtk.Box):
+    """Windows 7 Feed Headlines gadget (pure stdlib RSS/Atom XML parser + offline defaults)."""
+
+    GADGET_ID = "feeds"
+    DEFAULT_FEED_PATH = Path.home() / ".config" / "aero7-feeds.xml"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        feed_path: Path | None = None,
+        width: int = 196,
+        height: int = 172,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add_css_class("aero7-feeds-gadget")
+        self.set_size_request(width, height)
+        self.i18n = i18n
+        self.feed_path = feed_path if feed_path is not None else self.DEFAULT_FEED_PATH
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._active_menu: Win32MenuPopover | None = None
+        self.items: list[dict[str, str]] = []
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("aero7-feeds-header")
+        rss_dot = Gtk.Label(label="◉")
+        rss_dot.add_css_class("aero7-feeds-badge")
+        header.append(rss_dot)
+        self.lbl_title = Gtk.Label(label=i18n.t("gadget.feeds.name"), xalign=0.0)
+        self.lbl_title.add_css_class("aero7-feeds-title")
+        self.lbl_title.set_hexpand(True)
+        header.append(self.lbl_title)
+        self.append(header)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.list_box.add_css_class("aero7-feeds-list")
+        scroll.set_child(self.list_box)
+        self.append(scroll)
+
+        rclick = Gtk.GestureClick(button=3)
+        rclick.connect("pressed", self._on_right_click)
+        self.add_controller(rclick)
+
+        self.reload_feeds()
+
+    def reload_feeds(self) -> None:
+        loaded: list[dict[str, str]] = []
+        try:
+            if self.feed_path.is_file():
+                loaded = parse_rss_feed_xml(self.feed_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            loaded = []
+        self.items = loaded if loaded else [dict(x) for x in DEFAULT_FEED_HEADLINES]
+        self._render_items()
+
+    def cycle_style(self) -> None:
+        self.reload_feeds()
+
+    def refresh_i18n(self) -> None:
+        self.lbl_title.set_text(self.i18n.t("gadget.feeds.name"))
+        self._render_items()
+
+    def _render_items(self) -> None:
+        child = self.list_box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.list_box.remove(child)
+            child = nxt
+        if not self.items:
+            empty = Gtk.Label(label=self.i18n.t("feeds.empty"), xalign=0.0)
+            empty.add_css_class("aero7-feeds-sub")
+            self.list_box.append(empty)
+            return
+        for entry in self.items[:6]:
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            row.add_css_class("aero7-feeds-row")
+            tlbl = Gtk.Label(label=entry.get("title", ""), xalign=0.0)
+            tlbl.add_css_class("aero7-feeds-item-title")
+            tlbl.set_wrap(True)
+            tlbl.set_max_width_chars(24)
+            row.append(tlbl)
+            meta = " · ".join(p for p in (entry.get("source", ""), entry.get("published", "")) if p)
+            if meta:
+                mlbl = Gtk.Label(label=meta, xalign=0.0)
+                mlbl.add_css_class("aero7-feeds-sub")
+                mlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                row.append(mlbl)
+            self.list_box.append(row)
+
+    def _on_right_click(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        if self._active_menu is not None:
+            try:
+                self._active_menu.popdown()
+                if self._active_menu.get_parent() is not None:
+                    self._active_menu.unparent()
+            except Exception:
+                pass
+        pop = Win32MenuPopover(self, min_width=190)
+        pop.add_item(self.i18n.t("feeds.refresh"), self.reload_feeds)
+        _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
+        self._active_menu = pop
+        pop.popup_at(x, y)
+
+
+# ---------------------------------------------------------------------------
 # Hover Side Mini-Toolbar Pill Wrapper & Frameless Floating Gadget Window
 # ---------------------------------------------------------------------------
 
@@ -5588,6 +6119,7 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_close = Gtk.Button(label="×")
             self.btn_close.add_css_class("aero7-pill-btn")
             self.btn_close.add_css_class("close")
+            _attach_sidebar_chrome_button(self.btn_close, "gadget-close", 18)
             self.btn_close.connect("clicked", lambda _b: on_close())
             self.pill.append(self.btn_close)
 
@@ -5595,6 +6127,8 @@ class GadgetHoverContainer(Gtk.Box):
         if on_cycle_style is not None:
             self.btn_style = Gtk.Button(label="⚙")
             self.btn_style.add_css_class("aero7-pill-btn")
+            style_prefix = "gadget-size" if gadget_kind == "calendar" else "gadget-options"
+            _attach_sidebar_chrome_button(self.btn_style, style_prefix, 18)
             self.btn_style.connect("clicked", lambda _b: on_cycle_style())
             self.pill.append(self.btn_style)
 
@@ -5605,21 +6139,45 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_add.connect("clicked", lambda _b: on_new_note())
             self.pill.append(self.btn_add)
 
-        # Authentic Windows 7 8-dot draggable grip handle at bottom of hover pill
+        # Authentic Windows 7 8-dot draggable grip handle (sidebar.exe gadget-drag.png or fallback)
         self.drag_grip: Gtk.WindowHandle | None = None
         if show_close:
             grip_sep = Gtk.Box()
             grip_sep.add_css_class("aero7-pill-sep")
             self.pill.append(grip_sep)
 
-            grip_lbl = Gtk.Label(label="⋮⋮")
-            grip_lbl.add_css_class("aero7-pill-grip-dots")
-            grip_lbl.set_halign(Gtk.Align.CENTER)
-            grip_lbl.set_valign(Gtk.Align.CENTER)
+            drag_surf = _load_gadget_chrome_surface("gadget-drag.png")
+            if drag_surf is not None:
+                grip_child: Gtk.Widget = Gtk.DrawingArea()
+                grip_child.set_content_width(18)
+                grip_child.set_content_height(18)
+                grip_child.set_halign(Gtk.Align.CENTER)
+                grip_child.set_valign(Gtk.Align.CENTER)
+
+                def _draw_drag(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int, s: cairo.ImageSurface = drag_surf) -> None:
+                    sw, sh = float(s.get_width()), float(s.get_height())
+                    if sw > 0 and sh > 0 and w > 0 and h > 0:
+                        sc = min(float(w) / sw, float(h) / sh)
+                        cr.save()
+                        cr.translate((float(w) - sw * sc) * 0.5, (float(h) - sh * sc) * 0.5)
+                        cr.scale(sc, sc)
+                        cr.set_source_surface(s, 0.0, 0.0)
+                        if hasattr(cairo, "FILTER_BEST"):
+                            cr.get_source().set_filter(cairo.FILTER_BEST)
+                        cr.paint()
+                        cr.restore()
+
+                grip_child.set_draw_func(_draw_drag)
+            else:
+                grip_lbl = Gtk.Label(label="⋮⋮")
+                grip_lbl.add_css_class("aero7-pill-grip-dots")
+                grip_lbl.set_halign(Gtk.Align.CENTER)
+                grip_lbl.set_valign(Gtk.Align.CENTER)
+                grip_child = grip_lbl
 
             grip_handle = Gtk.WindowHandle()
             grip_handle.add_css_class("aero7-pill-grip")
-            grip_handle.set_child(grip_lbl)
+            grip_handle.set_child(grip_child)
             self.drag_grip = grip_handle
             self.pill.append(grip_handle)
 
@@ -5665,6 +6223,8 @@ class GadgetHoverContainer(Gtk.Box):
                 "calendar": "tip.toggle_cal",
                 "notes": "tip.cycle_color",
                 "slideshow": "tip.slideshow_options",
+                "weather": "tip.toggle_unit",
+                "feeds": "tip.refresh_feeds",
             }.get(self.gadget_kind, "tip.cycle_style")
             self.btn_style.set_tooltip_text(self.i18n.t(tip_key))
         if self.btn_add is not None:
@@ -5702,6 +6262,8 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         on_always_on_top_changed: Callable[[str, bool], None] | None = None,
         on_position_changed: Callable[[str, int, int], None] | None = None,
         on_closed: Callable[[str], None] | None = None,
+        get_siblings_cb: Callable[[str], list[tuple[int, int, int, int]]] | None = None,
+        get_work_rect_cb: Callable[[], tuple[int, int, int, int]] | None = None,
     ) -> None:
         ensure_aero7_css(GADGETS_CSS_PATH)
         super().__init__(application=app)
@@ -5716,6 +6278,8 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self._on_always_on_top_changed = on_always_on_top_changed
         self._on_position_changed = on_position_changed
         self._on_closed = on_closed
+        self._get_siblings_cb = get_siblings_cb
+        self._get_work_rect_cb = get_work_rect_cb
         self._spawn_pos_timer_id: int = 0
         self._geom_sync_timer_id: int = 0
         self._spawn_applied: bool = False
@@ -5727,6 +6291,21 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self.set_resizable(False)
         self.add_css_class("aero7-gadget-float")
         self.set_opacity(self.opacity_value)
+
+        # P0 aero7-dwm integration: attach AeroDwmWindowController directly to FloatingGadgetWindow
+        dwm_flags = build_window_flags(
+            always_on_top=self.always_on_top,
+            skip_taskbar=True,
+            disable_peek=True,
+        )
+        self._dwm_controller: AeroDwmWindowController | None = AeroDwmWindowController(
+            self,
+            extended_margins=None,
+            blur_behind=True,
+            window_flags=dwm_flags,
+            corner_radius=-1,
+            apply_native_glass_css=True,
+        )
 
         self.host = GadgetHoverContainer(
             gadget,
@@ -5783,6 +6362,8 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
 
     def set_always_on_top(self, above: bool, *, persist: bool = True) -> None:
         self.always_on_top = bool(above)
+        if getattr(self, "_dwm_controller", None) is not None:
+            self._dwm_controller.set_window_flags(always_on_top=self.always_on_top)
         shell_bridge_set_window_above(
             self.shell_window_id(),
             self.always_on_top,
@@ -5795,12 +6376,19 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self.set_always_on_top(not self.always_on_top, persist=True)
 
     def sync_position_from_shell(self) -> None:
-        """Query live Wayland coordinates from org.aero7.ShellBridge and persist them."""
+        """Query live Wayland coordinates, apply magnetic screen/sibling snap, and persist."""
 
-        def _on_geom(x: int, y: int, _w: int, _h: int) -> None:
-            self.saved_position = (x, y)
+        def _on_geom(x: int, y: int, w: int, h: int) -> None:
+            gw = max(1, int(w) if w > 0 else (self.get_width() or 160))
+            gh = max(1, int(h) if h > 0 else (self.get_height() or 160))
+            work_rect = self._get_work_rect_cb() if self._get_work_rect_cb is not None else (0, 0, 2560, 1390)
+            siblings = self._get_siblings_cb(self.instance_key) if self._get_siblings_cb is not None else []
+            sx, sy = snap_gadget_position(x, y, gw, gh, work_rect, siblings, threshold=14)
+            if (sx, sy) != (x, y):
+                shell_bridge_move_window(self.shell_window_id(), sx, sy, dbus_conn=self._get_dbus_conn())
+            self.saved_position = (sx, sy)
             if self._on_position_changed:
-                self._on_position_changed(self.instance_key, x, y)
+                self._on_position_changed(self.instance_key, sx, sy)
 
         shell_bridge_get_window_geometry(
             self.shell_window_id(),

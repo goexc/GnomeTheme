@@ -19,6 +19,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_file_dialog import open_file_dialog  # noqa: E402
 from common.aero7_window import BaseI18n  # noqa: E402
 from .. import ensure_controlpanel_css  # noqa: E402
 from ..dialogs.fontview_dialog import (  # noqa: E402
@@ -398,36 +399,26 @@ def rebuild_change_picture_page(
     col.append(browse_row)
 
     def _on_browse_more(_btn: Gtk.Button) -> None:
-        fd = Gtk.FileDialog()
-        fd.set_title(t("usr.av.dlg_title"))
-        fd.set_modal(True)
-        try:
-            filters = Gio.ListStore.new(Gtk.FileFilter)
-            f_img = Gtk.FileFilter()
-            f_img.set_name(t("usr.av.filter_images"))
-            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.svg", "*.PNG", "*.JPG", "*.JPEG"):
-                f_img.add_pattern(pat)
-            filters.append(f_img)
-            fd.set_filters(filters)
-            fd.set_default_filter(f_img)
-            pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-            if pics and _safe_is_dir(Path(pics)):
-                fd.set_initial_folder(Gio.File.new_for_path(pics))
-        except Exception:
-            pass
+        pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        init_dir = pics if (pics and _safe_is_dir(Path(pics))) else None
 
-        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.open_finish(res)
-            except (GLib.Error, Exception):
+        def _done(chosen_path: str | None) -> None:
+            if not chosen_path:
                 return
-            if gf is None or not gf.get_path():
-                return
-            chosen = Path(gf.get_path())
+            chosen = Path(chosen_path)
             if _safe_is_file(chosen):
                 _select_candidate(chosen, from_grid=False)
 
-        fd.open(win, None, _done)
+        open_file_dialog(
+            win,
+            title=t("usr.av.dlg_title"),
+            initial_dir=init_dir,
+            filters=[
+                (t("usr.av.filter_images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.svg"]),
+            ],
+            callback=_done,
+            i18n=win.i18n,
+        )
 
     btn_browse_more.connect("clicked", _on_browse_more)
 
@@ -503,25 +494,7 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
         win._font_cache = None
 
     def _on_install_font_clicked(*_args: Any) -> None:
-        dlg = Gtk.FileDialog()
-        dlg.set_title(ft("fnt.dialog_title"))
-        flt = Gtk.FileFilter()
-        flt.set_name(ft("fnt.filter_fonts"))
-        for pat in ("*.ttf", "*.TTF", "*.otf", "*.OTF", "*.ttc", "*.TTC"):
-            flt.add_pattern(pat)
-        store = Gio.ListStore.new(Gtk.FileFilter)
-        store.append(flt)
-        dlg.set_filters(store)
-        dlg.set_default_filter(flt)
-
-        def _on_chosen(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gfile = dialog.open_finish(res)
-            except Exception:
-                return
-            if gfile is None:
-                return
-            fpath = gfile.get_path()
+        def _on_chosen(fpath: str | None) -> None:
             if not fpath:
                 return
             src_p = Path(fpath)
@@ -542,7 +515,15 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
 
             run_fc_cache_async(_after_cache)
 
-        dlg.open(win if isinstance(win, Gtk.Window) else None, None, _on_chosen)
+        open_file_dialog(
+            win if isinstance(win, Gtk.Window) else None,
+            title=ft("fnt.dialog_title"),
+            filters=[
+                (ft("fnt.filter_fonts"), ["*.ttf", "*.otf", "*.ttc"]),
+            ],
+            callback=_on_chosen,
+            i18n=win.i18n,
+        )
 
     shell, pane = win._make_subpage_shell(
         "fonts",

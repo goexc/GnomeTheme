@@ -87,6 +87,12 @@ class FolderOptionsState:
     single_click_open: bool = False
     show_file_icon_on_thumb: bool = True
     open_in_new_window: bool = False
+    search_filenames_only: bool = True
+    search_include_subfolders: bool = True
+    search_partial_matches: bool = True
+    search_use_natural_language: bool = False
+    search_include_system_dirs: bool = False
+    search_include_compressed: bool = False
 
 
 def default_folder_options() -> FolderOptionsState:
@@ -102,6 +108,12 @@ def default_folder_options() -> FolderOptionsState:
         single_click_open=False,
         show_file_icon_on_thumb=True,
         open_in_new_window=False,
+        search_filenames_only=True,
+        search_include_subfolders=True,
+        search_partial_matches=True,
+        search_use_natural_language=False,
+        search_include_system_dirs=False,
+        search_include_compressed=False,
     )
 
 
@@ -156,6 +168,17 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "cmd.show_details": "Details pane",
         "fopt.tab_general": "General",
         "fopt.tab_view": "View",
+        "fopt.tab_search": "Search",
+        "fopt.search_what_group": "What to search",
+        "fopt.search_filenames_only": "Search file names only in non-indexed locations",
+        "fopt.search_always_contents": "Always search file names and contents (might take several minutes)",
+        "fopt.search_how_group": "How to search",
+        "fopt.search_subfolders": "Include subfolders when typing in the Search Box",
+        "fopt.search_partial": "Find partial matches",
+        "fopt.search_natural": "Use natural language search",
+        "fopt.search_nonindexed_group": "When searching non-indexed locations",
+        "fopt.search_system_dirs": "Include system directories",
+        "fopt.search_compressed": "Include compressed files (ZIP, TAR...)",
         "fopt.browse_group": "Browse folders",
         "fopt.browse_same_window": "Open each folder in the same window",
         "fopt.browse_new_window": "Open each folder in its own window",
@@ -188,6 +211,17 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "cmd.show_details": "详细信息窗格",
         "fopt.tab_general": "常规",
         "fopt.tab_view": "查看",
+        "fopt.tab_search": "搜索",
+        "fopt.search_what_group": "搜索内容",
+        "fopt.search_filenames_only": "在非索引位置中仅搜索文件名",
+        "fopt.search_always_contents": "始终搜索文件名和内容(这可能需要几分钟)",
+        "fopt.search_how_group": "搜索方式",
+        "fopt.search_subfolders": "在搜索框中键入内容时包含子文件夹",
+        "fopt.search_partial": "查找部分匹配项",
+        "fopt.search_natural": "使用自然语言搜索",
+        "fopt.search_nonindexed_group": "搜索非索引位置时",
+        "fopt.search_system_dirs": "包括系统目录",
+        "fopt.search_compressed": "包括压缩文件 (ZIP、TAR...)",
         "fopt.browse_group": "浏览文件夹",
         "fopt.browse_same_window": "在同一窗口中打开每个文件夹(M)",
         "fopt.browse_new_window": "在不同的窗口中打开每个文件夹(W)",
@@ -220,6 +254,17 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "cmd.show_details": "詳細資料窗格",
         "fopt.tab_general": "一般",
         "fopt.tab_view": "檢視",
+        "fopt.tab_search": "搜尋",
+        "fopt.search_what_group": "搜尋內容",
+        "fopt.search_filenames_only": "在非索引位置中僅搜尋檔案名稱",
+        "fopt.search_always_contents": "永遠搜尋檔案名稱和內容 (可能需要幾分鐘)",
+        "fopt.search_how_group": "搜尋方式",
+        "fopt.search_subfolders": "在搜尋方塊中輸入時包含子資料夾",
+        "fopt.search_partial": "尋找部分相符項目",
+        "fopt.search_natural": "使用自然語言搜尋",
+        "fopt.search_nonindexed_group": "搜尋非索引位置時",
+        "fopt.search_system_dirs": "包含系統目錄",
+        "fopt.search_compressed": "包含壓縮檔案 (ZIP、TAR...)",
         "fopt.browse_group": "瀏覽資料夾",
         "fopt.browse_same_window": "在同一個視窗開啟每一個資料夾(M)",
         "fopt.browse_new_window": "在個別的視窗開啟每一個資料夾(W)",
@@ -252,6 +297,17 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "cmd.show_details": "詳細ウィンドウ",
         "fopt.tab_general": "全般",
         "fopt.tab_view": "表示",
+        "fopt.tab_search": "検索",
+        "fopt.search_what_group": "検索対象",
+        "fopt.search_filenames_only": "インデックスのない場所ではファイル名のみを検索する",
+        "fopt.search_always_contents": "ファイル名と内容を常に検索する (数分かかる場合があります)",
+        "fopt.search_how_group": "検索方法",
+        "fopt.search_subfolders": "検索ボックスに入力するときにサブフォルダーを含める",
+        "fopt.search_partial": "部分一致を検索する",
+        "fopt.search_natural": "自然言語検索を使用する",
+        "fopt.search_nonindexed_group": "インデックスのない場所を検索するとき",
+        "fopt.search_system_dirs": "システム ディレクトリを含める",
+        "fopt.search_compressed": "圧縮ファイル (ZIP、TAR...) を含める",
         "fopt.browse_group": "フォルダーの参照",
         "fopt.browse_same_window": "同じウィンドウで開く(M)",
         "fopt.browse_new_window": "フォルダーを開くたびに新しいウィンドウを作る(W)",
@@ -284,6 +340,17 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "cmd.show_details": "세부 정보 창",
         "fopt.tab_general": "일반",
         "fopt.tab_view": "보기",
+        "fopt.tab_search": "검색",
+        "fopt.search_what_group": "검색 대상",
+        "fopt.search_filenames_only": "인덱싱되지 않은 위치에서 파일 이름만 검색",
+        "fopt.search_always_contents": "항상 파일 이름 및 내용 검색(몇 분 정도 걸릴 수 있음)",
+        "fopt.search_how_group": "검색 방법",
+        "fopt.search_subfolders": "검색 상자에 입력할 때 하위 폴더 포함",
+        "fopt.search_partial": "부분 일치 찾기",
+        "fopt.search_natural": "자연어 검색 사용",
+        "fopt.search_nonindexed_group": "인덱싱되지 않은 위치를 검색할 때",
+        "fopt.search_system_dirs": "시스템 디렉터리 포함",
+        "fopt.search_compressed": "압축 파일(ZIP, TAR...) 포함",
         "fopt.browse_group": "폴더 찾아보기",
         "fopt.browse_same_window": "같은 창에서 모든 폴더 열기(M)",
         "fopt.browse_new_window": "각각의 폴더를 별도의 창에서 열기(W)",
@@ -372,10 +439,15 @@ if _HAS_GTK:
             state: FolderOptionsState,
             i18n: Any,
             on_apply: Callable[[FolderOptionsState], None],
+            *,
+            on_apply_to_folders: Callable[[], None] | None = None,
+            on_reset_folders: Callable[[], None] | None = None,
         ) -> None:
             _ensure_fopt_css()
             self.i18n = i18n
             self._on_apply_cb = on_apply
+            self._on_apply_to_folders_cb = on_apply_to_folders
+            self._on_reset_folders_cb = on_reset_folders
             self._applied_state = clone_folder_options(state)
             self._staged_state = clone_folder_options(state)
             self._syncing_controls = False
@@ -414,10 +486,13 @@ if _HAS_GTK:
             self._rb_show_hidden: Gtk.CheckButton | None = None
             self._rb_same_window: Gtk.CheckButton | None = None
             self._rb_new_window: Gtk.CheckButton | None = None
+            self._rb_search_names_only: Gtk.CheckButton | None = None
+            self._rb_search_contents: Gtk.CheckButton | None = None
 
             self._setup_sheet_chrome()
             self._add_sheet_tab(self._t("fopt.tab_general"), self._build_general_tab())
             self._add_sheet_tab(self._t("fopt.tab_view"), self._build_view_tab())
+            self._add_sheet_tab(self._t("fopt.tab_search"), self._build_search_tab())
             self._sync_controls_from_state()
             self._sync_footer_labels()
 
@@ -581,12 +656,12 @@ if _HAS_GTK:
             vbtn_row.set_margin_top(4)
             btn_apply_all = Gtk.Button(label=t("fopt.apply_to_folders"))
             btn_apply_all.add_css_class("aero7-win7-btn")
-            btn_apply_all.connect("clicked", lambda _b: self.on_apply_changes())
+            btn_apply_all.connect("clicked", lambda _b: self._on_apply_to_folders_clicked())
             vbtn_row.append(btn_apply_all)
 
             btn_reset_folders = Gtk.Button(label=t("fopt.reset_folders"))
             btn_reset_folders.add_css_class("aero7-win7-btn")
-            btn_reset_folders.connect("clicked", lambda _b: self._on_restore_defaults())
+            btn_reset_folders.connect("clicked", lambda _b: self._on_reset_folders_clicked())
             vbtn_row.append(btn_reset_folders)
             col_views.append(vbtn_row)
             page.append(grp_views)
@@ -656,6 +731,70 @@ if _HAS_GTK:
 
             return page
 
+        def _build_search_tab(self) -> Gtk.Widget:
+            t = self._t
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            page.add_css_class("aero7-fopt-page")
+
+            # 1. What to search GroupBox
+            grp_what, col_what = self._build_icon_group(t("fopt.search_what_group"), "system-search")
+            rb_names = Gtk.CheckButton(label=t("fopt.search_filenames_only"))
+            rb_both = Gtk.CheckButton(label=t("fopt.search_always_contents"))
+            rb_both.set_group(rb_names)
+            rb_names.connect("toggled", self._on_search_scope_toggled)
+            rb_both.connect("toggled", self._on_search_scope_toggled)
+            self._rb_search_names_only = rb_names
+            self._rb_search_contents = rb_both
+            col_what.append(rb_names)
+            col_what.append(rb_both)
+            page.append(grp_what)
+
+            # 2. How to search GroupBox
+            grp_how, col_how = self._build_icon_group(t("fopt.search_how_group"), "edit-find")
+            for field_name, lbl_key in (
+                ("search_include_subfolders", "fopt.search_subfolders"),
+                ("search_partial_matches", "fopt.search_partial"),
+                ("search_use_natural_language", "fopt.search_natural"),
+            ):
+                chk = Gtk.CheckButton(label=t(lbl_key))
+                self._register_field_check(field_name, chk)
+                col_how.append(chk)
+            page.append(grp_how)
+
+            # 3. When searching non-indexed locations GroupBox
+            grp_non, col_non = self._build_icon_group(t("fopt.search_nonindexed_group"), "folder-saved-search")
+            for field_name, lbl_key in (
+                ("search_include_system_dirs", "fopt.search_system_dirs"),
+                ("search_include_compressed", "fopt.search_compressed"),
+            ):
+                chk = Gtk.CheckButton(label=t(lbl_key))
+                self._register_field_check(field_name, chk)
+                col_non.append(chk)
+            page.append(grp_non)
+
+            spacer = Gtk.Box()
+            spacer.set_vexpand(True)
+            page.append(spacer)
+
+            restore_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            restore_row.set_halign(Gtk.Align.END)
+            btn_restore = Gtk.Button(label=t("fopt.restore_defaults"))
+            btn_restore.add_css_class("aero7-win7-btn")
+            btn_restore.connect("clicked", lambda _b: self._on_restore_defaults())
+            restore_row.append(btn_restore)
+            page.append(restore_row)
+            return page
+
+        def _on_apply_to_folders_clicked(self) -> None:
+            self.on_apply_changes()
+            if self._on_apply_to_folders_cb is not None:
+                self._on_apply_to_folders_cb()
+
+        def _on_reset_folders_clicked(self) -> None:
+            if self._on_reset_folders_cb is not None:
+                self._on_reset_folders_cb()
+            self._on_restore_defaults()
+
         def _sync_controls_from_state(self) -> None:
             self._syncing_controls = True
             try:
@@ -673,8 +812,17 @@ if _HAS_GTK:
                 if self._rb_same_window is not None and self._rb_new_window is not None:
                     self._rb_new_window.set_active(bool(st.open_in_new_window))
                     self._rb_same_window.set_active(not bool(st.open_in_new_window))
+                if self._rb_search_names_only is not None and self._rb_search_contents is not None:
+                    self._rb_search_names_only.set_active(bool(st.search_filenames_only))
+                    self._rb_search_contents.set_active(not bool(st.search_filenames_only))
             finally:
                 self._syncing_controls = False
+            self._update_dirty()
+
+        def _on_search_scope_toggled(self, _btn: Gtk.CheckButton) -> None:
+            if self._syncing_controls or self._rb_search_names_only is None:
+                return
+            self._staged_state.search_filenames_only = bool(self._rb_search_names_only.get_active())
             self._update_dirty()
 
         def _update_dirty(self) -> None:

@@ -90,10 +90,12 @@ from aero7_window import (  # noqa: E402
     DWM_FLAG_ALWAYS_ON_TOP,
     Aero7AppWindow,
     Aero7DialogWindow,
+    Win32MenuBarController,
     Win32MenuPopover,
     ensure_aero7_css,
     load_app_css,
     make_color_icon,
+    open_file_dialog,
     parse_win32_mnemonic,
     show_aero7_confirm_dialog,
     snap_logical_dimension,
@@ -111,6 +113,8 @@ _SNI_WATCHER_PATH = "/StatusNotifierWatcher"
 _SNI_WATCHER_IFACE = "org.kde.StatusNotifierWatcher"
 _SNI_ITEM_IFACE = "org.kde.StatusNotifierItem"
 _SNI_ITEM_PATH = "/StatusNotifierItem"
+_SNI_MENU_IFACE = "com.canonical.dbusmenu"
+_SNI_MENU_PATH = "/StatusNotifierMenu"
 _SNI_ITEM_XML = """
 <node>
   <interface name="org.kde.StatusNotifierItem">
@@ -135,6 +139,8 @@ _SNI_ITEM_XML = """
     <property name="Title" type="s" access="read"/>
     <property name="Status" type="s" access="read"/>
     <property name="IconName" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="Menu" type="o" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <signal name="NewTitle"/>
@@ -142,6 +148,40 @@ _SNI_ITEM_XML = """
     <signal name="NewToolTip"/>
     <signal name="NewStatus">
       <arg name="status" type="s"/>
+    </signal>
+  </interface>
+</node>
+"""
+_SNI_MENU_XML = """
+<node>
+  <interface name="com.canonical.dbusmenu">
+    <method name="GetLayout">
+      <arg name="parentId" type="i" direction="in"/>
+      <arg name="recursionDepth" type="i" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="revision" type="u" direction="out"/>
+      <arg name="layout" type="(ia{sv}av)" direction="out"/>
+    </method>
+    <method name="GetGroupProperties">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="properties" type="a(ia{sv})" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="eventId" type="s" direction="in"/>
+      <arg name="data" type="v" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <method name="AboutToShow">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="needUpdate" type="b" direction="out"/>
+    </method>
+    <property name="Version" type="u" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <signal name="LayoutUpdated">
+      <arg name="revision" type="u"/>
+      <arg name="parent" type="i"/>
     </signal>
   </interface>
 </node>
@@ -174,6 +214,8 @@ _EXTRA_STRINGS: dict[str, dict[str, str]] = {
         "dlg.services.desc": "Systemd service details (select a service on the Services tab to inspect it).",
         "dlg.services.refresh": "Refresh",
         "tray.tooltip": "CPU: {cpu}%  Memory: {mem}%",
+        "tray.restore": "Restore",
+        "tray.close": "Close",
         "err.no_switch_window": "No visible application window was found for \"{name}\".",
         "err.cannot_restart": "Unable to determine the launch command for \"{name}\".",
     },
@@ -203,6 +245,8 @@ _EXTRA_STRINGS: dict[str, dict[str, str]] = {
         "dlg.services.desc": "systemd 服务详情（可在“服务”选项卡选中某项后查看）。",
         "dlg.services.refresh": "刷新",
         "tray.tooltip": "CPU: {cpu}%  内存: {mem}%",
+        "tray.restore": "还原",
+        "tray.close": "关闭",
         "err.no_switch_window": "未找到与“{name}”关联的可见应用窗口。",
         "err.cannot_restart": "无法获取“{name}”的启动命令以重新启动。",
     },
@@ -232,6 +276,8 @@ _EXTRA_STRINGS: dict[str, dict[str, str]] = {
         "dlg.services.desc": "systemd 服務詳細資訊（在「服務」索引標籤選取項目以檢視）。",
         "dlg.services.refresh": "重新整理",
         "tray.tooltip": "CPU: {cpu}%  記憶體: {mem}%",
+        "tray.restore": "還原",
+        "tray.close": "關閉",
         "err.no_switch_window": "找不到「{name}」的可見應用程式視窗。",
         "err.cannot_restart": "無法取得「{name}」的啟動命令以重新啟動。",
     },
@@ -261,6 +307,8 @@ _EXTRA_STRINGS: dict[str, dict[str, str]] = {
         "dlg.services.desc": "systemd サービス詳細 (「サービス」タブで項目を選択して確認できます)。",
         "dlg.services.refresh": "最新の情報に更新",
         "tray.tooltip": "CPU: {cpu}%  メモリ: {mem}%",
+        "tray.restore": "元のサイズに戻す",
+        "tray.close": "閉じる",
         "err.no_switch_window": "「{name}」の表示中のアプリケーション ウィンドウが見つかりませんでした。",
         "err.cannot_restart": "「{name}」を再起動するための起動コマンドを取得できませんでした。",
     },
@@ -290,6 +338,8 @@ _EXTRA_STRINGS: dict[str, dict[str, str]] = {
         "dlg.services.desc": "systemd 서비스 세부 정보 (\"서비스\" 탭에서 항목을 선택하여 확인할 수 있습니다).",
         "dlg.services.refresh": "새로 고침",
         "tray.tooltip": "CPU: {cpu}%  메모리: {mem}%",
+        "tray.restore": "복원",
+        "tray.close": "닫기",
         "err.no_switch_window": "\"{name}\"의 표시된 응용 프로그램 창을 찾을 수 없습니다.",
         "err.cannot_restart": "\"{name}\"을(를) 다시 시작할 실행 명령을 확인할 수 없습니다.",
     },
@@ -348,32 +398,170 @@ _DEFAULT_COL_VISIBILITY: dict[str, dict[str, bool]] = {
 }
 
 
+def build_cpu_tray_argb32_pixmap(cpu_pct: float, size: int = 16) -> tuple[int, int, bytes]:
+    """
+    Generate an authentic Windows Task Manager live green CPU-meter tray icon
+    in StatusNotifierItem big-endian ARGB32 format `(width, height, bytes)`.
+
+    Renders a crisp 1px metallic bezel around a pure-black interior with twin
+    vertical segmented green load columns (`#00FF00` lit bars rising with
+    `cpu_pct` over `#004200` dark-green unlit bars). Pure stdlib for headless
+    testing and zero-overhead per-tick updates.
+    """
+    s = max(8, min(64, int(size)))
+    try:
+        pct = max(0.0, min(100.0, float(cpu_pct)))
+    except Exception:
+        pct = 0.0
+
+    buf = bytearray(s * s * 4)
+
+    def _set_px(x: int, y: int, a: int, r: int, g: int, b: int) -> None:
+        off = (y * s + x) * 4
+        buf[off] = a
+        buf[off + 1] = r
+        buf[off + 2] = g
+        buf[off + 3] = b
+
+    # 1. Fill pure black interior and 1px Win7 steel bezel frame
+    for y in range(s):
+        for x in range(s):
+            if y == 0 or x == 0:
+                _set_px(x, y, 0xFF, 0x62, 0x66, 0x6C)
+            elif y == s - 1 or x == s - 1:
+                _set_px(x, y, 0xFF, 0x26, 0x2A, 0x30)
+            else:
+                _set_px(x, y, 0xFF, 0x00, 0x00, 0x00)
+
+    # 2. Twin vertical segmented green CPU bar columns inside [2 .. s-3]
+    inner_top = 2
+    inner_bot = s - 3
+    bar_rows = [y for y in range(inner_bot, inner_top - 1, -1) if ((inner_bot - y) % 2 == 0)]
+    total_segs = len(bar_rows)
+    if pct <= 0.5:
+        lit_segs = 0
+    else:
+        lit_segs = max(1, min(total_segs, int(round((pct / 100.0) * total_segs))))
+
+    mid = s // 2
+    left_cols = range(3, max(4, mid - 1))
+    right_cols = range(min(s - 4, mid + 1), s - 3)
+    all_cols = tuple(left_cols) + tuple(right_cols)
+
+    for idx, y in enumerate(bar_rows):
+        is_lit = idx < lit_segs
+        for x in all_cols:
+            if is_lit:
+                _set_px(x, y, 0xFF, 0x00, 0xFF, 0x00)
+            else:
+                _set_px(x, y, 0xFF, 0x00, 0x42, 0x00)
+
+    return (s, s, bytes(buf))
+
+
+def build_sni_menu_items(
+    restore_label: str,
+    always_on_top_label: str,
+    close_label: str,
+    *,
+    always_on_top: bool = False,
+) -> list[dict[str, Any]]:
+    """Build deterministic tray context menu descriptor shared by DBusMenu & GTK fallback."""
+    return [
+        {"id": 1, "type": "standard", "label": restore_label or "Restore", "action": "restore"},
+        {
+            "id": 2,
+            "type": "standard",
+            "label": always_on_top_label or "Always on top",
+            "toggle_type": "checkmark",
+            "toggle_state": 1 if always_on_top else 0,
+            "action": "always_on_top",
+        },
+        {"id": 3, "type": "separator", "label": "", "action": ""},
+        {"id": 4, "type": "standard", "label": close_label or "Close", "action": "close"},
+    ]
+
+
 class _TaskMgrSniTray:
-    """Lightweight pure-Gio StatusNotifierItem (SNI) tray icon for Hide-when-minimized."""
+    """
+    Pure-Gio StatusNotifierItem (SNI) + com.canonical.dbusmenu tray icon for
+    Hide-when-minimized, rendering a live 16x16 ARGB32 green CPU meter
+    (`IconPixmap`, falling back to `IconName`) and a real context menu
+    (`Restore`, `Always on top`, `Close`).
+    """
 
     def __init__(
         self,
         bus_getter: Callable[[], Gio.DBusConnection | None],
         on_activate: Callable[[], None],
+        *,
+        on_toggle_always_on_top: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+        on_context_menu: Callable[[int, int], None] | None = None,
+        menu_state_getter: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._bus_getter = bus_getter
         self._on_activate = on_activate
+        self._on_toggle_always_on_top = on_toggle_always_on_top
+        self._on_close = on_close
+        self._on_context_menu = on_context_menu
+        self._menu_state_getter = menu_state_getter
         self._reg_id: int = 0
+        self._menu_reg_id: int = 0
+        self._menu_revision: int = 1
         self._conn: Gio.DBusConnection | None = None
         self._active: bool = False
         self._title: str = "Task Manager"
         self._tooltip: str = ""
+        self._cpu_pct: float = 0.0
+        self._cpu_bucket: int = -1
+        self._icon_pixmap: tuple[int, int, bytes] | None = None
         self._iface_info: Gio.DBusInterfaceInfo | None = None
+        self._menu_iface_info: Gio.DBusInterfaceInfo | None = None
         try:
             node_info = Gio.DBusNodeInfo.new_for_xml(_SNI_ITEM_XML)
             if node_info and node_info.interfaces:
                 self._iface_info = node_info.interfaces[0]
         except Exception:
             self._iface_info = None
+        try:
+            menu_node = Gio.DBusNodeInfo.new_for_xml(_SNI_MENU_XML)
+            if menu_node and menu_node.interfaces:
+                self._menu_iface_info = menu_node.interfaces[0]
+        except Exception:
+            self._menu_iface_info = None
 
-    def show(self, title: str, tooltip: str = "") -> None:
+    def _ensure_cpu_pixmap(self, cpu_pct: float, *, force: bool = False) -> bool:
+        clamped = max(0.0, min(100.0, float(cpu_pct)))
+        bucket = int(round(clamped / 5.0))
+        if not force and self._icon_pixmap is not None and bucket == self._cpu_bucket:
+            return False
+        self._cpu_pct = clamped
+        self._cpu_bucket = bucket
+        try:
+            self._icon_pixmap = build_cpu_tray_argb32_pixmap(clamped, 16)
+        except Exception:
+            self._icon_pixmap = None
+        return True
+
+    def _current_menu_items(self) -> list[dict[str, Any]]:
+        st: dict[str, Any] = {}
+        if self._menu_state_getter is not None:
+            try:
+                st = self._menu_state_getter() or {}
+            except Exception:
+                st = {}
+        return build_sni_menu_items(
+            str(st.get("restore_label") or "Restore"),
+            str(st.get("always_on_top_label") or "Always on top"),
+            str(st.get("close_label") or "Close"),
+            always_on_top=bool(st.get("always_on_top", False)),
+        )
+
+    def show(self, title: str, tooltip: str = "", cpu_pct: float = 0.0) -> None:
         self._title = title or "Task Manager"
         self._tooltip = tooltip or ""
+        self._ensure_cpu_pixmap(cpu_pct, force=True)
         self._active = True
         conn = self._bus_getter()
         if conn is None or self._iface_info is None:
@@ -391,6 +579,17 @@ class _TaskMgrSniTray:
             except Exception:
                 self._reg_id = 0
                 return
+        if not self._menu_reg_id and self._menu_iface_info is not None:
+            try:
+                self._menu_reg_id = conn.register_object(
+                    _SNI_MENU_PATH,
+                    self._menu_iface_info,
+                    self._on_menu_method_call,
+                    self._on_menu_get_property,
+                    None,
+                )
+            except Exception:
+                self._menu_reg_id = 0
         try:
             conn.call(
                 _SNI_WATCHER_BUS,
@@ -407,19 +606,48 @@ class _TaskMgrSniTray:
         except Exception:
             pass
         self._emit_signal("NewStatus", GLib.Variant("(s)", ("Active",)))
+        self._emit_signal("NewIcon", None)
         self._emit_signal("NewToolTip", None)
 
-    def update_tooltip(self, title: str, tooltip: str) -> None:
+    def update_telemetry(self, title: str, tooltip: str, cpu_pct: float) -> None:
         if not self._active or not self._reg_id:
             return
-        if title == self._title and tooltip == self._tooltip:
-            return
-        self._title = title or self._title
+        icon_changed = self._ensure_cpu_pixmap(cpu_pct)
+        tip_changed = (title != self._title) or (tooltip != self._tooltip)
+        if title:
+            self._title = title
         self._tooltip = tooltip
-        self._emit_signal("NewToolTip", None)
+        if icon_changed:
+            self._emit_signal("NewIcon", None)
+        if tip_changed or icon_changed:
+            self._emit_signal("NewToolTip", None)
+
+    def update_tooltip(self, title: str, tooltip: str) -> None:
+        self.update_telemetry(title, tooltip, self._cpu_pct)
+
+    def notify_menu_changed(self) -> None:
+        self._menu_revision += 1
+        if self._conn is None or not self._menu_reg_id:
+            return
+        try:
+            self._conn.emit_signal(
+                None,
+                _SNI_MENU_PATH,
+                _SNI_MENU_IFACE,
+                "LayoutUpdated",
+                GLib.Variant("(ui)", (self._menu_revision, 0)),
+            )
+        except Exception:
+            pass
 
     def hide(self) -> None:
         self._active = False
+        if self._conn is not None and self._menu_reg_id:
+            try:
+                self._conn.unregister_object(self._menu_reg_id)
+            except Exception:
+                pass
+            self._menu_reg_id = 0
         if self._conn is not None and self._reg_id:
             self._emit_signal("NewStatus", GLib.Variant("(s)", ("Passive",)))
             try:
@@ -447,6 +675,14 @@ class _TaskMgrSniTray:
         except Exception:
             pass
 
+    def _dispatch_menu_action(self, item_id: int) -> None:
+        if item_id == 1:
+            GLib.idle_add(lambda: (self._on_activate(), False)[1])
+        elif item_id == 2 and self._on_toggle_always_on_top is not None:
+            GLib.idle_add(lambda: (self._on_toggle_always_on_top(), False)[1])
+        elif item_id == 4 and self._on_close is not None:
+            GLib.idle_add(lambda: (self._on_close(), False)[1])
+
     def _on_method_call(
         self,
         _conn: Gio.DBusConnection,
@@ -454,15 +690,111 @@ class _TaskMgrSniTray:
         _obj_path: str,
         _iface: str,
         method_name: str,
-        _params: GLib.Variant,
+        params: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
-        if method_name in ("Activate", "SecondaryActivate", "ContextMenu"):
+        if method_name in ("Activate", "SecondaryActivate"):
             GLib.idle_add(lambda: (self._on_activate(), False)[1])
+        elif method_name == "ContextMenu":
+            x, y = 0, 0
+            try:
+                unpacked = params.unpack()
+                if isinstance(unpacked, tuple) and len(unpacked) >= 2:
+                    x, y = int(unpacked[0]), int(unpacked[1])
+            except Exception:
+                pass
+            if self._on_context_menu is not None:
+                GLib.idle_add(lambda px=x, py=y: (self._on_context_menu(px, py), False)[1])
+            else:
+                GLib.idle_add(lambda: (self._on_activate(), False)[1])
         try:
             invocation.return_value(None)
         except Exception:
             pass
+
+    def _item_dbus_props(self, item: dict[str, Any]) -> dict[str, GLib.Variant]:
+        if item["type"] == "separator":
+            return {"type": GLib.Variant("s", "separator")}
+        props: dict[str, GLib.Variant] = {
+            "type": GLib.Variant("s", "standard"),
+            "label": GLib.Variant("s", str(item["label"])),
+            "enabled": GLib.Variant("b", True),
+            "visible": GLib.Variant("b", True),
+        }
+        if item.get("toggle_type"):
+            props["toggle-type"] = GLib.Variant("s", str(item["toggle_type"]))
+            props["toggle-state"] = GLib.Variant("i", int(item.get("toggle_state", 0)))
+        return props
+
+    def _on_menu_method_call(
+        self,
+        _conn: Gio.DBusConnection,
+        _sender: str,
+        _obj_path: str,
+        _iface: str,
+        method_name: str,
+        params: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
+        try:
+            items = self._current_menu_items()
+            if method_name == "GetLayout":
+                unpacked = params.unpack()
+                parent_id = int(unpacked[0]) if unpacked else 0
+                if parent_id == 0:
+                    children = [
+                        GLib.Variant("(ia{sv}av)", (int(it["id"]), self._item_dbus_props(it), []))
+                        for it in items
+                    ]
+                    root = (0, {"children-display": GLib.Variant("s", "submenu")}, children)
+                else:
+                    match = next((it for it in items if int(it["id"]) == parent_id), None)
+                    props = self._item_dbus_props(match) if match is not None else {}
+                    root = (parent_id, props, [])
+                invocation.return_value(GLib.Variant("(u(ia{sv}av))", (self._menu_revision, root)))
+                return
+            if method_name == "GetGroupProperties":
+                unpacked = params.unpack()
+                wanted_ids = set(int(i) for i in (unpacked[0] if unpacked else []))
+                out = [
+                    (int(it["id"]), self._item_dbus_props(it))
+                    for it in items
+                    if (not wanted_ids or int(it["id"]) in wanted_ids)
+                ]
+                invocation.return_value(GLib.Variant("(a(ia{sv}))", (out,)))
+                return
+            if method_name == "AboutToShow":
+                invocation.return_value(GLib.Variant("(b)", (True,)))
+                return
+            if method_name == "Event":
+                unpacked = params.unpack()
+                if isinstance(unpacked, tuple) and len(unpacked) >= 2:
+                    item_id = int(unpacked[0])
+                    event_id = str(unpacked[1])
+                    if event_id == "clicked":
+                        self._dispatch_menu_action(item_id)
+                invocation.return_value(None)
+                return
+            invocation.return_value(None)
+        except Exception:
+            try:
+                invocation.return_value(None)
+            except Exception:
+                pass
+
+    def _on_menu_get_property(
+        self,
+        _conn: Gio.DBusConnection,
+        _sender: str,
+        _obj_path: str,
+        _iface: str,
+        prop_name: str,
+    ) -> GLib.Variant | None:
+        if prop_name == "Version":
+            return GLib.Variant("u", 3)
+        if prop_name == "Status":
+            return GLib.Variant("s", "normal")
+        return None
 
     def _on_get_property(
         self,
@@ -481,11 +813,18 @@ class _TaskMgrSniTray:
         if prop_name == "Status":
             return GLib.Variant("s", "Active" if self._active else "Passive")
         if prop_name == "IconName":
-            return GLib.Variant("s", "utilities-system-monitor")
+            return GLib.Variant("s", "" if self._icon_pixmap is not None else "utilities-system-monitor")
+        if prop_name == "IconPixmap":
+            pix_list = [self._icon_pixmap] if self._icon_pixmap is not None else []
+            return GLib.Variant("a(iiay)", pix_list)
+        if prop_name == "Menu":
+            return GLib.Variant("o", _SNI_MENU_PATH)
         if prop_name == "ItemIsMenu":
             return GLib.Variant("b", False)
         if prop_name == "ToolTip":
-            return GLib.Variant("(sa(iiay)ss)", ("utilities-system-monitor", [], self._title, self._tooltip))
+            pix_list = [self._icon_pixmap] if self._icon_pixmap is not None else []
+            icon_name = "" if pix_list else "utilities-system-monitor"
+            return GLib.Variant("(sa(iiay)ss)", (icon_name, pix_list, self._title, self._tooltip))
         return None
 
 
@@ -776,7 +1115,15 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._hidden_to_tray: bool = False
         self._tray_hold_active: bool = False
         self._always_on_top_retry_id: int = 0
-        self._sni_tray = _TaskMgrSniTray(self._get_session_bus, self._restore_from_tray)
+        self._menubar_ctrl: Win32MenuBarController | None = None
+        self._sni_tray = _TaskMgrSniTray(
+            self._get_session_bus,
+            self._restore_from_tray,
+            on_toggle_always_on_top=self._toggle_always_on_top_from_tray,
+            on_close=self.close,
+            on_context_menu=self._on_tray_context_menu,
+            menu_state_getter=self._get_tray_menu_state,
+        )
 
         # Telemetry & Ring Buffers
         self._tick_count: int = 0
@@ -1098,6 +1445,47 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             )
         return self._t("app.title")
 
+    def _get_tray_menu_state(self) -> dict[str, Any]:
+        return {
+            "restore_label": self._t("tray.restore"),
+            "always_on_top_label": self._t("menu.opt.ontop"),
+            "close_label": self._t("tray.close"),
+            "always_on_top": bool(self.always_on_top),
+        }
+
+    def _toggle_always_on_top_from_tray(self) -> None:
+        if self._destroyed:
+            return
+        self.always_on_top = not self.always_on_top
+        self._apply_always_on_top()
+        self._schedule_save_prefs()
+        self._sni_tray.notify_menu_changed()
+
+    def _on_tray_context_menu(self, _x: int, _y: int) -> None:
+        """Fallback handler for SNI hosts that invoke ContextMenu(x, y) instead of DBusMenu."""
+        if self._destroyed:
+            return
+        if self._hidden_to_tray:
+            self._restore_from_tray()
+        anchor = getattr(self, "title_icon", None) or self.menubar
+        pop = self._make_win32_menu(anchor, min_width=190)
+        pop.add_item(
+            self._t("tray.restore"),
+            self._defer_action(self._restore_from_tray),
+            bold=True,
+        )
+        pop.add_item(
+            self._t("menu.opt.ontop"),
+            self._defer_action(self._toggle_always_on_top_from_tray),
+            checked=bool(self.always_on_top),
+        )
+        pop.add_separator()
+        pop.add_item(
+            self._t("tray.close"),
+            self._defer_action(self.close),
+        )
+        pop.popup()
+
     def _hide_to_tray(self) -> bool:
         if self._destroyed or not self.hide_when_minimized or self._hidden_to_tray:
             return False
@@ -1110,7 +1498,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 self._tray_hold_active = True
             except Exception:
                 pass
-        self._sni_tray.show(self._t("app.title"), self._tray_tooltip_text())
+        cpu_now = float(self._snapshot.cpu.total_pct) if self._snapshot is not None else 0.0
+        self._sni_tray.show(self._t("app.title"), self._tray_tooltip_text(), cpu_pct=cpu_now)
         self.set_dwm_window_flags(skip_taskbar=True)
         if not self.is_dwm_native_glass_active():
             self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, True))
@@ -1206,6 +1595,12 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.titlebar_handle = Gtk.WindowHandle()
         self.titlebar_handle.set_hexpand(True)
         self.titlebar_handle.set_vexpand(True)
+        self._titlebar_rclick = Gtk.GestureClick()
+        self._titlebar_rclick.set_button(3)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._titlebar_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._titlebar_rclick.connect("pressed", self._on_titlebar_right_clicked)
+        self.titlebar_handle.add_controller(self._titlebar_rclick)
         self.titlebar_overlay.set_child(self.titlebar_handle)
 
         title_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -1213,8 +1608,14 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         title_left.set_valign(Gtk.Align.CENTER)
         title_left.set_halign(Gtk.Align.START)
 
-        title_icon = make_color_icon("utilities-system-monitor", 16, "aero7-tm-title-icon")
-        title_left.append(title_icon)
+        self.title_icon = make_color_icon("utilities-system-monitor", 20, "aero7-tm-title-icon")
+        self._title_icon_click = Gtk.GestureClick()
+        self._title_icon_click.set_button(0)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._title_icon_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._title_icon_click.connect("pressed", self._on_title_icon_pressed)
+        self.title_icon.add_controller(self._title_icon_click)
+        title_left.append(self.title_icon)
 
         self.title_label = Gtk.Label(label=self._t("app.title"))
         self.title_label.add_css_class("aero7-tm-title-label")
@@ -1237,7 +1638,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.client_frame.set_vexpand(True)
         self.set_child(self.client_frame)
 
-        # 2a. Classic Win10 Menu Bar (File / Options / View with hover-switching, mnemonics & open state)
+        # 2a. Classic Win10 Menu Bar (File / Options / View via shared Win32MenuBarController)
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("win10-menubar")
         self.btn_menu_file = Gtk.Button(label=_format_menubar_label(self._t("menu.file"), "f"))
@@ -1250,15 +1651,16 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             (self.btn_menu_view, self._open_view_menu),
         ]
         self._menubar_specs = menu_specs
+        self._menubar_ctrl = Win32MenuBarController(menubar=self.menubar, window=self)
         for btn, handler in menu_specs:
             btn.set_use_underline(True)
             btn.add_css_class("flat")
             btn.add_css_class("win10-menu-btn")
-            btn.connect("clicked", lambda b, fn=handler: fn(b))
-            mot = Gtk.EventControllerMotion()
-            mot.connect("enter", lambda _c, _x, _y, b=btn, fn=handler: self._on_menubar_hover(b, fn))
-            btn.add_controller(mot)
             self.menubar.append(btn)
+            self._menubar_ctrl.register(
+                btn,
+                factory=lambda b, fn=handler: fn(b, _auto_popup=False),
+            )
         self.client_frame.append(self.menubar)
 
         # 2b. Pixel-Exact Cairo Win10 6-Tab Strip (SysTabControl32 1:1 visual replica)
@@ -2000,13 +2402,22 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         if alt and not ctrl:
             if not self.compact_mode and not self.summary_view:
                 if keyval in (Gdk.KEY_f, Gdk.KEY_F):
-                    self._open_file_menu(self.btn_menu_file, focus_first=True)
+                    if self._menubar_ctrl is not None:
+                        self._menubar_ctrl.open_index(0, focus_first=True)
+                    else:
+                        self._open_file_menu(self.btn_menu_file, focus_first=True)
                     return True
                 if keyval in (Gdk.KEY_o, Gdk.KEY_O):
-                    self._open_options_menu(self.btn_menu_opt, focus_first=True)
+                    if self._menubar_ctrl is not None:
+                        self._menubar_ctrl.open_index(1, focus_first=True)
+                    else:
+                        self._open_options_menu(self.btn_menu_opt, focus_first=True)
                     return True
                 if keyval in (Gdk.KEY_v, Gdk.KEY_V):
-                    self._open_view_menu(self.btn_menu_view, focus_first=True)
+                    if self._menubar_ctrl is not None:
+                        self._menubar_ctrl.open_index(2, focus_first=True)
+                    else:
+                        self._open_view_menu(self.btn_menu_view, focus_first=True)
                     return True
             if keyval in (Gdk.KEY_d, Gdk.KEY_D) and not self.summary_view:
                 self._apply_compact_mode(not self.compact_mode)
@@ -2376,8 +2787,11 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._push_history(snap)
 
         if self._hidden_to_tray:
-            if self._tick_count % 2 == 0:
-                self._sni_tray.update_tooltip(self._t("app.title"), self._tray_tooltip_text())
+            self._sni_tray.update_telemetry(
+                self._t("app.title"),
+                self._tray_tooltip_text(),
+                float(snap.cpu.total_pct),
+            )
             return
 
         if self.compact_mode:
@@ -3695,7 +4109,13 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     # Top Menu Bar Popovers (File / Options / View via Win32MenuPopover)
     # -----------------------------------------------------------------------
 
-    def _open_file_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
+    def _open_file_menu(
+        self,
+        anchor: Gtk.Button,
+        *,
+        focus_first: bool = False,
+        _auto_popup: bool = True,
+    ) -> Win32MenuPopover:
         pop = self._make_win32_menu(anchor, min_width=210, menu_btn=anchor)
         pop.add_item(
             self._t("menu.file.run"),
@@ -3708,15 +4128,24 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self._defer_action(self.close),
             shortcut="Alt+F4",
         )
-        pop.popup()
-        if focus_first:
-            pop.focus_first_item()
+        if _auto_popup:
+            pop.popup()
+            if focus_first:
+                pop.focus_first_item()
+        return pop
 
-    def _open_options_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
+    def _open_options_menu(
+        self,
+        anchor: Gtk.Button,
+        *,
+        focus_first: bool = False,
+        _auto_popup: bool = True,
+    ) -> Win32MenuPopover:
         def toggle_ontop() -> None:
             self.always_on_top = not self.always_on_top
             self._apply_always_on_top()
             self._schedule_save_prefs()
+            self._sni_tray.notify_menu_changed()
 
         def toggle_min_use() -> None:
             self.minimize_on_use = not self.minimize_on_use
@@ -3766,9 +4195,11 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         )
         pop.add_separator()
         pop.add_submenu(self._t("menu.opt.default_tab"), build_default_tab_submenu)
-        pop.popup()
-        if focus_first:
-            pop.focus_first_item()
+        if _auto_popup:
+            pop.popup()
+            if focus_first:
+                pop.focus_first_item()
+        return pop
 
     def _populate_display_values_submenu(self, sub: Win32MenuPopover) -> None:
         def set_unit(attr: str, as_pct: bool) -> None:
@@ -3798,7 +4229,13 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         add_metric_sub("col.disk", "disk_as_percent")
         add_metric_sub("col.network", "net_as_percent")
 
-    def _open_view_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
+    def _open_view_menu(
+        self,
+        anchor: Gtk.Button,
+        *,
+        focus_first: bool = False,
+        _auto_popup: bool = True,
+    ) -> Win32MenuPopover:
         def refresh_now() -> None:
             self._sample_and_render(force=True)
             if self.active_tab == "services":
@@ -3883,9 +4320,11 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self._defer_action(self._toggle_summary_view),
             checked=self.summary_view,
         )
-        pop.popup()
-        if focus_first:
-            pop.focus_first_item()
+        if _auto_popup:
+            pop.popup()
+            if focus_first:
+                pop.focus_first_item()
+        return pop
 
     def _on_table_header_context_menu(self, table_name: str, widget: Gtk.Widget, x: float, y: float) -> None:
         tbl = self._table_registry().get(table_name)
@@ -4567,17 +5006,20 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 self.minimize()
 
         def do_browse() -> None:
-            fd = Gtk.FileDialog()
+            def _on_pick(path: str | None) -> None:
+                if path:
+                    entry.set_text(path)
 
-            def _cb(dialog, res) -> None:
-                try:
-                    gf = dialog.open_finish(res)
-                    if gf and gf.get_path():
-                        entry.set_text(gf.get_path())
-                except Exception:
-                    pass
-
-            fd.open(dlg, None, _cb)
+            open_file_dialog(
+                dlg,
+                title=self._t("dlg.run.browse"),
+                initial_dir=str(Path.home()),
+                filters=[
+                    ("Programs (*.sh, *.AppImage, *.desktop)", "*.sh;*.AppImage;*.desktop;*"),
+                    ("All Files (*.*)", "*"),
+                ],
+                callback=_on_pick,
+            )
 
         entry.connect("activate", do_run)
         dlg.add_footer_buttons(
@@ -5065,6 +5507,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
         self._sync_footer_action()
         self._sync_paused_badge()
+        self._sni_tray.notify_menu_changed()
 
     def _on_lang_changed(self, *_args: Any) -> None:
         if self._destroyed:
@@ -5107,6 +5550,12 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     def _on_destroy_cleanup(self, *_args: Any) -> None:
         self._destroyed = True
         self._close_active_popover()
+        if self._menubar_ctrl is not None:
+            try:
+                self._menubar_ctrl.destroy()
+            except Exception:
+                pass
+            self._menubar_ctrl = None
         self._sni_tray.destroy()
         self._disconnect_surface_watch()
         if self._tray_hold_active:

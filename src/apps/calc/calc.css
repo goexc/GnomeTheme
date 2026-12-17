@@ -657,3 +657,15 @@ separator.calc-menu-sep {
   color: #1f2e3e;
   font-size: 8.5pt;
 }
+
+/* 9. Worksheets Side Panel (Mortgage, Vehicle Lease, Fuel Economy) */
+.calc-worksheet-box {
+  padding-top: 2px;
+}
+
+.calc-lcd-has-sprite {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}

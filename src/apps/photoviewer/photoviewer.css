@@ -755,3 +755,58 @@ button.pv-crop-action {
   padding: 0 8px;
   font-size: 8.5pt;
 }
+
+/* 8. BYOA PhotoViewer.dll Wing/Collar Sprites, Multi-Page TIFF & Print Pictures */
+.pv-has-wing-sprites .pv-cap-left,
+.pv-has-wing-sprites .pv-cap-mid,
+.pv-has-wing-sprites .pv-cap-right {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.pv-tiff-page-box {
+  margin-left: 6px;
+}
+
+button.pv-page-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 5px;
+  font-size: 8pt;
+}
+
+.pv-page-indicator {
+  color: #163b66;
+  font-size: 8.6pt;
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+drawingarea.pv-print-preview {
+  border: 1px solid #9db2c8;
+  border-radius: 2px;
+  background-color: #e0e8f2;
+}
+
+.pv-print-caption {
+  color: #243b55;
+  font-size: 8.6pt;
+}
+
+listbox.pv-print-layout-list {
+  border: 1px solid #8c9fb4;
+  background-color: #ffffff;
+  border-radius: 0;
+}
+
+listbox.pv-print-layout-list > row.pv-print-layout-row {
+  color: #102030;
+  font-size: 9pt;
+}
+
+listbox.pv-print-layout-list > row.pv-print-layout-row:selected {
+  background-color: #3399ff;
+  color: #ffffff;
+}

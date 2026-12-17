@@ -26,9 +26,12 @@ Provides:
 from __future__ import annotations
 
 import datetime
+import importlib
 import inspect
+import math
 import mimetypes
 import os
+import shutil
 import stat
 import struct
 import sys
@@ -37,6 +40,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
+
+try:
+    import cairo
+except Exception:
+    cairo = None  # type: ignore[assignment]
 
 try:
     import grp
@@ -70,7 +78,7 @@ try:
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     gi.require_version("Gio", "2.0")
-    from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
     _bootstrap_common_path()
     import aero7_window as _a7w  # noqa: E402
@@ -167,6 +175,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.all_of_type": "All of type {type}",
         "props.multi_locations": "Multiple locations",
         "props.all_in_location": "All in {loc}",
+        "props.opens_with_lbl": "Opens with:",
+        "props.change_btn": "Change...",
+        "props.unknown_app": "Unknown application",
+        "props.used_space_lbl": "Used space:",
+        "props.free_space_lbl": "Free space:",
+        "props.capacity_lbl": "Capacity:",
+        "props.filesystem_lbl": "File system:",
     },
     "zh-CN": {
         "dlg.ok": "确定",
@@ -232,6 +247,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.all_of_type": "全部为 {type}",
         "props.multi_locations": "多个位置",
         "props.all_in_location": "全部位于 {loc}",
+        "props.opens_with_lbl": "打开方式:",
+        "props.change_btn": "更改(C)...",
+        "props.unknown_app": "未知应用程序",
+        "props.used_space_lbl": "已用空间:",
+        "props.free_space_lbl": "可用空间:",
+        "props.capacity_lbl": "容量:",
+        "props.filesystem_lbl": "文件系统:",
     },
     "zh-TW": {
         "dlg.ok": "確定",
@@ -297,6 +319,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.all_of_type": "全部為 {type}",
         "props.multi_locations": "多個位置",
         "props.all_in_location": "全部位於 {loc}",
+        "props.opens_with_lbl": "開啟檔案:",
+        "props.change_btn": "變更(C)...",
+        "props.unknown_app": "未知的應用程式",
+        "props.used_space_lbl": "已使用空間:",
+        "props.free_space_lbl": "可用空間:",
+        "props.capacity_lbl": "容量:",
+        "props.filesystem_lbl": "檔案系統:",
     },
     "ja": {
         "dlg.ok": "OK",
@@ -362,6 +391,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.all_of_type": "すべて {type}",
         "props.multi_locations": "複数の場所",
         "props.all_in_location": "すべて {loc} 内",
+        "props.opens_with_lbl": "プログラム:",
+        "props.change_btn": "変更(C)...",
+        "props.unknown_app": "不明なアプリケーション",
+        "props.used_space_lbl": "使用領域:",
+        "props.free_space_lbl": "空き領域:",
+        "props.capacity_lbl": "容量:",
+        "props.filesystem_lbl": "ファイル システム:",
     },
     "ko": {
         "dlg.ok": "확인",
@@ -427,6 +463,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.all_of_type": "모두 {type}",
         "props.multi_locations": "여러 위치",
         "props.all_in_location": "모두 {loc}에 있음",
+        "props.opens_with_lbl": "연결 프로그램:",
+        "props.change_btn": "변경(C)...",
+        "props.unknown_app": "알 수 없는 응용 프로그램",
+        "props.used_space_lbl": "사용 중인 공간:",
+        "props.free_space_lbl": "사용 가능한 공간:",
+        "props.capacity_lbl": "용량:",
+        "props.filesystem_lbl": "파일 시스템:",
     },
 }
 
@@ -1178,6 +1221,127 @@ def aggregate_entries_summary(
     )
 
 
+def get_drive_usage_info(entry: Any) -> dict[str, Any] | None:
+    """
+    Detect if `entry` represents a drive or filesystem mountpoint and return
+    `{used_bytes, free_bytes, total_bytes, used_fraction, fs_type, mount_path}`,
+    or None for ordinary files and subdirectories.
+    """
+    if entry is None:
+        return None
+    total = int(getattr(entry, "total_bytes", 0) or 0)
+    mount_path = getattr(entry, "mount_path", None) or getattr(entry, "path", None)
+    is_drive_obj = hasattr(entry, "mount_path") and total > 0
+    if not is_drive_obj:
+        if not mount_path or not bool(getattr(entry, "is_dir", False)):
+            return None
+        try:
+            if not (str(mount_path) == "/" or os.path.ismount(str(mount_path))):
+                return None
+        except OSError:
+            return None
+
+    used = int(getattr(entry, "used_bytes", 0) or 0)
+    free = int(getattr(entry, "free_bytes", 0) or 0)
+    if total <= 0 and mount_path:
+        try:
+            du = shutil.disk_usage(str(mount_path))
+            total, used, free = int(du.total), int(du.used), int(du.free)
+        except OSError:
+            return None
+    if total <= 0:
+        return None
+
+    fs_type = "Linux"
+    if mount_path and os.path.isfile("/proc/mounts"):
+        try:
+            norm_mp = os.path.realpath(str(mount_path))
+            best_len = -1
+            with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        mp = parts[1].replace("\\040", " ")
+                        if norm_mp == mp or (mp != "/" and norm_mp.startswith(mp + "/")) or mp == "/":
+                            if len(mp) > best_len:
+                                best_len = len(mp)
+                                fs_type = parts[2].upper()
+        except Exception:
+            pass
+
+    frac = max(0.0, min(1.0, float(used) / float(total)))
+    return {
+        "used_bytes": used,
+        "free_bytes": free,
+        "total_bytes": total,
+        "used_fraction": frac,
+        "fs_type": fs_type,
+        "mount_path": str(mount_path or "/"),
+    }
+
+
+def draw_win7_drive_pie_chart(cr: Any, width: int, height: int, used_fraction: float) -> None:
+    """
+    Render the iconic Windows 7 Drive Properties 3D beveled Used (blue) / Free (magenta)
+    elliptical pie chart via Cairo.
+    """
+    if width <= 8 or height <= 8:
+        return
+    frac = max(0.0, min(1.0, float(used_fraction)))
+    cx = float(width) * 0.5
+    cy = float(height) * 0.44
+    rx = min(float(width) * 0.42, 78.0)
+    ry = rx * 0.50
+    depth = max(10.0, min(18.0, float(height) * 0.16))
+
+    start_a = -math.pi * 0.5
+    split_a = start_a + frac * 2.0 * math.pi
+    end_a = start_a + 2.0 * math.pi
+
+    def _draw_disk_slice(a0: float, a1: float, y_off: float, rgb: tuple[float, float, float]) -> None:
+        if a1 - a0 <= 1e-4:
+            return
+        cr.save()
+        cr.translate(cx, cy + y_off)
+        cr.scale(1.0, ry / rx)
+        cr.move_to(0.0, 0.0)
+        cr.arc(0.0, 0.0, rx, a0, a1)
+        cr.close_path()
+        cr.set_source_rgb(*rgb)
+        cr.fill()
+        cr.restore()
+
+    # Soft drop shadow under 3D disk
+    cr.save()
+    cr.translate(cx, cy + depth + 4.0)
+    cr.scale(1.0, (ry / rx) * 0.96)
+    cr.arc(0.0, 0.0, rx * 1.02, 0.0, 2.0 * math.pi)
+    cr.set_source_rgba(0.10, 0.14, 0.22, 0.16)
+    cr.fill()
+    cr.restore()
+
+    # 3D extruded wall (stack layers bottom-up for smooth bevel without clipping artifacts)
+    steps = max(6, int(round(depth)))
+    for i in range(steps, 0, -1):
+        dy = float(i) * (depth / float(steps))
+        _draw_disk_slice(start_a, split_a, dy, (0.08, 0.36, 0.64))
+        _draw_disk_slice(split_a, end_a, dy, (0.64, 0.11, 0.45))
+
+    # Top faces: Win7 signature Blue (#2688DC) for Used, Magenta (#DC2C98) for Free
+    _draw_disk_slice(start_a, split_a, 0.0, (0.15, 0.53, 0.86))
+    _draw_disk_slice(split_a, end_a, 0.0, (0.86, 0.18, 0.60))
+
+    # Crisp glass highlight & outline rim on top ellipse
+    cr.save()
+    cr.translate(cx, cy)
+    cr.scale(1.0, ry / rx)
+    cr.arc(0.0, 0.0, rx, 0.0, 2.0 * math.pi)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
+    cr.set_line_width(1.5)
+    cr.stroke()
+    cr.restore()
+
+
 if _HAS_GTK:
 
     class Aero7PropertiesDialog(_BasePropertySheetDialog):
@@ -1226,8 +1390,9 @@ if _HAS_GTK:
                 icon_name = "folder" if self._multi_summary.folder_count else "text-x-generic"
             else:
                 self._multi_summary = None
-                title_text = self._t("dlg.props_title", name=self.entry.display_name)
-                icon_name = self.entry.icon_name or "system-file-manager"
+                entry_display = getattr(self.entry, "display_name", None) or getattr(self.entry, "name", "")
+                title_text = self._t("dlg.props_title", name=entry_display)
+                icon_name = getattr(self.entry, "icon_name", None) or "system-file-manager"
 
             init_kwargs: dict[str, Any] = {
                 "title": title_text,
@@ -1266,14 +1431,20 @@ if _HAS_GTK:
                 self._orig_name = ""
                 self._can_rename = False
             else:
-                self._meta = read_posix_meta(self.entry.path)
+                entry_path = getattr(self.entry, "path", None) or getattr(self.entry, "mount_path", None)
+                self._drive_info: dict[str, Any] | None = get_drive_usage_info(self.entry)
+                self._meta = read_posix_meta(entry_path)
                 self._disk_imode = self._meta.imode if self._meta else 0
                 self._orig_name = (
-                    Path(self.entry.path).name
-                    if self.entry.path
-                    else (getattr(self.entry, "name", "") or self.entry.display_name)
+                    getattr(self.entry, "name", "")
+                    if self._drive_info is not None and hasattr(self.entry, "mount_path")
+                    else (
+                        Path(entry_path).name
+                        if entry_path
+                        else (getattr(self.entry, "name", "") or getattr(self.entry, "display_name", ""))
+                    )
                 )
-                self._can_rename = self._check_can_rename(self.entry.path)
+                self._can_rename = False if self._drive_info is not None else self._check_can_rename(entry_path)
 
             self._perm_checks: dict[str, tuple[Gtk.CheckButton, Gtk.CheckButton, Gtk.CheckButton]] = {}
             self._chk_exec_program: Gtk.CheckButton | None = None
@@ -1293,7 +1464,12 @@ if _HAS_GTK:
 
             if self._is_multi and self._multi_summary and self._multi_summary.has_dirs:
                 self._start_multi_stats_worker()
-            elif not self._is_multi and self.entry.is_dir and self.entry.path:
+            elif (
+                not self._is_multi
+                and getattr(self, "_drive_info", None) is None
+                and bool(getattr(self.entry, "is_dir", False))
+                and getattr(self.entry, "path", None)
+            ):
                 self._start_dir_stats_worker(self.entry.path)
 
             self.present()
@@ -1501,6 +1677,41 @@ if _HAS_GTK:
             page.append(grid)
             return page
 
+        def _resolve_default_app_name(self, mime_type: str) -> str:
+            try:
+                if mime_type and hasattr(Gio, "AppInfo"):
+                    app = Gio.AppInfo.get_default_for_type(mime_type, False)
+                    if app is not None:
+                        return str(app.get_display_name() or app.get_name() or self._t("props.unknown_app"))
+            except Exception:
+                pass
+            return self._t("props.unknown_app")
+
+        def _on_change_opens_with(self, mime_type: str) -> None:
+            target = getattr(self.entry, "path", None) or getattr(self.entry, "uri", "")
+            if not target:
+                return
+            try:
+                ow_mod = importlib.import_module("open_with_dialog")
+                show_fn = getattr(ow_mod, "show_open_with_dialog", None)
+                if callable(show_fn):
+                    show_fn(
+                        self,
+                        target,
+                        mime_type=mime_type,
+                        i18n=self.i18n,
+                        default_always_use=True,
+                        on_launched=lambda app, _def: (
+                            self._opens_with_lbl.set_text(
+                                str(app.get_display_name() or app.get_name() or self._t("props.unknown_app"))
+                            )
+                            if getattr(self, "_opens_with_lbl", None) is not None
+                            else None
+                        ),
+                    )
+            except Exception:
+                pass
+
         def _on_multi_readonly_toggled(self, chk: Gtk.CheckButton) -> None:
             if self._syncing_state:
                 return
@@ -1567,25 +1778,87 @@ if _HAS_GTK:
                 grid.attach(sep, 0, row_idx, 2, 1)
                 row_idx += 1
 
-            # Type + Location
-            type_label = t(entry.type_key)
-            if not entry.is_dir and entry.name:
+            # Type + Opens with (single file) / Drive Used+Free 3D Pie Chart (drive/mount)
+            is_dir_entry = bool(getattr(entry, "is_dir", False)) or hasattr(entry, "mount_path")
+            drive_info = getattr(self, "_drive_info", None)
+            type_key = getattr(entry, "type_key", "type.folder" if is_dir_entry else "type.file")
+            type_label = t(type_key)
+            if not is_dir_entry and getattr(entry, "name", ""):
                 ext = Path(entry.name).suffix
                 if ext:
                     type_label = f"{type_label} ({ext})"
             _add_row(t("details.type_lbl"), type_label)
 
-            loc_val = str(Path(entry.path).parent) if entry.path else entry.uri
+            if not is_dir_entry and getattr(entry, "path", None):
+                mime_t = guess_file_mime = guess_mime_type(entry.path, getattr(entry, "content_type", None))
+                ow_kl = Gtk.Label(label=t("props.opens_with_lbl"), xalign=0.0)
+                ow_kl.add_css_class("aero7-details-key")
+                ow_kl.set_valign(Gtk.Align.CENTER)
+
+                ow_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                ow_row.set_hexpand(True)
+                self._opens_with_lbl = Gtk.Label(label=self._resolve_default_app_name(mime_t), xalign=0.0)
+                self._opens_with_lbl.add_css_class("aero7-details-val")
+                self._opens_with_lbl.set_hexpand(True)
+                self._opens_with_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                ow_row.append(self._opens_with_lbl)
+
+                btn_chg = Gtk.Button(label=t("props.change_btn"))
+                btn_chg.add_css_class("aero7-win7-btn")
+                btn_chg.connect("clicked", lambda _b, mt=mime_t: self._on_change_opens_with(mt))
+                ow_row.append(btn_chg)
+
+                grid.attach(ow_kl, 0, row_idx, 1, 1)
+                grid.attach(ow_row, 1, row_idx, 1, 1)
+                row_idx += 1
+
+            if drive_info is not None:
+                _add_row(t("props.filesystem_lbl"), drive_info["fs_type"])
+                _add_sep()
+                used_b = int(drive_info["used_bytes"])
+                free_b = int(drive_info["free_bytes"])
+                tot_b = int(drive_info["total_bytes"])
+                _add_row(
+                    t("props.used_space_lbl"),
+                    t("props.size_bytes", human=format_size(used_b), exact=f"{used_b:,}"),
+                )
+                _add_row(
+                    t("props.free_space_lbl"),
+                    t("props.size_bytes", human=format_size(free_b), exact=f"{free_b:,}"),
+                )
+                _add_sep()
+                _add_row(
+                    t("props.capacity_lbl"),
+                    t("props.size_bytes", human=format_size(tot_b), exact=f"{tot_b:,}"),
+                )
+                self.lbl_size_val = None
+                self.lbl_size_on_disk_val = None
+                self.lbl_contains_val = None
+
+                pie = Gtk.DrawingArea()
+                pie.add_css_class("aero7-props-drive-pie")
+                pie.set_content_width(240)
+                pie.set_content_height(112)
+                pie.set_hexpand(True)
+                pie.set_draw_func(
+                    lambda _a, cr, w, h, f=drive_info["used_fraction"]: draw_win7_drive_pie_chart(cr, w, h, f)
+                )
+                page.append(grid)
+                page.append(pie)
+                return page
+
+            entry_path = getattr(entry, "path", None)
+            loc_val = str(Path(entry_path).parent) if entry_path else getattr(entry, "uri", "")
             _add_row(t("details.loc_lbl"), loc_val)
 
             # Size + Size on disk + Contains (folders)
-            if entry.is_dir:
-                init_size = t("props.calculating") if entry.path else "—"
+            if is_dir_entry:
+                init_size = t("props.calculating") if entry_path else "—"
                 self.lbl_size_val = _add_row(t("details.size_lbl"), init_size)
                 self.lbl_size_on_disk_val = _add_row(t("props.size_on_disk_lbl"), init_size)
                 self.lbl_contains_val: Gtk.Label | None = _add_row(t("props.contains_lbl"), init_size)
             else:
-                sz = meta.size if meta else max(0, entry.size)
+                sz = meta.size if meta else max(0, int(getattr(entry, "size", 0) or 0))
                 disk_sz = meta.size_on_disk if meta else compute_size_on_disk(sz)
                 self.lbl_size_val = _add_row(
                     t("details.size_lbl"),
@@ -1638,6 +1911,41 @@ if _HAS_GTK:
 
             page.append(grid)
             return page
+
+        def _resolve_default_app_name(self, mime_type: str) -> str:
+            try:
+                if mime_type and hasattr(Gio, "AppInfo"):
+                    app = Gio.AppInfo.get_default_for_type(mime_type, False)
+                    if app is not None:
+                        return str(app.get_display_name() or app.get_name() or self._t("props.unknown_app"))
+            except Exception:
+                pass
+            return self._t("props.unknown_app")
+
+        def _on_change_opens_with(self, mime_type: str) -> None:
+            target = getattr(self.entry, "path", None) or getattr(self.entry, "uri", "")
+            if not target:
+                return
+            try:
+                ow_mod = importlib.import_module("open_with_dialog")
+                show_fn = getattr(ow_mod, "show_open_with_dialog", None)
+                if callable(show_fn):
+                    show_fn(
+                        self,
+                        target,
+                        mime_type=mime_type,
+                        i18n=self.i18n,
+                        default_always_use=True,
+                        on_launched=lambda app, _def: (
+                            self._opens_with_lbl.set_text(
+                                str(app.get_display_name() or app.get_name() or self._t("props.unknown_app"))
+                            )
+                            if getattr(self, "_opens_with_lbl", None) is not None
+                            else None
+                        ),
+                    )
+            except Exception:
+                pass
 
         def _build_permissions_tab(self) -> Gtk.Widget:
             t = self._t

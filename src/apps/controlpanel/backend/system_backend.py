@@ -1084,15 +1084,216 @@ def make_sys_sidebar_aurora() -> Gtk.DrawingArea:
     return area
 
 
+def _find_system_ui_asset(*rel_parts: str) -> Path | None:
+    """Locate optional local BYOA Win7 branding/UI PNG asset (ADR-0005) with safe None fallback."""
+    here = Path(__file__).resolve()
+    rel = Path(*rel_parts)
+    cp_dir = here.parent.parent
+    candidates = [
+        cp_dir / "assets" / rel,
+        cp_dir / "assets" / rel.name,
+        cp_dir.parent / "common" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-apps" / "controlpanel" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / rel,
+    ]
+    if len(here.parents) > 4:
+        candidates.append(here.parents[4] / "local-assets" / "ui" / rel)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def collect_sysdm_info() -> dict[str, Any]:
+    """
+    Collect real Linux system properties for the native 5-tab `sysdm.cpl` dialog
+    (Computer Name / Hardware / Advanced / System Protection / Remote).
+    Uses fast file reads and guarded short-timeout probes with safe headless fallback.
+    """
+    base = collect_system_info()
+    hostname = base.get("hostname", socket.gethostname() or "localhost")
+    chassis = ""
+    hardware_vendor = ""
+    hardware_model = ""
+    default_target = "graphical.target"
+
+    # 1. hostnamectl JSON probe (falls back gracefully on Windows/minimal containers)
+    if shutil.which("hostnamectl"):
+        try:
+            proc = subprocess.run(
+                ["hostnamectl", "--json=short"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                j = json.loads(proc.stdout)
+                hostname = str(j.get("StaticHostname") or j.get("Hostname") or hostname)
+                chassis = str(j.get("Chassis") or "")
+                hardware_vendor = str(j.get("HardwareVendor") or "")
+                hardware_model = str(j.get("HardwareModel") or "")
+        except Exception:
+            pass
+
+    # DMI sysfs fallback for motherboard/vendor
+    for attr_name, dmi_path in (
+        ("vendor", Path("/sys/class/dmi/id/sys_vendor")),
+        ("model", Path("/sys/class/dmi/id/product_name")),
+    ):
+        if attr_name == "vendor" and not hardware_vendor and dmi_path.is_file():
+            try:
+                hardware_vendor = dmi_path.read_text(encoding="utf-8", errors="ignore").strip()
+            except OSError:
+                pass
+        if attr_name == "model" and not hardware_model and dmi_path.is_file():
+            try:
+                hardware_model = dmi_path.read_text(encoding="utf-8", errors="ignore").strip()
+            except OSError:
+                pass
+
+    # 2. PCI hardware devices summary
+    pci_devices: list[str] = []
+    if shutil.which("lspci"):
+        try:
+            proc = subprocess.run(["lspci"], capture_output=True, text=True, timeout=1.5, check=False)
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    parts = line.split(" ", 1)
+                    if len(parts) == 2 and parts[1].strip():
+                        pci_devices.append(parts[1].strip())
+                    if len(pci_devices) >= 18:
+                        break
+        except Exception:
+            pass
+
+    # 3. Swap / virtual memory + systemd default target
+    swap_total_mb = 0
+    swap_free_mb = 0
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("SwapTotal:"):
+                    swap_total_mb = int(line.split()[1]) // 1024
+                elif line.startswith("SwapFree:"):
+                    swap_free_mb = int(line.split()[1]) // 1024
+        except Exception:
+            pass
+
+    if shutil.which("systemctl"):
+        try:
+            proc = subprocess.run(
+                ["systemctl", "get-default"],
+                capture_output=True,
+                text=True,
+                timeout=1.0,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                default_target = proc.stdout.strip()
+        except Exception:
+            pass
+
+    # 4. System Protection volumes + snapshot tools
+    volumes: list[dict[str, Any]] = []
+    try:
+        du = shutil.disk_usage(os.path.abspath(os.sep))
+        volumes.append(
+            {
+                "mount": os.path.abspath(os.sep),
+                "total_gb": round(du.total / (1024 ** 3), 1),
+                "used_gb": round(du.used / (1024 ** 3), 1),
+                "free_gb": round(du.free / (1024 ** 3), 1),
+            }
+        )
+    except OSError:
+        pass
+
+    snapshot_tools = [tool for tool in ("snapper", "timeshift", "btrfs") if shutil.which(tool)]
+
+    # 5. Remote services status (sshd & gnome-remote-desktop)
+    def _svc_state(unit: str, user_bus: bool = False) -> str:
+        if not shutil.which("systemctl"):
+            return "unknown"
+        cmd = ["systemctl"] + (["--user"] if user_bus else []) + ["is-active", unit]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1.0, check=False)
+            return (proc.stdout.strip() or "inactive")
+        except Exception:
+            return "unknown"
+
+    sshd_state = _svc_state("sshd.service", user_bus=False)
+    grd_state = _svc_state("gnome-remote-desktop.service", user_bus=True)
+
+    return {
+        "hostname": hostname,
+        "workgroup": "WORKGROUP",
+        "os_pretty": base.get("os_pretty", platform.platform()),
+        "kernel": base.get("kernel", platform.release()),
+        "arch": base.get("arch", platform.machine()),
+        "bits": base.get("bits", "64"),
+        "desktop": base.get("desktop", "GNOME"),
+        "session": base.get("session", "Wayland"),
+        "cpu_model": base.get("cpu_model", platform.processor() or "CPU"),
+        "cpu_cores": base.get("cpu_cores", os.cpu_count() or 1),
+        "mem_total_gb": base.get("mem_total_gb", 0.0),
+        "mem_avail_gb": base.get("mem_avail_gb", 0.0),
+        "swap_total_mb": swap_total_mb,
+        "swap_free_mb": swap_free_mb,
+        "chassis": chassis or "desktop",
+        "hardware_vendor": hardware_vendor or "Generic PC",
+        "hardware_model": hardware_model or base.get("arch", "x86_64"),
+        "pci_devices": pci_devices,
+        "default_target": default_target,
+        "volumes": volumes,
+        "snapshot_tools": snapshot_tools,
+        "sshd_state": sshd_state,
+        "grd_state": grd_state,
+        "username": base.get("username", getpass.getuser()),
+        "home_dir": str(Path.home()),
+    }
+
+
 def make_sys_edition_orb() -> Gtk.DrawingArea:
-    """100% original clean-room 96px glossy Aero7 edition glass orb for System Properties."""
+    """Win7 System edition graphic: loads local BYOA `branding/system-win7-logo.png` if present, else clean-room Cairo orb."""
+    logo_surf: cairo.ImageSurface | None = None
+    for rel in (("branding", "system-win7-logo.png"), ("branding", "system-win7-logo-100.png")):
+        asset = _find_system_ui_asset(*rel)
+        if asset is not None:
+            try:
+                surf = cairo.ImageSurface.create_from_png(str(asset))
+                if surf.get_width() > 0 and surf.get_height() > 0:
+                    logo_surf = surf
+                    break
+            except Exception:
+                continue
+
     da = Gtk.DrawingArea()
-    da.set_content_width(96)
+    da.set_content_width(140 if logo_surf is not None else 96)
     da.set_content_height(96)
     da.set_halign(Gtk.Align.END)
     da.set_valign(Gtk.Align.START)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if logo_surf is not None and w > 0 and h > 0:
+            sw, sh = float(logo_surf.get_width()), float(logo_surf.get_height())
+            if sw > 0 and sh > 0:
+                sc = min(float(w) / sw, float(h) / sh, 1.0)
+                dx = float(w) - sw * sc
+                dy = (float(h) - sh * sc) * 0.5
+                cr.save()
+                cr.translate(dx, dy)
+                cr.scale(sc, sc)
+                cr.set_source_surface(logo_surf, 0.0, 0.0)
+                if hasattr(cairo, "FILTER_BEST"):
+                    cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
+                return
         cx, cy = w / 2.0, h / 2.0
         r = min(w, h) / 2.0 - 4.0
 

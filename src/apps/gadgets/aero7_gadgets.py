@@ -68,16 +68,20 @@ from gadget_widgets import (  # noqa: E402
     CalendarGadget,
     ClockGadget,
     CpuMeterGadget,
+    FeedHeadlinesGadget,
     FloatingGadgetWindow,
     GadgetHoverContainer,
     SlideShowGadget,
     StickyNoteGadget,
     StickyNotesStore,
+    WeatherGadget,
     draw_calendar_compact,
     draw_clock_artwork,
     draw_cpumeter_artwork,
+    draw_feeds_artwork,
     draw_slideshow_preview_artwork,
     draw_sticky_preview_artwork,
+    draw_weather_artwork,
     get_clock_now,
     get_metrics_reader,
 )
@@ -672,6 +676,20 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             area.set_content_height(64)
             area.set_draw_func(self._draw_slideshow_tile)
             preview = area
+        elif gid == "weather":
+            area = Gtk.DrawingArea()
+            area.set_content_width(82)
+            area.set_content_height(64)
+            area.set_draw_func(
+                lambda _a, cr, w, h: draw_weather_artwork(cr, w, h, i18n=self.i18n)
+            )
+            preview = area
+        elif gid == "feeds":
+            area = Gtk.DrawingArea()
+            area.set_content_width(78)
+            area.set_content_height(68)
+            area.set_draw_func(lambda _a, cr, w, h: draw_feeds_artwork(cr, w, h))
+            preview = area
         else:
             area = Gtk.DrawingArea()
             area.set_content_width(68)
@@ -1166,7 +1184,10 @@ class Aero7GadgetsApp(Gtk.Application):
             ctrl.set_window_flags(always_on_top=bool(above))
 
     def _attach_floating_dwm_bridge(self, win: FloatingGadgetWindow) -> AeroDwmWindowController:
-        """Attach opt-in `aero_dwm_v1` blur-behind + taskbar/peek/above flags on aero7-dwm."""
+        """Return existing or attach opt-in `aero_dwm_v1` controller on `FloatingGadgetWindow`."""
+        existing = getattr(win, "_dwm_controller", None)
+        if existing is not None:
+            return existing
         flags = build_window_flags(
             always_on_top=bool(getattr(win, "always_on_top", False)),
             skip_taskbar=True,
@@ -1182,6 +1203,33 @@ class Aero7GadgetsApp(Gtk.Application):
         )
         setattr(win, "_dwm_controller", ctrl)
         return ctrl
+
+    def _get_sibling_rects(self, exclude_key: str) -> list[tuple[int, int, int, int]]:
+        rects: list[tuple[int, int, int, int]] = []
+        for k, w in self._floating.items():
+            if k == exclude_key:
+                continue
+            pos = w.saved_position or self.config.get_position(k)
+            try:
+                ww = max(120, int(w.get_width() or 166))
+                wh = max(100, int(w.get_height() or 156))
+            except Exception:
+                ww, wh = 166, 156
+            rects.append((int(pos[0]), int(pos[1]), ww, wh))
+        return rects
+
+    def _get_work_rect(self) -> tuple[int, int, int, int]:
+        try:
+            disp = Gdk.Display.get_default()
+            if disp is not None:
+                mons = disp.get_monitors()
+                if mons is not None and mons.get_n_items() > 0:
+                    m0 = mons.get_item(0)
+                    geo = m0.get_geometry()
+                    return (int(geo.x), int(geo.y), int(geo.width), max(200, int(geo.height) - 50))
+        except Exception:
+            pass
+        return (0, 0, 2560, 1390)
 
     def on_gadget_position_changed(self, instance_key: str, x: int, y: int) -> None:
         self.config.set_position(instance_key, x, y)
@@ -1320,6 +1368,24 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_close=lambda: self._close_instance("calendar"),
             )
             cycle_cb = widget.cycle_style
+        elif norm == "weather":
+            widget = WeatherGadget(
+                self.i18n,
+                width=166,
+                height=124,
+                on_open_gallery=self.open_gallery,
+                on_close=lambda: self._close_instance("weather"),
+            )
+            cycle_cb = widget.cycle_style
+        elif norm == "feeds":
+            widget = FeedHeadlinesGadget(
+                self.i18n,
+                width=196,
+                height=172,
+                on_open_gallery=self.open_gallery,
+                on_close=lambda: self._close_instance("feeds"),
+            )
+            cycle_cb = widget.reload_feeds
         else:  # slideshow
             widget = SlideShowGadget(
                 self.i18n,
@@ -1349,6 +1415,8 @@ class Aero7GadgetsApp(Gtk.Application):
             on_always_on_top_changed=self.on_gadget_always_on_top_changed,
             on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
+            get_siblings_cb=self._get_sibling_rects,
+            get_work_rect_cb=self._get_work_rect,
         )
         self._attach_floating_dwm_bridge(win)
         self._floating[norm] = win
@@ -1392,6 +1460,8 @@ class Aero7GadgetsApp(Gtk.Application):
             on_always_on_top_changed=self.on_gadget_always_on_top_changed,
             on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
+            get_siblings_cb=self._get_sibling_rects,
+            get_work_rect_cb=self._get_work_rect,
         )
         self._attach_floating_dwm_bridge(win)
         self._floating[key] = win

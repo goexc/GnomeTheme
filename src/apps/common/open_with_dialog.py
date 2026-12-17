@@ -17,6 +17,9 @@ GSettings-synced localization via BaseI18n:
 from __future__ import annotations
 
 import mimetypes
+import os
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -121,6 +124,10 @@ OPEN_WITH_STRINGS: dict[str, dict[str, str]] = {
         "openwith.recommended": "Recommended Programs",
         "openwith.other": "Other Programs",
         "openwith.always_use": "Always use the selected program to open this kind of file",
+        "openwith.browse": "Browse...",
+        "openwith.browse_title": "Open with...",
+        "openwith.filter_programs": "Programs (*)",
+        "openwith.filter_all": "All Files (*.*)",
         "openwith.no_apps": "No installed applications found.",
         "openwith.launch_error_title": "Cannot Open File",
         "openwith.launch_error_msg": "Could not launch \"{app}\" for \"{name}\":\n{error}",
@@ -134,6 +141,10 @@ OPEN_WITH_STRINGS: dict[str, dict[str, str]] = {
         "openwith.recommended": "推荐的程序",
         "openwith.other": "其他程序",
         "openwith.always_use": "始终使用选择的程序打开这种文件",
+        "openwith.browse": "浏览(B)...",
+        "openwith.browse_title": "打开方式...",
+        "openwith.filter_programs": "程序 (*)",
+        "openwith.filter_all": "所有文件 (*.*)",
         "openwith.no_apps": "未找到已安装的应用程序。",
         "openwith.launch_error_title": "无法打开文件",
         "openwith.launch_error_msg": "无法使用“{app}”打开“{name}”：\n{error}",
@@ -147,6 +158,10 @@ OPEN_WITH_STRINGS: dict[str, dict[str, str]] = {
         "openwith.recommended": "建議的程式",
         "openwith.other": "其他程式",
         "openwith.always_use": "永遠用選取的程式來開啟這種檔案",
+        "openwith.browse": "瀏覽(B)...",
+        "openwith.browse_title": "開啟檔案...",
+        "openwith.filter_programs": "程式 (*)",
+        "openwith.filter_all": "所有檔案 (*.*)",
         "openwith.no_apps": "找不到已安裝的應用程式。",
         "openwith.launch_error_title": "無法開啟檔案",
         "openwith.launch_error_msg": "無法使用「{app}」開啟「{name}」：\n{error}",
@@ -160,6 +175,10 @@ OPEN_WITH_STRINGS: dict[str, dict[str, str]] = {
         "openwith.recommended": "推奨されたプログラム",
         "openwith.other": "他のプログラム",
         "openwith.always_use": "この種類のファイルを開くときは、選択したプログラムをいつも使う",
+        "openwith.browse": "参照(B)...",
+        "openwith.browse_title": "プログラムから開く...",
+        "openwith.filter_programs": "プログラム (*)",
+        "openwith.filter_all": "すべてのファイル (*.*)",
         "openwith.no_apps": "インストールされているアプリケーションが見つかりません。",
         "openwith.launch_error_title": "ファイルを開けません",
         "openwith.launch_error_msg": "\"{name}\" を \"{app}\" で起動できませんでした:\n{error}",
@@ -173,6 +192,10 @@ OPEN_WITH_STRINGS: dict[str, dict[str, str]] = {
         "openwith.recommended": "권장된 프로그램",
         "openwith.other": "다른 프로그램",
         "openwith.always_use": "이 종류의 파일을 열 때 항상 선택된 프로그램 사용",
+        "openwith.browse": "찾아보기(B)...",
+        "openwith.browse_title": "연결 프로그램...",
+        "openwith.filter_programs": "프로그램 (*)",
+        "openwith.filter_all": "모든 파일 (*.*)",
         "openwith.no_apps": "설치된 응용 프로그램을 찾을 수 없습니다.",
         "openwith.launch_error_title": "파일을 열 수 없음",
         "openwith.launch_error_msg": "\"{app}\" 프로그램으로 \"{name}\" 파일을 실행할 수 없습니다:\n{error}",
@@ -347,6 +370,57 @@ def collect_apps_for_mime(mime_type: str) -> tuple[list[Any], list[Any]]:
 
     other.sort(key=lambda a: _app_info_label(a).lower())
     return recommended, other
+
+
+def create_custom_executable_app_info(executable_path: str | Path) -> Any:
+    """
+    Create a Gio.AppInfo (or lightweight fallback handle) for an arbitrary user-browsed
+    executable path picked via Aero7FileDialog (`Browse...`).
+    """
+    exe = str(Path(executable_path).expanduser())
+    name = Path(exe).name or exe
+    if Gio is not None and hasattr(Gio, "AppInfo") and hasattr(Gio.AppInfo, "create_from_commandline"):
+        try:
+            cmdline = f"{shlex.quote(exe)} %f"
+            flags = getattr(Gio, "AppInfoCreateFlags", None)
+            create_flag = getattr(flags, "NONE", 0) if flags is not None else 0
+            return Gio.AppInfo.create_from_commandline(cmdline, name, create_flag)
+        except Exception:
+            pass
+
+    class _CustomExecAppInfo:
+        def __init__(self, path_str: str, label: str) -> None:
+            self._path = path_str
+            self._label = label
+
+        def get_id(self) -> str:
+            return f"custom:{self._path}"
+
+        def get_display_name(self) -> str:
+            return self._label
+
+        def get_name(self) -> str:
+            return self._label
+
+        def get_description(self) -> str:
+            return self._path
+
+        def get_icon(self) -> Any:
+            return None
+
+        def set_as_default_for_type(self, _mime: str) -> bool:
+            return False
+
+        def launch(self, files: list[Any], _ctx: Any = None) -> bool:
+            args = [self._path]
+            for f in files or []:
+                p = f.get_path() if hasattr(f, "get_path") else str(f)
+                if p:
+                    args.append(str(p))
+            subprocess.Popen(args, start_new_session=True)
+            return True
+
+    return _CustomExecAppInfo(exe, name)
 
 
 def launch_with_app(
@@ -554,13 +628,25 @@ class Aero7OpenWithDialog(Aero7DialogWindow):
         sunken.append(scroll)
         body.append(sunken)
 
-        # Classic Win7 "Always use the selected program..." checkbox
+        # Classic Win7 "Always use the selected program..." checkbox + right-aligned "Browse..." button
+        bottom_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bottom_row.set_hexpand(True)
+
         chk = Gtk.CheckButton(label=t("openwith.always_use"))
         can_default = bool(self.mime_type and self.mime_type != "application/octet-stream")
         chk.set_sensitive(can_default)
         chk.set_active(bool(default_always_use and can_default))
+        chk.set_hexpand(True)
         self._chk_always = chk
-        body.append(chk)
+        bottom_row.append(chk)
+
+        self.btn_browse = Gtk.Button(label=t("openwith.browse"))
+        self.btn_browse.add_css_class("aero7-win7-btn")
+        self.btn_browse.connect("clicked", lambda _b: self._on_browse_program())
+        bottom_row.append(self.btn_browse)
+
+        body.append(bottom_row)
+        self._list_container = list_container
 
         self.client_box.append(body)
 
@@ -648,6 +734,84 @@ class Aero7OpenWithDialog(Aero7DialogWindow):
                 self.btn_ok.set_sensitive(self._selected_app is not None)
         finally:
             self._syncing_selection = False
+
+    def _on_browse_program(self) -> None:
+        """Open shared Win7 Aero7FileDialog (`open_file_dialog`) to select a custom executable."""
+        t = self.i18n.t
+        open_fn = getattr(_a7w, "open_file_dialog", None)
+        if open_fn is None:
+            try:
+                from . import aero7_file_dialog as _afd
+
+                open_fn = _afd.open_file_dialog
+            except Exception:
+                try:
+                    import aero7_file_dialog as _afd  # type: ignore[no-redef]
+
+                    open_fn = _afd.open_file_dialog
+                except Exception:
+                    open_fn = None
+        if open_fn is None:
+            return
+
+        init_dir = "/usr/bin" if os.path.isdir("/usr/bin") else str(Path.home())
+
+        def _picked(chosen_path: str | None) -> None:
+            if not chosen_path:
+                return
+            custom_app = create_custom_executable_app_info(chosen_path)
+            self.recommended_apps.insert(0, custom_app)
+            if self._rec_list is None:
+                rec_hdr = Gtk.Label(label=t("openwith.recommended"), xalign=0.0)
+                rec_hdr.add_css_class("aero7-propsheet-group-title")
+                rec_hdr.set_margin_start(4)
+                self._rec_list = self._build_app_listbox([custom_app], is_recommended=True)
+                self._list_container.prepend(self._rec_list)
+                self._list_container.prepend(rec_hdr)
+                row = self._rec_list.get_row_at_index(0)
+            else:
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                row_box.set_margin_top(4)
+                row_box.set_margin_bottom(4)
+                row_box.set_margin_start(6)
+                row_box.set_margin_end(6)
+                ico = _make_app_icon_widget(custom_app, 32)
+                ico.set_valign(Gtk.Align.CENTER)
+                row_box.append(ico)
+                txt_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                txt_col.set_hexpand(True)
+                txt_col.set_valign(Gtk.Align.CENTER)
+                name_lbl = Gtk.Label(label=_app_info_label(custom_app), xalign=0.0)
+                name_lbl.add_css_class("aero7-dialog-message")
+                name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                txt_col.append(name_lbl)
+                desc_lbl = Gtk.Label(label=str(chosen_path), xalign=0.0)
+                desc_lbl.add_css_class("aero7-dialog-sub")
+                desc_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                desc_lbl.set_max_width_chars(44)
+                txt_col.append(desc_lbl)
+                row_box.append(txt_col)
+                row = Gtk.ListBoxRow()
+                row.set_child(row_box)
+                self._row_app_map[row] = custom_app
+                self._rec_list.prepend(row)
+            if row is not None and self._rec_list is not None:
+                self._rec_list.select_row(row)
+                self._selected_app = custom_app
+                if self.btn_ok is not None:
+                    self.btn_ok.set_sensitive(True)
+
+        open_fn(
+            self,
+            title=t("openwith.browse_title"),
+            initial_dir=init_dir,
+            filters=[
+                (t("openwith.filter_programs"), ["*"]),
+                (t("openwith.filter_all"), ["*.*"]),
+            ],
+            callback=_picked,
+            i18n=self.i18n,
+        )
 
     def _on_ok(self) -> None:
         app = self._selected_app

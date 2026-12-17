@@ -8,4 +8,5 @@ __all__ = [
     "deskicons_dialog",
     "sound_dialog",
     "mouse_dialog",
+    "sysdm_dialog",
 ]

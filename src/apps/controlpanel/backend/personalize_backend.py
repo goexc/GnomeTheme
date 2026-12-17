@@ -48,6 +48,87 @@ try:
 except Exception:
     _shared_pixbuf_to_surface = None  # type: ignore[assignment]
 
+try:
+    from common.aero7_window import (
+        compute_win7_colorization_params,
+        hex_to_win7_hsl,
+        win7_hsl_to_hex,
+    )
+except Exception:
+    def hex_to_win7_hsl(hex_color: str | None) -> tuple[float, float, float]:
+        raw = (hex_color or "#74B8FC").strip().lstrip("#")
+        if len(raw) == 6:
+            r, g, b = int(raw[0:2], 16) / 255.0, int(raw[2:4], 16) / 255.0, int(raw[4:6], 16) / 255.0
+        else:
+            r, g, b = 116 / 255.0, 184 / 255.0, 252 / 255.0
+        h, l_val, s_val = colorsys.rgb_to_hls(r, g, b)
+        return ((h * 360.0) % 360.0, s_val, l_val)
+
+    def win7_hsl_to_hex(h: float, s: float, l: float) -> str:
+        r, g, b = colorsys.hls_to_rgb((float(h) % 360.0) / 360.0, max(0.0, min(1.0, float(l))), max(0.0, min(1.0, float(s))))
+        return f"#{int(round(r * 255)):02X}{int(round(g * 255)):02X}{int(round(b * 255)):02X}"
+
+    def compute_win7_colorization_params(
+        hex_color: str | None,
+        intensity_pct: float = 30.0,
+        transparent: bool = True,
+    ) -> dict[str, Any]:
+        t = max(0.0, min(1.0, float(intensity_pct) / 100.0))
+        norm = (hex_color or "#74B8FC").strip().upper()
+        if not norm.startswith("#"):
+            norm = f"#{norm}"
+        return {
+            "hex": norm,
+            "intensity_pct": round(t * 100.0, 2),
+            "transparent": bool(transparent),
+            "ColorBalance": 0.74 if not transparent else round(0.02 + 0.62 * t, 4),
+            "AfterglowBalance": 0.14 if not transparent else round(0.418, 4),
+            "BlurBalance": 0.06 if not transparent else round(0.44, 4),
+            "ReflectionIntensity": 0.425 if not transparent else 0.50,
+            "glass_opacity": round(0.12 + t * (0.85 - 0.12), 4),
+            "window_glass_opacity": round(0.10 + t * (0.75 - 0.10), 4),
+            "streak_intensity": round(0.28 if transparent else 0.16, 4),
+            "argb_u32": 0x6B74B8FC,
+            "argb_hex": "0x6B74B8FC",
+        }
+
+
+def find_cp_ui_asset(*rel_parts: str) -> Path | None:
+    """Locate optional local BYOA Win7 UI PNG asset (ADR-0005) with clean None fallback."""
+    here = Path(__file__).resolve()
+    rel = Path(*rel_parts)
+    cp_dir = here.parent.parent
+    candidates = [
+        cp_dir / "assets" / rel,
+        cp_dir / "assets" / rel.name,
+        cp_dir.parent / "common" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-apps" / "controlpanel" / "assets" / rel,
+        Path.home() / ".local" / "share" / "aero7-apps" / "controlpanel" / "assets" / rel.name,
+        Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / rel,
+    ]
+    if len(here.parents) > 4:
+        candidates.append(here.parents[4] / "local-assets" / "ui" / rel)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _load_cp_png_surface(*rel_parts: str) -> cairo.ImageSurface | None:
+    asset = find_cp_ui_asset(*rel_parts)
+    if asset is None:
+        return None
+    try:
+        surf = cairo.ImageSurface.create_from_png(str(asset))
+        if surf.get_width() > 0 and surf.get_height() > 0:
+            return surf
+    except Exception:
+        return None
+    return None
+
 from . import hardware_backend as _hw_backend  # noqa: E402
 
 _AVATAR_WRITE_LOCK = threading.Lock()
@@ -595,6 +676,279 @@ def _hsv_to_hex(h_deg: float, s_pct: float, v_pct: float) -> str:
     v = max(0.0, min(1.0, float(v_pct) / 100.0))
     r, g, b = colorsys.hsv_to_rgb(h, s, v)
     return _rgb_to_hex(r, g, b)
+
+
+def _hex_to_hsl(hex_str: str) -> tuple[float, float, float]:
+    """Convert #RRGGBB to Win7 Color Mixer HSL (h_deg [0..360], s_pct [0..100], l_pct [0..100])."""
+    h_deg, s01, l01 = hex_to_win7_hsl(hex_str)
+    return (h_deg, s01 * 100.0, l01 * 100.0)
+
+
+def _hsl_to_hex(h_deg: float, s_pct: float, l_pct: float) -> str:
+    """Convert Win7 Color Mixer HSL (h_deg [0..360], s_pct [0..100], l_pct [0..100]) to #RRGGBB."""
+    return win7_hsl_to_hex(h_deg, float(s_pct) / 100.0, float(l_pct) / 100.0)
+
+
+def default_dwm_config_toml_path() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "aero7-dwm" / "config.toml"
+
+
+def mirror_colorization_to_dwm_config_toml(
+    hex_color: str,
+    intensity_pct: float,
+    transparent: bool = True,
+    *,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """
+    Compute full 4-parameter Win7 colorization and mirror keys into
+    `~/.config/aero7-dwm/config.toml` while preserving all existing unrelated keys.
+    """
+    params = compute_win7_colorization_params(hex_color, intensity_pct, transparent)
+    target = config_path if config_path is not None else default_dwm_config_toml_path()
+
+    updates: dict[str, str] = {
+        "glass_tint_hex": f'"{params["hex"]}"',
+        "glass_opacity": f'{params["glass_opacity"]:.4f}',
+        "glass_transparency": "true" if params["transparent"] else "false",
+        "reflection_intensity": f'{params["ReflectionIntensity"]:.4f}',
+        "enable_blur": "true" if params["transparent"] else "false",
+    }
+
+    existing_lines: list[str] = []
+    try:
+        if target.is_file():
+            existing_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        existing_lines = []
+
+    seen: set[str] = set()
+    out_lines: list[str] = []
+    key_re = re.compile(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(.*)$")
+    for raw in existing_lines:
+        m = key_re.match(raw)
+        if m and m.group(2) in updates:
+            k = m.group(2)
+            if k not in seen:
+                out_lines.append(f"{m.group(1)}{k} = {updates[k]}")
+                seen.add(k)
+            continue
+        out_lines.append(raw)
+
+    for k, val_str in updates.items():
+        if k not in seen:
+            out_lines.append(f"{k} = {val_str}")
+
+    payload = "\n".join(out_lines).rstrip("\n") + "\n"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=str(target.parent), text=True)
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(payload)
+                fh.flush()
+            os.replace(tmp_path, target)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+    except Exception:
+        pass
+    return params
+
+
+_WIN7_STYLE_TO_GNOME: dict[str, str] = {
+    "10": "zoom",       # Fill
+    "6": "scaled",      # Fit
+    "2": "stretched",   # Stretch
+    "0": "centered",    # Center (or wallpaper when TileWallpaper=1)
+    "22": "spanned",
+}
+
+_GNOME_TO_WIN7_STYLE: dict[str, tuple[str, str]] = {
+    "zoom": ("10", "0"),
+    "scaled": ("6", "0"),
+    "stretched": ("2", "0"),
+    "wallpaper": ("0", "1"),
+    "centered": ("0", "0"),
+    "spanned": ("22", "0"),
+}
+
+
+def parse_win7_theme_ini(text: str) -> dict[str, Any]:
+    """
+    Parse a real Windows 7 `.theme` INI file supporting `[Theme]`,
+    `[Control Panel\\Desktop]`, `[VisualStyles]`, `[Slideshow]`, and `[Sounds]`.
+    """
+    sections: dict[str, dict[str, str]] = {}
+    cur_sec = ""
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith((";", "#")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            cur_sec = line[1:-1].strip().lower()
+            sections.setdefault(cur_sec, {})
+            continue
+        if "=" in line and cur_sec:
+            k, v = line.split("=", 1)
+            sections[cur_sec][k.strip().lower()] = v.strip()
+
+    theme_sec = sections.get("theme", {})
+    desk_sec = sections.get("control panel\\desktop", {})
+    vs_sec = sections.get("visualstyles", {})
+    slide_sec = sections.get("slideshow", {})
+    snd_sec = sections.get("sounds", {})
+
+    display_name = theme_sec.get("displayname", "").strip() or "Imported Windows 7 Theme"
+    wallpaper = desk_sec.get("wallpaper", "").strip()
+    tile_wp = desk_sec.get("tilewallpaper", "0").strip() == "1"
+    wp_style = desk_sec.get("wallpaperstyle", "10").strip()
+    if tile_wp and wp_style == "0":
+        picture_options = "wallpaper"
+    else:
+        picture_options = _WIN7_STYLE_TO_GNOME.get(wp_style, "zoom")
+
+    # Parse [VisualStyles] ColorizationColor=0xAARRGGBB or #RRGGBB
+    tint_hex = "#74B8FC"
+    glass_opacity = 0.34
+    raw_color = vs_sec.get("colorizationcolor", "").strip()
+    if raw_color:
+        cleaned = raw_color.lower().removeprefix("0x").lstrip("#")
+        if len(cleaned) == 8:
+            try:
+                alpha_b = int(cleaned[0:2], 16)
+                tint_hex = f"#{cleaned[2:8].upper()}"
+                glass_opacity = round(max(0.12, min(0.85, alpha_b / 255.0)), 3)
+            except ValueError:
+                pass
+        elif len(cleaned) == 6:
+            try:
+                int(cleaned, 16)
+                tint_hex = f"#{cleaned.upper()}"
+            except ValueError:
+                pass
+
+    transparency = vs_sec.get("transparency", "1").strip().lower() not in ("0", "false", "no")
+
+    # Parse [Slideshow]
+    interval_ms_raw = slide_sec.get("interval", "")
+    slideshow_interval_mins = 30
+    if interval_ms_raw:
+        try:
+            ms_val = int(interval_ms_raw)
+            if ms_val > 0:
+                slideshow_interval_mins = max(1, int(round(ms_val / 60000.0)))
+        except ValueError:
+            pass
+    slideshow_shuffle = slide_sec.get("shuffle", "0").strip() in ("1", "true", "yes")
+    images_root = slide_sec.get("imagesrootpath", "").strip()
+    slide_items: list[str] = []
+    for k, v in sorted(slide_sec.items()):
+        if re.fullmatch(r"item\d+path", k) and v.strip():
+            slide_items.append(v.strip())
+    if wallpaper and not slide_items:
+        slide_items = [wallpaper]
+
+    sound_scheme = snd_sec.get("schemename", "").strip() or "Aero7-Sounds"
+
+    return {
+        "name": display_name,
+        "display_name": display_name,
+        "wallpaper": wallpaper,
+        "picture_options": picture_options,
+        "tint": tint_hex,
+        "glass_opacity": glass_opacity,
+        "transparency": transparency,
+        "visual_style_path": vs_sec.get("path", ""),
+        "color_style": vs_sec.get("colorstyle", "NormalColor"),
+        "slideshow_enabled": bool(slide_sec),
+        "slideshow_interval_mins": slideshow_interval_mins,
+        "slideshow_shuffle": slideshow_shuffle,
+        "slideshow_root": images_root,
+        "wallpapers": slide_items,
+        "sound_scheme": sound_scheme,
+    }
+
+
+def export_win7_theme_ini(theme_dict: dict[str, Any]) -> str:
+    """
+    Serialize an Aero7 theme dict to authentic Windows 7 `.theme` INI text
+    supporting `[Theme]`, `[Control Panel\\Desktop]`, `[VisualStyles]`,
+    `[Slideshow]`, and `[Sounds]`.
+    """
+    name = str(theme_dict.get("name") or theme_dict.get("display_name") or "Aero7 Custom Theme").strip()
+    wallpaper = str(theme_dict.get("wallpaper") or "").strip()
+    wallpapers = [str(w).strip() for w in (theme_dict.get("wallpapers") or []) if str(w).strip()]
+    if not wallpaper and wallpapers:
+        wallpaper = wallpapers[0]
+    pic_opt = str(theme_dict.get("picture_options") or "zoom").strip().lower()
+    wp_style, tile_wp = _GNOME_TO_WIN7_STYLE.get(pic_opt, ("10", "0"))
+
+    tint_raw = str(theme_dict.get("tint") or "#74B8FC").strip().lstrip("#").upper()
+    if len(tint_raw) != 6:
+        tint_raw = "74B8FC"
+    try:
+        gop = float(theme_dict.get("glass_opacity", 0.34))
+    except (TypeError, ValueError):
+        gop = 0.34
+    alpha_b = max(0x1F, min(0xFF, int(round(max(0.12, min(0.95, gop)) * 255.0))))
+    colorization_hex = f"0X{alpha_b:02X}{tint_raw}"
+    transparent = bool(theme_dict.get("transparency", True))
+    sound_scheme = str(theme_dict.get("sound_scheme") or "Aero7-Sounds").strip()
+
+    lines = [
+        "; Aero7 Glass Suite - Windows 7 Theme Package",
+        "[Theme]",
+        f"DisplayName={name}",
+        "",
+        "[Control Panel\\Desktop]",
+        f"Wallpaper={wallpaper}",
+        f"TileWallpaper={tile_wp}",
+        f"WallpaperStyle={wp_style}",
+        "",
+        "[VisualStyles]",
+        "Path=%ResourceDir%\\Themes\\Aero\\Aero.msstyles",
+        "ColorStyle=NormalColor",
+        "Size=NormalSize",
+        f"ColorizationColor={colorization_hex}",
+        f"Transparency={'1' if transparent else '0'}",
+        "AutoColorization=0",
+        "",
+    ]
+
+    if wallpapers or theme_dict.get("slideshow_enabled"):
+        try:
+            mins = max(1, int(theme_dict.get("slideshow_interval_mins", 30)))
+        except (TypeError, ValueError):
+            mins = 30
+        shuffle = "1" if theme_dict.get("slideshow_shuffle") else "0"
+        root_dir = str(theme_dict.get("slideshow_root") or (str(Path(wallpapers[0]).parent) if wallpapers else ""))
+        lines.extend(
+            [
+                "[Slideshow]",
+                f"Interval={mins * 60000}",
+                f"Shuffle={shuffle}",
+                f"ImagesRootPath={root_dir}",
+            ]
+        )
+        for idx, wp_item in enumerate(wallpapers):
+            lines.append(f"Item{idx}Path={wp_item}")
+        lines.append("")
+
+    lines.extend(
+        [
+            "[Sounds]",
+            f"SchemeName={sound_scheme}",
+            "",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def _find_win7_swatch_name(hex_str: str, t_fn: Callable[..., str]) -> str:
@@ -2997,14 +3351,30 @@ def _make_bottom_tile_color_icon(state: dict[str, Any]) -> Gtk.DrawingArea:
 
 
 def _make_bottom_tile_sound_icon() -> Gtk.DrawingArea:
-    """Authentic 1:1 clean-room Win7 Sounds icon (56x48): angled glossy speaker + 3 blue musical notes."""
+    """Authentic Win7 Sounds icon (56x48): uses local BYOA `controlpanel/mmsys-200.png` if present, else Cairo fallback."""
     da = Gtk.DrawingArea()
     da.set_content_width(56)
     da.set_content_height(48)
     da.set_halign(Gtk.Align.CENTER)
     da.set_valign(Gtk.Align.CENTER)
+    sprite_surf = _load_cp_png_surface("controlpanel", "mmsys-200.png")
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if sprite_surf is not None and w > 0 and h > 0:
+            sw, sh = float(sprite_surf.get_width()), float(sprite_surf.get_height())
+            if sw > 0 and sh > 0:
+                sc = min(float(w) / sw, float(h) / sh)
+                dx = (float(w) - sw * sc) * 0.5
+                dy = (float(h) - sh * sc) * 0.5
+                cr.save()
+                cr.translate(dx, dy)
+                cr.scale(sc, sc)
+                cr.set_source_surface(sprite_surf, 0.0, 0.0)
+                if hasattr(cairo, "FILTER_BEST"):
+                    cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
+                return
         # 1. Soft floor shadow under angled speaker
         cr.save()
         cr.translate(29.0, 42.5)
@@ -3176,13 +3546,27 @@ def _make_win7_swatch_gem(hex_color: str, width: int = 52, height: int = 52) -> 
 
 
 def _make_win7_info_badge(size: int = 16) -> Gtk.DrawingArea:
-    """Crisp 16x16 Win7 glossy blue circular information icon ('i')."""
+    """Crisp Win7 circular information icon ('i'): uses BYOA `controlpanel/info-badge.png` if present, else Cairo fallback."""
     da = Gtk.DrawingArea()
     da.set_content_width(size)
     da.set_content_height(size)
     da.set_valign(Gtk.Align.CENTER)
+    sprite_surf = _load_cp_png_surface("controlpanel", "info-badge.png")
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if sprite_surf is not None and w > 0 and h > 0:
+            sw, sh = float(sprite_surf.get_width()), float(sprite_surf.get_height())
+            if sw > 0 and sh > 0:
+                sc = min(float(w) / sw, float(h) / sh)
+                cr.save()
+                cr.translate((float(w) - sw * sc) * 0.5, (float(h) - sh * sc) * 0.5)
+                cr.scale(sc, sc)
+                cr.set_source_surface(sprite_surf, 0.0, 0.0)
+                if hasattr(cairo, "FILTER_BEST"):
+                    cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
+                return
         cx, cy = w * 0.5, h * 0.5
         r = min(w, h) * 0.5 - 1.0
         bg = cairo.RadialGradient(cx - r * 0.25, cy - r * 0.35, r * 0.1, cx, cy, r)
@@ -3275,13 +3659,27 @@ def _make_win7_disclosure_orb(expanded_ref: list[bool], hovered_ref: list[bool])
 
 
 def _make_win7_uac_shield_icon(size: int = 16) -> Gtk.DrawingArea:
-    """Crisp 16x16 Win7 4-quadrant UAC shield vector icon (clean-room Cairo)."""
+    """Crisp Win7 UAC shield icon: uses BYOA `controlpanel/uac-shield.png` if present, else Cairo fallback."""
     da = Gtk.DrawingArea()
     da.set_content_width(size)
     da.set_content_height(size)
     da.set_valign(Gtk.Align.CENTER)
+    sprite_surf = _load_cp_png_surface("controlpanel", "uac-shield.png")
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if sprite_surf is not None and w > 0 and h > 0:
+            sw, sh = float(sprite_surf.get_width()), float(sprite_surf.get_height())
+            if sw > 0 and sh > 0:
+                sc = min(float(w) / sw, float(h) / sh)
+                cr.save()
+                cr.translate((float(w) - sw * sc) * 0.5, (float(h) - sh * sc) * 0.5)
+                cr.scale(sc, sc)
+                cr.set_source_surface(sprite_surf, 0.0, 0.0)
+                if hasattr(cairo, "FILTER_BEST"):
+                    cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
+                return
         def _shield_path(inset: float) -> None:
             x0, y0 = 2.0 + inset, 1.2 + inset
             x1 = w - 2.0 - inset
@@ -3426,32 +3824,37 @@ def _make_bg_position_preview(
     return da
 
 
-def _make_hsv_gradient_bar(mode: str, hsv_state: dict[str, Any]) -> Gtk.DrawingArea:
-    """Live Cairo HSV gradient strip for Hue / Saturation / Brightness mixer sliders."""
+def _make_hsv_gradient_bar(mode: str, hsl_state: dict[str, Any]) -> Gtk.DrawingArea:
+    """Live Cairo Win7 HSL gradient strip for Hue / Saturation / Brightness (Lightness) mixer sliders."""
     da = Gtk.DrawingArea()
     da.set_hexpand(True)
     da.set_content_height(10)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        h_deg = float(hsv_state.get("h", 210.0))
-        s_pct = float(hsv_state.get("s", 60.0))
-        v_pct = float(hsv_state.get("v", 95.0))
+        h_deg = float(hsl_state.get("h", 210.0))
+        s_pct = float(hsl_state.get("s", 80.0))
+        l_pct = float(hsl_state.get("l", hsl_state.get("v", 55.0)))
+        h_norm = (h_deg % 360.0) / 360.0
+        s01 = max(0.0, min(1.0, s_pct / 100.0))
+        l01 = max(0.0, min(1.0, l_pct / 100.0))
         grad = cairo.LinearGradient(0.0, 0.0, float(w), 0.0)
         if mode == "h":
             for i in range(7):
                 frac = i / 6.0
-                r, g, b = colorsys.hsv_to_rgb(frac, 0.85, 0.95)
+                r, g, b = colorsys.hls_to_rgb(frac, 0.50, 0.90)
                 grad.add_color_stop_rgb(frac, r, g, b)
         elif mode == "s":
-            r0, g0, b0 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, 0.0, max(0.25, v_pct / 100.0))
-            r1, g1, b1 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, 1.0, max(0.25, v_pct / 100.0))
+            l_eff = max(0.18, min(0.82, l01))
+            r0, g0, b0 = colorsys.hls_to_rgb(h_norm, l_eff, 0.0)
+            r1, g1, b1 = colorsys.hls_to_rgb(h_norm, l_eff, 1.0)
             grad.add_color_stop_rgb(0.0, r0, g0, b0)
             grad.add_color_stop_rgb(1.0, r1, g1, b1)
         else:
-            r0, g0, b0 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s_pct / 100.0, 0.0)
-            r1, g1, b1 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s_pct / 100.0, 1.0)
-            grad.add_color_stop_rgb(0.0, r0, g0, b0)
-            grad.add_color_stop_rgb(1.0, r1, g1, b1)
+            # Authentic Win7 HSL Brightness/Lightness bar: 0% black -> 50% vivid chroma -> 100% crisp white
+            r_mid, g_mid, b_mid = colorsys.hls_to_rgb(h_norm, 0.5, s01)
+            grad.add_color_stop_rgb(0.0, 0.0, 0.0, 0.0)
+            grad.add_color_stop_rgb(0.5, r_mid, g_mid, b_mid)
+            grad.add_color_stop_rgb(1.0, 1.0, 1.0, 1.0)
         cr.set_source(grad)
         cr.rectangle(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
         cr.fill()

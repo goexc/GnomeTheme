@@ -115,6 +115,107 @@ WINVER_DEFAULT_WIDTH = 520
 WINVER_DEFAULT_HEIGHT = 410
 
 
+def find_common_ui_asset(*rel_parts: str, extra_dirs: Sequence[Path] | None = None) -> Path | None:
+    """
+    Locate an optional local BYOA Win7 UI PNG asset (ADR-0005) under installed
+    `apps/common/assets/` (or sibling app `assets/` / dev `local-assets/ui/`).
+    Returns None cleanly when absent (e.g. clean-room CI `--no-byoa` builds).
+    """
+    here = Path(__file__).resolve()
+    rel = Path(*rel_parts)
+    candidates: list[Path] = []
+    if extra_dirs:
+        for d in extra_dirs:
+            candidates.append(Path(d) / rel)
+    candidates.extend(
+        [
+            here.parent / "assets" / rel,
+            Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / rel,
+        ]
+    )
+    if len(rel_parts) >= 2 and rel_parts[0] == "branding":
+        candidates.append(here.parent.parent / "shutdown" / "assets" / rel_parts[-1])
+        candidates.append(here.parent.parent / "shutdown" / "assets" / rel)
+        candidates.append(Path.home() / ".local" / "share" / "aero7-apps" / "shutdown" / "assets" / rel_parts[-1])
+    if len(rel_parts) >= 2 and rel_parts[0] == "controlpanel":
+        candidates.append(here.parent.parent / "controlpanel" / "assets" / rel_parts[-1])
+        candidates.append(Path.home() / ".local" / "share" / "aero7-apps" / "controlpanel" / "assets" / rel_parts[-1])
+    # Dev checkout fallback (src/apps/common -> repo/local-assets/ui)
+    for up in (2, 3):
+        if len(here.parents) > up:
+            candidates.append(here.parents[up] / "local-assets" / "ui" / rel)
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _make_taskdialog_icon_widget(
+    icon_spec: str | None,
+    pixel_size: int = 36,
+    css_class: str = "aero7-app-icon",
+) -> Gtk.Widget | None:
+    """
+    Build a TaskDialog icon widget, preferring local BYOA Win7 original sprites
+    (`controlpanel/uac-shield.png` for shield/uac, `controlpanel/info-badge.png` for info)
+    and falling back seamlessly to `make_color_icon()`.
+    """
+    resolved_icon, icon_fallback = resolve_taskdialog_icon(icon_spec)
+    if not resolved_icon:
+        return None
+
+    low = (icon_spec or "").strip().lower()
+    asset_path: Path | None = None
+    if low in ("shield", "uac") or resolved_icon == "security-high":
+        asset_path = find_common_ui_asset("controlpanel", "uac-shield.png")
+    elif low in ("info", "information") or resolved_icon == "dialog-information":
+        asset_path = find_common_ui_asset("controlpanel", "info-badge.png")
+
+    if asset_path is not None:
+        try:
+            if hasattr(Gtk, "Picture") and hasattr(Gtk.Picture, "new_for_filename"):
+                pic = Gtk.Picture.new_for_filename(str(asset_path))
+                pic.set_size_request(pixel_size, pixel_size)
+                if hasattr(pic, "set_can_shrink"):
+                    pic.set_can_shrink(True)
+                if hasattr(pic, "set_content_fit") and hasattr(Gtk, "ContentFit"):
+                    pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+                pic.add_css_class(css_class)
+                return pic
+            img = Gtk.Image.new_from_file(str(asset_path))
+            img.set_pixel_size(pixel_size)
+            img.add_css_class(css_class)
+            return img
+        except Exception:
+            pass
+
+    return make_color_icon(resolved_icon, pixel_size, css_class, fallback=icon_fallback)
+
+
+def _load_winver_banner_surface() -> Any | None:
+    """Load local BYOA Win7 `winver-banner.png` / `shutdown-banner.png` as a Cairo surface."""
+    if cairo is None or not hasattr(cairo, "ImageSurface"):
+        return None
+    for rel in (
+        ("branding", "winver-banner.png"),
+        ("branding", "winver-banner-150.png"),
+        ("branding", "shutdown-banner.png"),
+    ):
+        path = find_common_ui_asset(*rel)
+        if path is None:
+            continue
+        try:
+            surf = cairo.ImageSurface.create_from_png(str(path))
+            if surf.get_width() > 0 and surf.get_height() > 0:
+                return surf
+        except Exception:
+            continue
+    return None
+
+
 # ---------------------------------------------------------------------------
 # 5-Language Localization (en, zh-CN, zh-TW, ja, ko — 100% Key Parity)
 # ---------------------------------------------------------------------------
@@ -782,16 +883,16 @@ class Aero7TaskDialog(Aero7DialogWindow):
         self.body_box.set_hexpand(True)
         self.body_box.set_vexpand(True)
 
-        self.main_icon: Gtk.Image | None = None
+        self.main_icon: Gtk.Widget | None = None
         if resolved_icon:
-            self.main_icon = make_color_icon(
-                resolved_icon,
-                36,
-                "aero7-app-icon",
-                fallback=icon_fallback,
+            self.main_icon = _make_taskdialog_icon_widget(
+                icon,
+                pixel_size=36,
+                css_class="aero7-app-icon",
             )
-            self.main_icon.set_valign(Gtk.Align.START)
-            self.body_box.append(self.main_icon)
+            if self.main_icon is not None:
+                self.main_icon.set_valign(Gtk.Align.START)
+                self.body_box.append(self.main_icon)
 
         self.content_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.content_col.add_css_class("aero7-taskdialog-content-col")
@@ -1223,9 +1324,12 @@ class Aero7TaskDialog(Aero7DialogWindow):
             self.footer_icon_widget = None
 
         if icon:
-            resolved, fb = resolve_taskdialog_icon(icon)
-            if resolved:
-                ico = make_color_icon(resolved, 16, "aero7-taskdialog-footer-icon", fallback=fb)
+            ico = _make_taskdialog_icon_widget(
+                icon,
+                pixel_size=16,
+                css_class="aero7-taskdialog-footer-icon",
+            )
+            if ico is not None:
                 ico.set_valign(Gtk.Align.CENTER)
                 self.footer_strip.prepend(ico)
                 self.footer_icon_widget = ico
@@ -1286,8 +1390,9 @@ class Aero7AboutWindowsDialog(Aero7DialogWindow):
         self.add_css_class("aero7-winver-dialog")
 
         self.version_info = dict(version_info) if version_info is not None else collect_system_version_info()
+        self._banner_surface = _load_winver_banner_surface()
 
-        # 1. 86px Cairo Win7 Aurora/Crystal Aero7 brand banner
+        # 1. 86px Win7 brand banner (original BYOA basebrd.dll PNG if present, else Cairo fallback)
         self.banner_area = Gtk.DrawingArea()
         self.banner_area.add_css_class("aero7-winver-banner")
         self.banner_area.set_hexpand(True)
@@ -1376,6 +1481,32 @@ class Aero7AboutWindowsDialog(Aero7DialogWindow):
         width: int,
         height: int,
     ) -> None:
+        surf = getattr(self, "_banner_surface", None)
+        if surf is not None and width > 0 and height > 0:
+            try:
+                sw = float(surf.get_width())
+                sh = float(surf.get_height())
+                if sw > 0 and sh > 0:
+                    cr.save()
+                    cr.set_source_rgb(1.0, 1.0, 1.0)
+                    cr.paint()
+                    pad_x = 18.0
+                    pad_y = 6.0
+                    avail_w = max(1.0, float(width) - pad_x * 2.0)
+                    avail_h = max(1.0, float(height) - pad_y * 2.0)
+                    scale = min(avail_w / sw, avail_h / sh, 1.0)
+                    dx = (float(width) - sw * scale) * 0.5
+                    dy = (float(height) - sh * scale) * 0.5
+                    cr.translate(dx, dy)
+                    cr.scale(scale, scale)
+                    cr.set_source_surface(surf, 0.0, 0.0)
+                    if cairo is not None and hasattr(cairo, "FILTER_BEST"):
+                        cr.get_source().set_filter(cairo.FILTER_BEST)
+                    cr.paint()
+                    cr.restore()
+                    return
+            except Exception:
+                pass
         _draw_winver_aurora_banner(
             cr,
             width,

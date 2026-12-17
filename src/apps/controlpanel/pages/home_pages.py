@@ -25,26 +25,31 @@ _HOME_EXTRA_STRINGS: dict[str, dict[str, str]] = {
     "en": {
         "app.timedate": "Date and Time",
         "app.keyboard": "Keyboard",
+        "app.folder_options": "Folder Options",
         "cat.hardware.keyboard": "Keyboard repeat and cursor blink speed",
     },
     "zh-CN": {
         "app.timedate": "日期和时间",
         "app.keyboard": "键盘",
+        "app.folder_options": "文件夹选项",
         "cat.hardware.keyboard": "键盘重复速度和光标闪烁速度",
     },
     "zh-TW": {
         "app.timedate": "日期和時間",
         "app.keyboard": "鍵盤",
+        "app.folder_options": "資料夾選項",
         "cat.hardware.keyboard": "鍵盤重複速率與游標閃爍速率",
     },
     "ja": {
         "app.timedate": "日付と時刻",
         "app.keyboard": "キーボード",
+        "app.folder_options": "フォルダー オプション",
         "cat.hardware.keyboard": "キーボードの反復速度とカーソル点滅速度",
     },
     "ko": {
         "app.timedate": "날짜 및 시간",
         "app.keyboard": "키보드",
+        "app.folder_options": "폴더 옵션",
         "cat.hardware.keyboard": "키보드 반복 속도 및 커서 깜박임 속도",
     },
 }
@@ -165,15 +170,17 @@ def category_specs(win: Any) -> list[dict[str, Any]]:
                 "desktop background window color icons architecture characters landscapes nature scenes china "
                 "fonts typeface segoe selawik consolas noto antialiasing hinting cleartype gadgets "
                 "taskbar start menu superbar notification area tray icons balloon auto-hide lock peek "
+                "folder options hidden files extensions single click double click "
                 "外观 个性化 玻璃 颜色 透明度 主题 建筑 人物 风景 自然 场景 中国 桌面背景 窗口颜色 桌面图标 壁纸 幻灯片 字体 抗锯齿 微调 小工具 "
-                "任务栏 开始菜单 通知区域 托盘图标 气球 自动隐藏 锁定 "
-                "外觀 佈景主題 投影片 字型 工作列 開始功能表 フォント スライドショー タスクバー スタートメニュー 글꼴 슬라이드 작업 표시줄 시작 메뉴"
+                "任务栏 开始菜单 通知区域 托盘图标 气球 自动隐藏 锁定 文件夹选项 隐藏文件 扩展名 "
+                "外觀 佈景主題 投影片 字型 工作列 開始功能表 資料夾選項 フォント スライドショー タスクバー スタートメニュー フォルダー オプション 글꼴 슬라이드 작업 표시줄 시작 메뉴 폴더 옵션"
             ),
             "tasks": [
                 (t("cat.appearance.theme"), ("page", "personalization")),
                 (t("cat.appearance.bg"), ("page", "desktop_background")),
                 (t("cat.appearance.fonts"), ("page", "fonts")),
                 (t("pers.sidebar.taskbar_start"), ("taskbar_dialog", "taskbar")),
+                (et("app.folder_options"), ("folder_options", "")),
             ],
         },
         {
@@ -223,6 +230,7 @@ def applet_specs(win: Any) -> list[dict[str, Any]]:
         {"id": "gadgets", "title": t("app.gadgets"), "icon": "aero7-gadgets", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
         {"id": "taskmgr", "title": t("app.taskmgr"), "icon": "utilities-system-monitor", "fallback": "preferences-system", "action": ("app", "taskmgr"), "kw": "task manager monitor processes cpu 任务管理器"},
         {"id": "explorer", "title": t("app.explorer"), "icon": "system-file-manager", "fallback": "folder", "action": ("app", "explorer"), "kw": "explorer files folder 文件资源管理器"},
+        {"id": "folder_options", "title": et("app.folder_options"), "icon": "folder", "fallback": "folder", "action": ("folder_options", ""), "kw": "folder options hidden files extensions explorer view search 文件夹选项 隐藏文件 扩展名 資料夾選項 フォルダー オプション 폴더 옵션"},
         {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("sound_dialog", "playback"), "kw": "sound audio volume mute speaker mic pipewire wpctl pactl event scheme aero7-sounds 声音 音量 静音 音效 扬声器 麦克风 音效 サウンド 音量 소리 볼륨"},
         {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("page", "display"), "kw": "display monitor screen resolution scale dpi text scaling night light 显示 分辨率 缩放 夜间模式 顯示 解析度 夜燈 ディスプレイ 解像度 夜間モード 디스플레이 해상도 야간 모드"},
         {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("page", "mouse"), "kw": "mouse pointer cursor theme size speed natural scroll left handed keyboard aero7-cursors adwaita 鼠标 指针 光标 速度 自然滚动 左手 键盘 滑鼠 指標 マウス ポインター カーソル 마우스 포인터 커서"},

@@ -14,10 +14,20 @@ import os
 import random
 import re
 import shutil
+import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-GADGET_ORDER: tuple[str, ...] = ("clock", "cpumeter", "calendar", "notes", "slideshow")
+GADGET_ORDER: tuple[str, ...] = (
+    "clock",
+    "cpumeter",
+    "calendar",
+    "notes",
+    "slideshow",
+    "weather",
+    "feeds",
+)
 
 GADGET_ALIASES: dict[str, str] = {
     "clock": "clock",
@@ -39,6 +49,13 @@ GADGET_ALIASES: dict[str, str] = {
     "photos": "slideshow",
     "picture": "slideshow",
     "pictures": "slideshow",
+    "weather": "weather",
+    "forecast": "weather",
+    "feeds": "feeds",
+    "feed": "feeds",
+    "rss": "feeds",
+    "headlines": "feeds",
+    "news": "feeds",
 }
 
 CLOCK_FACE_COUNT = 4
@@ -66,6 +83,8 @@ DEFAULT_GADGET_POSITIONS: dict[str, dict[str, int]] = {
     "calendar": {"x": 36, "y": 370},
     "notes": {"x": 224, "y": 36},
     "slideshow": {"x": 224, "y": 260},
+    "weather": {"x": 224, "y": 424},
+    "feeds": {"x": 420, "y": 36},
 }
 
 GADGETS_CONFIG_PATH = Path.home() / ".config" / "aero7-gadgets.json"
@@ -651,4 +670,265 @@ def parse_gadgets_cli_args(argv: list[str]) -> dict[str, Any]:
         "close_all": close_all,
         "requested_gadgets": requested_gadgets,
     }
+
+
+# ---------------------------------------------------------------------------
+# Magnetic Screen-Edge & Sibling-Gadget Snap Math (Pure Win7 Sidebar Snap)
+# ---------------------------------------------------------------------------
+
+
+def snap_gadget_position(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    work_rect: tuple[int, int, int, int],
+    siblings: Sequence[tuple[int, int, int, int]] = (),
+    threshold: int = 14,
+) -> tuple[int, int]:
+    """
+    Compute Windows 7 sidebar-style magnetic snapping for a dragged gadget `(x, y, w, h)`
+    against both screen work-area edges `work_rect=(wx, wy, ww, wh)` and sibling gadgets
+    `siblings=[(sx, sy, sw, sh), ...]` within `threshold` logical pixels.
+    """
+    nx = int(round(x))
+    ny = int(round(y))
+    gw = max(1, int(round(w)))
+    gh = max(1, int(round(h)))
+    wx, wy, ww, wh = (int(v) for v in work_rect)
+    thr = max(0, int(threshold))
+
+    best_dx: int | None = None
+    best_dy: int | None = None
+
+    def _offer_x(target_x: int) -> None:
+        nonlocal best_dx
+        delta = target_x - nx
+        if abs(delta) <= thr and (best_dx is None or abs(delta) < abs(best_dx)):
+            best_dx = delta
+
+    def _offer_y(target_y: int) -> None:
+        nonlocal best_dy
+        delta = target_y - ny
+        if abs(delta) <= thr and (best_dy is None or abs(delta) < abs(best_dy)):
+            best_dy = delta
+
+    # 1. Screen work-area edges
+    if ww > 0 and wh > 0:
+        _offer_x(wx)
+        _offer_x(wx + ww - gw)
+        _offer_y(wy)
+        _offer_y(wy + wh - gh)
+
+    # 2. Sibling gadget edges & alignments
+    for sx, sy, sw, sh in siblings:
+        sxi, syi, swi, shi = int(sx), int(sy), max(1, int(sw)), max(1, int(sh))
+        vert_near = not (ny + gh + thr < syi or syi + shi + thr < ny)
+        horiz_near = not (nx + gw + thr < sxi or sxi + swi + thr < nx)
+        if vert_near:
+            _offer_x(sxi + swi)       # snap left edge to sibling right edge
+            _offer_x(sxi - gw)        # snap right edge to sibling left edge
+            _offer_x(sxi)             # align left edges
+            _offer_x(sxi + swi - gw)  # align right edges
+        if horiz_near:
+            _offer_y(syi + shi)       # snap top edge to sibling bottom edge
+            _offer_y(syi - gh)        # snap bottom edge to sibling top edge
+            _offer_y(syi)             # align top edges
+            _offer_y(syi + shi - gh)  # align bottom edges
+
+    if best_dx is not None:
+        nx += best_dx
+    if best_dy is not None:
+        ny += best_dy
+
+    if ww >= gw:
+        nx = max(wx, min(wx + ww - gw, nx))
+    if wh >= gh:
+        ny = max(wy, min(wy + wh - gh, ny))
+    return (nx, ny)
+
+
+# ---------------------------------------------------------------------------
+# Weather & Feed Headlines Pure Offline-Safe Helpers (Zero Pip Dependencies)
+# ---------------------------------------------------------------------------
+
+DEFAULT_WEATHER_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "city": "Redmond, WA",
+        "temp_c": 21,
+        "high_c": 24,
+        "low_c": 14,
+        "humidity": 52,
+        "condition": "partly_cloudy",
+        "days": [
+            {"label": "Today", "high_c": 24, "low_c": 14, "condition": "partly_cloudy"},
+            {"label": "Tue", "high_c": 26, "low_c": 15, "condition": "sunny"},
+            {"label": "Wed", "high_c": 19, "low_c": 12, "condition": "rain"},
+        ],
+    },
+    {
+        "city": "Beijing",
+        "temp_c": 24,
+        "high_c": 27,
+        "low_c": 16,
+        "humidity": 44,
+        "condition": "sunny",
+        "days": [
+            {"label": "Today", "high_c": 27, "low_c": 16, "condition": "sunny"},
+            {"label": "Tue", "high_c": 25, "low_c": 15, "condition": "partly_cloudy"},
+            {"label": "Wed", "high_c": 22, "low_c": 13, "condition": "cloudy"},
+        ],
+    },
+    {
+        "city": "Tokyo",
+        "temp_c": 19,
+        "high_c": 22,
+        "low_c": 14,
+        "humidity": 65,
+        "condition": "rain",
+        "days": [
+            {"label": "Today", "high_c": 22, "low_c": 14, "condition": "rain"},
+            {"label": "Tue", "high_c": 23, "low_c": 15, "condition": "partly_cloudy"},
+            {"label": "Wed", "high_c": 25, "low_c": 16, "condition": "sunny"},
+        ],
+    },
+)
+
+DEFAULT_WEATHER_FORECAST: dict[str, Any] = dict(DEFAULT_WEATHER_PRESETS[0])
+
+
+def format_weather_temp(temp_c: float, unit: str = "C") -> str:
+    """Format Celsius temperature in `°C` or `°F`."""
+    if str(unit).upper() == "F":
+        val = int(round((float(temp_c) * 9.0 / 5.0) + 32.0))
+        return f"{val}°F"
+    return f"{int(round(float(temp_c)))}°C"
+
+
+DEFAULT_FEED_HEADLINES: tuple[dict[str, str], ...] = (
+    {
+        "title": "Aero7 Glass Desktop Suite Ready",
+        "link": "",
+        "published": "Today",
+        "source": "Aero7 Feeds",
+    },
+    {
+        "title": "AlmaLinux 10.3 Wayland Session Active",
+        "link": "",
+        "published": "Today",
+        "source": "System Feed",
+    },
+    {
+        "title": "Add RSS or Atom XML feed files to ~/.config/aero7-feeds.xml",
+        "link": "",
+        "published": "Tip",
+        "source": "Feed Headlines",
+    },
+)
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_xml_text(raw: str | None) -> str:
+    if not raw:
+        return ""
+    stripped = _HTML_TAG_RE.sub("", raw)
+    return " ".join(stripped.split()).strip()
+
+
+def _local_tag(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1].lower()
+    return tag.lower()
+
+
+def parse_rss_feed_xml(xml_text: str, *, max_items: int = 8) -> list[dict[str, str]]:
+    """
+    Parse RSS 2.0 (`<rss><channel><item>`) or Atom (`<feed><entry>`) XML using Python stdlib
+    `xml.etree.ElementTree`. Never raises on malformed XML; returns a clean list of dicts
+    with keys `title`, `link`, `published`, `source`.
+    """
+    if not xml_text or not xml_text.strip():
+        return []
+    try:
+        root = ET.fromstring(xml_text.strip())
+    except ET.ParseError:
+        return []
+
+    cap = max(1, int(max_items))
+    items: list[dict[str, str]] = []
+    root_name = _local_tag(root.tag)
+
+    if root_name == "feed":
+        feed_title = ""
+        for child in root:
+            if _local_tag(child.tag) == "title":
+                feed_title = _clean_xml_text(child.text)
+                break
+        for child in root:
+            if _local_tag(child.tag) != "entry":
+                continue
+            title = ""
+            link = ""
+            published = ""
+            for sub in child:
+                st = _local_tag(sub.tag)
+                if st == "title" and not title:
+                    title = _clean_xml_text(sub.text)
+                elif st == "link" and not link:
+                    link = (sub.attrib.get("href") or _clean_xml_text(sub.text)).strip()
+                elif st in ("updated", "published") and not published:
+                    published = _clean_xml_text(sub.text)
+            if title:
+                items.append(
+                    {
+                        "title": title,
+                        "link": link,
+                        "published": published,
+                        "source": feed_title or "Atom Feed",
+                    }
+                )
+                if len(items) >= cap:
+                    break
+        return items
+
+    # RSS 2.0 / RDF channel items
+    channel = None
+    for child in root:
+        if _local_tag(child.tag) == "channel":
+            channel = child
+            break
+    container = channel if channel is not None else root
+    channel_title = ""
+    for child in container:
+        if _local_tag(child.tag) == "title":
+            channel_title = _clean_xml_text(child.text)
+            break
+    for child in container:
+        if _local_tag(child.tag) != "item":
+            continue
+        title = ""
+        link = ""
+        published = ""
+        for sub in child:
+            st = _local_tag(sub.tag)
+            if st == "title" and not title:
+                title = _clean_xml_text(sub.text)
+            elif st == "link" and not link:
+                link = _clean_xml_text(sub.text)
+            elif st in ("pubdate", "date") and not published:
+                published = _clean_xml_text(sub.text)
+        if title:
+            items.append(
+                {
+                    "title": title,
+                    "link": link,
+                    "published": published,
+                    "source": channel_title or "RSS Feed",
+                }
+            )
+            if len(items) >= cap:
+                break
+    return items
+
 

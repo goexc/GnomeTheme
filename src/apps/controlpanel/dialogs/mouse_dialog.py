@@ -20,6 +20,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_file_dialog import open_file_dialog  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7PropertySheetDialog,
     show_aero7_confirm_dialog,
@@ -552,36 +553,16 @@ class Aero7MousePropertiesDialog(Aero7PropertySheetDialog):
 
         def _open_cursor_browse(*_args: Any) -> None:
             rid = self._selected_role_id
-            fd = Gtk.FileDialog()
-            fd.set_title(t("mouse.dlg.browse_title"))
-            fd.set_modal(True)
-            try:
-                filters = Gio.ListStore.new(Gtk.FileFilter)
-                f_cur = Gtk.FileFilter()
-                f_cur.set_name(t("mouse.dlg.browse_filter_cursors"))
-                for pat in ("*.cur", "*.CUR", "*.png", "*.PNG", "*.ico", "*.ICO", "*"):
-                    f_cur.add_pattern(pat)
-                filters.append(f_cur)
-                fd.set_filters(filters)
-                fd.set_default_filter(f_cur)
-                cur_meta = self._current_scheme_meta()
-                cur_base = str(cur_meta.get("base_theme") or "Aero7-Cursors")
-                init_dir = Path.home() / ".local" / "share" / "icons" / cur_base / "cursors"
-                if not init_dir.is_dir():
-                    init_dir = Path.home() / ".local" / "share" / "icons" / "Aero7-Cursors" / "cursors"
-                if init_dir.is_dir():
-                    fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
-            except Exception:
-                pass
+            cur_meta = self._current_scheme_meta()
+            cur_base = str(cur_meta.get("base_theme") or "Aero7-Cursors")
+            init_dir = Path.home() / ".local" / "share" / "icons" / cur_base / "cursors"
+            if not init_dir.is_dir():
+                init_dir = Path.home() / ".local" / "share" / "icons" / "Aero7-Cursors" / "cursors"
 
-            def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-                try:
-                    gf = dialog.open_finish(res)
-                except Exception:
+            def _done(chosen_path: str | None) -> None:
+                if not chosen_path:
                     return
-                if gf is None or not gf.get_path():
-                    return
-                chosen = Path(gf.get_path())
+                chosen = Path(chosen_path)
                 if not chosen.is_file():
                     return
                 surf = _load_cursor_file_surface(chosen, int(self._draft.get("cursor_size", 32)))
@@ -598,7 +579,16 @@ class Aero7MousePropertiesDialog(Aero7PropertySheetDialog):
                 self._reload_pointer_surfaces()
                 self._mark_dirty()
 
-            fd.open(self, None, _done)
+            open_file_dialog(
+                self,
+                title=t("mouse.dlg.browse_title"),
+                initial_dir=init_dir if init_dir.is_dir() else None,
+                filters=[
+                    (t("mouse.dlg.browse_filter_cursors"), ["*.cur", "*.png", "*.ico", "*"]),
+                ],
+                callback=_done,
+                i18n=getattr(self, "i18n", None),
+            )
 
         role_list.connect("row-activated", lambda _lb, _row: _open_cursor_browse())
         btn_browse.connect("clicked", _open_cursor_browse)

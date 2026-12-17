@@ -32,6 +32,7 @@ from common.aero7_window import (  # noqa: E402
     show_aero7_info_dialog,
 )
 from ..backend.personalize_backend import _schema_has_key  # noqa: E402
+from ..dialogs.sysdm_dialog import open_system_properties_dialog  # noqa: E402
 from ..backend.system_backend import (  # noqa: E402
     IDLE_DELAY_OPTIONS,
     LANG_CODES,
@@ -63,10 +64,10 @@ def rebuild_system_page(win: Any) -> None:
     shell, pane = win._make_subpage_shell(
         "system",
         primary_links=[
-            (t("sys.sidebar_devmgr"), lambda: win._dispatch_action(("app", "taskmgr")), False, "uac"),
-            (t("sys.sidebar_remote"), lambda: win.navigate("network"), False, "uac"),
-            (t("sys.sidebar_protect"), lambda: win.navigate("programs"), False, "uac"),
-            (t("sys.sidebar_advanced"), lambda: win._dispatch_action(("gcc", "system")), False, "uac"),
+            (t("sys.sidebar_devmgr"), lambda: open_system_properties_dialog(win, initial_tab=1), False, "uac"),
+            (t("sys.sidebar_remote"), lambda: open_system_properties_dialog(win, initial_tab=4), False, "uac"),
+            (t("sys.sidebar_protect"), lambda: open_system_properties_dialog(win, initial_tab=3), False, "uac"),
+            (t("sys.sidebar_advanced"), lambda: open_system_properties_dialog(win, initial_tab=2), False, "uac"),
         ],
         see_also_links=[
             (t("app.personalization"), lambda: win.navigate("personalization")),
@@ -205,10 +206,7 @@ def rebuild_system_page(win: Any) -> None:
     comp_actions.set_halign(Gtk.Align.END)
 
     def _on_change_settings() -> None:
-        win._show_notice(
-            t("sys.notice_hostname", host=info["hostname"], os=info["os_pretty"])
-        )
-        win._dispatch_action(("gcc", "system"))
+        open_system_properties_dialog(win, initial_tab=0)
 
     chg_btn = win._make_win7_link(
         t("sys.change_settings"),

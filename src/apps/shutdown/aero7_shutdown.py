@@ -64,12 +64,15 @@ except ImportError:
 
 if _HAS_GTK:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from common.aero7_dwm_bridge import DWM_FLAG_SKIP_TASKBAR  # noqa: E402
     from common.aero7_window import (  # noqa: E402
         Aero7DialogWindow,
         BaseI18n,
         show_aero7_info_dialog,
     )
 else:
+    DWM_FLAG_SKIP_TASKBAR = 1 << 1
+
     class Aero7DialogWindow:  # type: ignore[no-redef]
         pass
 
@@ -118,6 +121,8 @@ ACTIONS: tuple[str, ...] = (
     "sleep",
     "shutdown",
 )
+OPTIONAL_ACTIONS: tuple[str, ...] = ("hibernate",)
+ALL_SUPPORTED_ACTIONS: tuple[str, ...] = ACTIONS + OPTIONAL_ACTIONS
 DEFAULT_ACTION = "shutdown"
 
 ACTION_ALIASES: dict[str, str] = {
@@ -143,6 +148,14 @@ ACTION_ALIASES: dict[str, str] = {
     "halt": "shutdown",
 }
 
+OPTIONAL_ACTION_ALIASES: dict[str, str] = {
+    "hibernate": "hibernate",
+    "hibernation": "hibernate",
+    "suspend-to-disk": "hibernate",
+}
+
+_CAN_HIBERNATE_CACHE: bool | None = None
+
 
 # ---------------------------------------------------------------------------
 # 5-Language Localization (Windows 7 Ultimate Authentic Strings)
@@ -159,6 +172,8 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "action.logout.desc": "Closes all programs and logs you off.",
         "action.sleep.label": "Sleep",
         "action.sleep.desc": "Keeps your session in memory and puts the computer in a low-power state.",
+        "action.hibernate.label": "Hibernate",
+        "action.hibernate.desc": "Saves your session to disk and turns off the computer so you can resume where you left off.",
         "action.restart.label": "Restart",
         "action.restart.desc": "Closes all programs, shuts down the computer, and then starts it again.",
         "action.shutdown.label": "Shut down",
@@ -185,6 +200,8 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "action.logout.desc": "关闭程序并注销。",
         "action.sleep.label": "睡眠",
         "action.sleep.desc": "在内存中保存会话，使计算机处于低能耗状态。",
+        "action.hibernate.label": "休眠",
+        "action.hibernate.desc": "将会话保存到磁盘并关闭计算机，以便下次开机后恢复原状。",
         "action.restart.label": "重新启动",
         "action.restart.desc": "关闭所有程序，关闭计算机，然后重新启动。",
         "action.shutdown.label": "关机",
@@ -211,6 +228,8 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "action.logout.desc": "關閉程式並登出。",
         "action.sleep.label": "睡眠",
         "action.sleep.desc": "將工作階段保留在記憶體中，並讓電腦進入低耗電狀態。",
+        "action.hibernate.label": "休眠",
+        "action.hibernate.desc": "將工作階段儲存到磁碟並關閉電腦，以便下次開機時恢復工作進度。",
         "action.restart.label": "重新啟動",
         "action.restart.desc": "關閉所有程式，關閉電腦，然後重新啟動。",
         "action.shutdown.label": "關機",
@@ -237,6 +256,8 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "action.logout.desc": "プログラムを閉じてログオフします。",
         "action.sleep.label": "スリープ",
         "action.sleep.desc": "セッションをメモリに保持したまま、低電力状態にします。",
+        "action.hibernate.label": "休止状態",
+        "action.hibernate.desc": "セッションをディスクに保存してコンピューターの電源を切り、次回起動時に作業を再開できるようにします。",
         "action.restart.label": "再起動",
         "action.restart.desc": "すべてのプログラムを閉じて、コンピューターをシャットダウンしてから再起動します。",
         "action.shutdown.label": "シャットダウン",
@@ -263,6 +284,8 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "action.logout.desc": "프로그램을 닫고 로그오프합니다.",
         "action.sleep.label": "절전",
         "action.sleep.desc": "세션을 메모리에 유지한 채 컴퓨터를 저전력 상태로 전환합니다.",
+        "action.hibernate.label": "최대 절전 모드",
+        "action.hibernate.desc": "세션을 디스크에 저장하고 컴퓨터를 끈 다음 다시 시작할 때 작업을 이어서 할 수 있습니다.",
         "action.restart.label": "다시 시작",
         "action.restart.desc": "모든 프로그램을 닫고 컴퓨터를 끈 다음 다시 시작합니다.",
         "action.shutdown.label": "시스템 종료",
@@ -294,11 +317,70 @@ class LaunchOptions:
 
 
 def normalize_action(raw: str | None) -> str | None:
-    """Normalize CLI or stored action aliases to one of the 5 canonical IDs."""
+    """Normalize CLI or stored action aliases to a canonical power/session action ID."""
     if not raw:
         return None
     key = raw.strip().lower().replace(" ", "-")
-    return ACTION_ALIASES.get(key)
+    return ACTION_ALIASES.get(key) or OPTIONAL_ACTION_ALIASES.get(key)
+
+
+def build_available_actions(*, can_hibernate: bool = False) -> tuple[str, ...]:
+    """
+    Return the ordered dropdown actions tuple.
+    Preserves canonical 5-action Win7 order by default and inserts `"hibernate"`
+    directly after `"sleep"` when `systemd-logind` reports hibernation support.
+    """
+    if can_hibernate:
+        return ("switch-user", "logout", "restart", "sleep", "hibernate", "shutdown")
+    return ACTIONS
+
+
+def probe_can_hibernate(
+    *,
+    use_cache: bool = True,
+    probe_fn: Any | None = None,
+    timeout_ms: int = 400,
+) -> bool:
+    """
+    Query `org.freedesktop.login1.Manager.CanHibernate()` safely and cache the result.
+    Returns True only when logind replies `"yes"` or `"challenge"`.
+    """
+    global _CAN_HIBERNATE_CACHE
+    if use_cache and probe_fn is None and _CAN_HIBERNATE_CACHE is not None:
+        return _CAN_HIBERNATE_CACHE
+
+    result = False
+    if probe_fn is not None:
+        try:
+            ans = str(probe_fn() or "").strip().lower()
+            result = ans in ("yes", "challenge")
+        except Exception:
+            result = False
+        return result
+
+    if _HAS_GTK and Gio is not None:
+        try:
+            conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            ret = conn.call_sync(
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "CanHibernate",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                max(100, int(timeout_ms)),
+                None,
+            )
+            if ret is not None:
+                val = ret.unpack()[0]
+                result = str(val).strip().lower() in ("yes", "challenge")
+        except Exception:
+            result = False
+
+    if use_cache:
+        _CAN_HIBERNATE_CACHE = result
+    return result
 
 
 def parse_cli_args(argv: list[str]) -> LaunchOptions:
@@ -437,6 +519,10 @@ def describe_action_plan(action: str) -> list[str]:
             "DBus(system) org.freedesktop.login1.Manager.Suspend(true)",
             "CLI systemctl suspend",
         ],
+        "hibernate": [
+            "DBus(system) org.freedesktop.login1.Manager.Hibernate(true)",
+            "CLI systemctl hibernate",
+        ],
         "switch-user": [
             "DBus(session) org.gnome.ScreenSaver.Lock() + DBus(system) org.gnome.DisplayManager.LocalDisplayFactory.CreateTransientDisplay()",
             "CLI gdmflexiserver",
@@ -530,9 +616,9 @@ def _find_gdmflexiserver() -> str | None:
 
 
 def execute_power_action(action: str, *, dry_run: bool = False) -> ActionResult:
-    """Execute one of the 5 Win7 power/session actions via GNOME 49 DBus or safe fallbacks."""
+    """Execute one of the Win7 power/session actions via GNOME 49 DBus or safe fallbacks."""
     norm = normalize_action(action)
-    if norm not in ACTIONS:
+    if norm not in ALL_SUPPORTED_ACTIONS:
         return ActionResult(False, str(action), "none", f"Unsupported action: {action!r}", dry_run=dry_run)
 
     if dry_run:
@@ -646,6 +732,25 @@ def execute_power_action(action: str, *, dry_run: bool = False) -> ActionResult:
         errors.append(info)
 
         ok, info = _run_cli_command(["systemctl", "suspend"])
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+    elif norm == "hibernate":
+        ok, info = _dbus_call_sync(
+            "system",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Hibernate",
+            "(b)",
+            (True,),
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _run_cli_command(["systemctl", "hibernate"])
         if ok:
             return ActionResult(True, norm, info, info)
         errors.append(info)
@@ -1477,6 +1582,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         }
         if _dialog_supports_kwarg("show_close_button"):
             dialog_kwargs["show_close_button"] = False
+        if _dialog_supports_kwarg("dwm_window_flags"):
+            dialog_kwargs["dwm_window_flags"] = DWM_FLAG_SKIP_TASKBAR
 
         super().__init__(**dialog_kwargs)
         self.set_application(app)
@@ -1495,12 +1602,17 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
         self._refresh_banner_surface()
 
-        self._selected_action: str = resolve_initial_action(initial_action)
+        init_norm = resolve_initial_action(initial_action)
+        self._available_actions: tuple[str, ...] = build_available_actions(
+            can_hibernate=(init_norm == "hibernate")
+        )
+        self._selected_action: str = init_norm if init_norm in self._available_actions else DEFAULT_ACTION
 
         self._build_ui()
         self._install_controllers()
         self._apply_language()
         self.select_action(self._selected_action)
+        self._probe_hibernate_async()
 
         self.connect("map", self._on_window_map)
         self.connect("destroy", self._on_shutdown_destroy)
@@ -1860,40 +1972,44 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
             self._on_ok_clicked()
             return True
 
+        actions = getattr(self, "_available_actions", ACTIONS)
         cur = int(self.action_dropdown.get_selected())
-        if cur >= len(ACTIONS):
-            cur = ACTIONS.index(self._selected_action)
+        if cur >= len(actions):
+            cur = actions.index(self._selected_action) if self._selected_action in actions else 0
 
         if keyval in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
             if cur > 0:
                 self.action_dropdown.set_selected(cur - 1)
             return True
         if keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
-            if cur + 1 < len(ACTIONS):
+            if cur + 1 < len(actions):
                 self.action_dropdown.set_selected(cur + 1)
             return True
         if keyval in (Gdk.KEY_Home, Gdk.KEY_KP_Home):
             self.action_dropdown.set_selected(0)
             return True
         if keyval in (Gdk.KEY_End, Gdk.KEY_KP_End):
-            self.action_dropdown.set_selected(len(ACTIONS) - 1)
+            self.action_dropdown.set_selected(len(actions) - 1)
             return True
 
         # Classic Win7 Alt+F4 ComboBox first-letter type-ahead when closed:
-        # S toggles Shut down <-> Sleep, R -> Restart, L -> Log off, U -> Switch user.
-        current_action = ACTIONS[cur] if 0 <= cur < len(ACTIONS) else self._selected_action
+        # S toggles Shut down <-> Sleep, R -> Restart, L -> Log off, U -> Switch user, H -> Hibernate.
+        current_action = actions[cur] if 0 <= cur < len(actions) else self._selected_action
         if keyval in (Gdk.KEY_s, Gdk.KEY_S):
             target = "sleep" if current_action == "shutdown" else "shutdown"
-            self.action_dropdown.set_selected(ACTIONS.index(target))
+            self.action_dropdown.set_selected(actions.index(target))
             return True
         if keyval in (Gdk.KEY_r, Gdk.KEY_R):
-            self.action_dropdown.set_selected(ACTIONS.index("restart"))
+            self.action_dropdown.set_selected(actions.index("restart"))
             return True
         if keyval in (Gdk.KEY_l, Gdk.KEY_L):
-            self.action_dropdown.set_selected(ACTIONS.index("logout"))
+            self.action_dropdown.set_selected(actions.index("logout"))
             return True
         if keyval in (Gdk.KEY_u, Gdk.KEY_U):
-            self.action_dropdown.set_selected(ACTIONS.index("switch-user"))
+            self.action_dropdown.set_selected(actions.index("switch-user"))
+            return True
+        if keyval in (getattr(Gdk, "KEY_h", 0x68), getattr(Gdk, "KEY_H", 0x48)) and "hibernate" in actions:
+            self.action_dropdown.set_selected(actions.index("hibernate"))
             return True
         return False
 
@@ -1925,8 +2041,28 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
     # Localization & Action Selection
     # -----------------------------------------------------------------------
 
+    def _probe_hibernate_async(self) -> None:
+        """Non-blocking background probe of systemd-logind CanHibernate."""
+        def _worker() -> None:
+            supported = probe_can_hibernate(use_cache=True)
+            if supported and GLib is not None:
+                try:
+                    GLib.idle_add(self._enable_hibernate_action)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, name="aero7-shutdown-hibernate-probe", daemon=True).start()
+
+    def _enable_hibernate_action(self) -> bool:
+        if self._destroyed or "hibernate" in self._available_actions:
+            return False
+        self._available_actions = build_available_actions(can_hibernate=True)
+        self._apply_language()
+        return False
+
     def _localized_action_labels(self) -> list[str]:
-        return [self.i18n.t(f"action.{action_id}.label") for action_id in ACTIONS]
+        actions = getattr(self, "_available_actions", ACTIONS)
+        return [self.i18n.t(f"action.{action_id}.label") for action_id in actions]
 
     def _on_lang_changed(self, *_args: Any) -> None:
         self.i18n.refresh()
@@ -1938,7 +2074,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
             self.set_dialog_title(self.i18n.t("title"))
             self.prompt_label.set_text_with_mnemonic(self.i18n.t("prompt"))
 
-            idx = ACTIONS.index(self._selected_action) if self._selected_action in ACTIONS else 0
+            actions = getattr(self, "_available_actions", ACTIONS)
+            idx = actions.index(self._selected_action) if self._selected_action in actions else 0
             self.action_dropdown.set_model(Gtk.StringList.new(self._localized_action_labels()))
             self.action_dropdown.set_selected(idx)
 
@@ -1957,18 +2094,26 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
     def _on_dropdown_selected(self, dd: Gtk.DropDown, _pspec: Any) -> None:
         if self._updating_ui:
             return
+        actions = getattr(self, "_available_actions", ACTIONS)
         idx = int(dd.get_selected())
-        if 0 <= idx < len(ACTIONS):
-            self._selected_action = ACTIONS[idx]
+        if 0 <= idx < len(actions):
+            self._selected_action = actions[idx]
             self._update_description()
 
     def _update_description(self) -> None:
         self.desc_label.set_text(self.i18n.t(f"action.{self._selected_action}.desc"))
 
     def select_action(self, action_id: str) -> None:
+        actions = getattr(self, "_available_actions", ACTIONS)
         norm = normalize_action(action_id) or DEFAULT_ACTION
+        if norm == "hibernate" and "hibernate" not in actions:
+            self._available_actions = build_available_actions(can_hibernate=True)
+            actions = self._available_actions
+            self._apply_language()
+        if norm not in actions:
+            norm = DEFAULT_ACTION
         self._selected_action = norm
-        idx = ACTIONS.index(norm)
+        idx = actions.index(norm)
         self._updating_ui = True
         try:
             self.action_dropdown.set_selected(idx)

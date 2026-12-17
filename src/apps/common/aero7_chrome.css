@@ -2255,3 +2255,313 @@ button.aero7-win7-btn.aero7-win32-combo-btn:focus-visible {
   border-top: 1px solid #dfdfdf;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
+
+/* ==========================================================================
+   Phase 4A: Win32ComboBox Gutterless 0px White Listbox (#3399FF Highlight),
+   Editable CBS_DROPDOWN + Autocomplete & Mnemonic Reveal
+   ========================================================================== */
+
+.aero7-win32-combo-editable {
+  border-radius: 0px;
+}
+
+entry.aero7-win32-combo-entry {
+  min-height: 24px;
+  padding: 1px 6px;
+  border-radius: 0px;
+  border: 1px solid #abadb3;
+  border-top-color: #8e9097;
+  border-right: none;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+  font-size: 9pt;
+}
+
+entry.aero7-win32-combo-entry:focus-within {
+  border-color: #3c7fb1;
+}
+
+button.aero7-win7-btn.aero7-win32-combo-drop-btn {
+  min-width: 19px;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 0px;
+  border: 1px solid #abadb3;
+}
+
+popover.aero7-win32-combo-popover > contents {
+  padding: 1px;
+  border-radius: 0px;
+  border: 1px solid #646464;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: 2px 3px 6px rgba(0, 0, 0, 0.22);
+}
+
+scrolledwindow.aero7-win32-combo-scroll {
+  background-color: #ffffff;
+  border: none;
+}
+
+list.aero7-win32-combo-list {
+  background-color: #ffffff;
+  background-image: none;
+  padding: 0px;
+}
+
+list.aero7-win32-combo-list > row.aero7-win32-combo-row {
+  min-height: 20px;
+  padding: 2px 6px;
+  border-radius: 0px;
+  border: none;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+  font-size: 9pt;
+}
+
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:hover,
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:selected,
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:selected:hover {
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:hover label,
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:selected label,
+list.aero7-win32-combo-list > row.aero7-win32-combo-row:selected:hover label {
+  color: #ffffff;
+}
+
+label.aero7-win32-combo-item-label {
+  font-size: 9pt;
+  padding: 0px 2px;
+}
+
+.aero7-show-mnemonics button.aero7-menubar-btn:focus-visible,
+.aero7-show-mnemonics button.exp-menu-btn:focus-visible,
+.aero7-show-mnemonics button.tm-menubar-btn:focus-visible {
+  background-color: rgba(51, 153, 255, 0.22);
+  border-color: #3c7fb1;
+}
+
+/* ==========================================================================
+   Phase 4A: Shared Aero7FileDialog (Win7 IFileDialog Open / Save / Folder)
+   ========================================================================== */
+
+.aero7-filedlg-nav-bar {
+  padding: 6px 8px;
+  background-color: #e4eef9;
+  background-image: linear-gradient(
+    to bottom,
+    #edf5fe 0%,
+    #dce9f8 52%,
+    #d0e2f5 100%
+  );
+  border-bottom: 1px solid #b5c7dc;
+}
+
+.aero7-filedlg-address-bar {
+  min-height: 26px;
+  padding: 1px 2px;
+  border-radius: 2px;
+  border: 1px solid #8aa0bc;
+  background-color: rgba(255, 255, 255, 0.94);
+  background-image: none;
+}
+
+.aero7-filedlg-crumbs {
+  padding: 0 2px;
+}
+
+button.aero7-filedlg-crumb-btn {
+  min-height: 22px;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #101820;
+  font-size: 9pt;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-crumb-btn:hover {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #f2f8fe 0%, #dcebfc 100%);
+}
+
+label.aero7-filedlg-crumb-sep {
+  color: #5c6c7c;
+  font-size: 8pt;
+  padding: 0 1px;
+}
+
+entry.aero7-filedlg-path-entry {
+  min-height: 22px;
+  padding: 0 4px;
+  border: none;
+  background-color: #ffffff;
+  color: #101820;
+  font-size: 9pt;
+}
+
+button.aero7-filedlg-inline-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 3px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-inline-btn:hover {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #f2f8fe 0%, #dcebfc 100%);
+}
+
+entry.aero7-filedlg-search {
+  min-height: 26px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid #8aa0bc;
+  background-color: rgba(255, 255, 255, 0.96);
+  color: #101820;
+  font-size: 9pt;
+}
+
+.aero7-filedlg-cmdbar {
+  min-height: 30px;
+  padding: 3px 10px;
+  background-color: #f4f7fc;
+  background-image: linear-gradient(
+    to bottom,
+    #fafcfe 0%,
+    #ebf2fa 50%,
+    #e2ecf7 51%,
+    #e9f1fa 100%
+  );
+  border-bottom: 1px solid #ccd9e8;
+}
+
+button.aero7-filedlg-cmd-btn {
+  min-height: 24px;
+  padding: 1px 10px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #1e395b;
+  font-size: 9pt;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-cmd-btn:hover {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #f4f9ff 0%, #dcebfc 100%);
+}
+
+.aero7-filedlg-places-scroll {
+  background-color: #f1f5fb;
+  border-right: 1px solid #d4dde8;
+}
+
+.aero7-filedlg-places {
+  padding: 8px 6px;
+}
+
+label.aero7-filedlg-places-hdr {
+  padding: 6px 6px 2px 6px;
+  color: #1e395b;
+  font-size: 8.5pt;
+  font-weight: 700;
+}
+
+button.aero7-filedlg-place-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #141e28;
+  font-size: 9pt;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-place-btn:hover {
+  border-color: #b8d6fb;
+  background-image: linear-gradient(to bottom, #f6faff 0%, #e5f1ff 100%);
+}
+
+.aero7-filedlg-col-headers {
+  min-height: 24px;
+  background-color: #f7f9fc;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #eef2f7 100%);
+  border-bottom: 1px solid #d5dfe5;
+}
+
+button.aero7-filedlg-col-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 0px;
+  border: none;
+  border-right: 1px solid #e1e6ec;
+  background-color: transparent;
+  background-image: none;
+  color: #4c607a;
+  font-size: 8.5pt;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-col-btn:hover {
+  background-color: #e8f3fe;
+  color: #1e395b;
+}
+
+list.aero7-filedlg-listbox {
+  background-color: #ffffff;
+}
+
+list.aero7-filedlg-listbox > row {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background-color: transparent;
+  color: #101820;
+  font-size: 9pt;
+}
+
+list.aero7-filedlg-listbox > row:hover {
+  border-color: #b8d6fb;
+  background-image: linear-gradient(to bottom, #fafdff 0%, #ebf4fe 100%);
+}
+
+list.aero7-filedlg-listbox > row:selected {
+  border-color: #84acdd;
+  background-image: linear-gradient(to bottom, #dcebfc 0%, #c1dbfc 100%);
+  color: #101820;
+}
+
+label.aero7-filedlg-col-dim {
+  color: #5a6672;
+  font-size: 8.5pt;
+}
+
+.aero7-filedlg-footer {
+  padding: 10px 14px 12px 14px;
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+label.aero7-filedlg-form-label {
+  color: #141b24;
+  font-size: 9pt;
+}
