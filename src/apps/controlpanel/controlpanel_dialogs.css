@@ -474,3 +474,223 @@ window.cp-pkg-action-dialog textview {
 .cp-win32-power-combo {
   font-size: 9pt;
 }
+
+/* --------------------------------------------------------------------------
+   6. R4 Native MMC Applets & Windows Firewall (devmgmt, diskmgmt, firewall, sysprot)
+   -------------------------------------------------------------------------- */
+.cp-mmc-menubar {
+  background-color: #f4f7fb;
+  border-bottom: 1px solid #d5dfe5;
+  padding: 2px 6px;
+}
+
+.cp-mmc-toolbar {
+  background-image: linear-gradient(to bottom, #f8fafd 0%, #eaf0f8 100%);
+  border-bottom: 1px solid #b6c5d6;
+  padding: 3px 6px;
+}
+
+button.cp-mmc-menu-btn {
+  min-height: 20px;
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #141c24;
+  font-size: 9pt;
+}
+
+button.cp-mmc-menu-btn:hover {
+  border-color: #8abce8;
+  background-color: #e4f1fe;
+}
+
+button.cp-mmc-tool-btn {
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #141c24;
+  font-size: 9pt;
+}
+
+button.cp-mmc-tool-btn:hover {
+  border-color: #8abce8;
+  background-color: #e4f1fe;
+}
+
+button.cp-mmc-tool-btn:disabled {
+  opacity: 0.45;
+}
+
+.cp-mmc-statusbar {
+  background-color: #f0f0f0;
+  border-top: 1px solid #c8cfd8;
+  padding: 3px 10px;
+  font-size: 9pt;
+  color: #364352;
+}
+
+.cp-mmc-sunken {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+list.cp-mmc-tree {
+  background-color: #ffffff;
+  color: #101820;
+  font-size: 9pt;
+}
+
+list.cp-mmc-tree > row {
+  min-height: 22px;
+  padding: 1px 4px;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+}
+
+list.cp-mmc-tree > row:hover {
+  background-color: #edf6ff;
+  background-image: none;
+}
+
+list.cp-mmc-tree > row:selected,
+list.cp-mmc-tree > row:selected:hover {
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+list.cp-mmc-tree > row:selected label {
+  color: #ffffff;
+}
+
+label.cp-mmc-root-lbl {
+  font-weight: 700;
+  font-size: 9pt;
+}
+
+label.cp-mmc-cat-lbl {
+  font-weight: 600;
+  font-size: 9pt;
+}
+
+label.cp-mmc-dev-lbl {
+  font-size: 9pt;
+}
+
+.cp-disk-table-hdr {
+  background-color: #f4f7fb;
+  border-bottom: 1px solid #c8cfd8;
+  padding: 3px 6px;
+  font-size: 9pt;
+  font-weight: 600;
+  color: #1e2d3d;
+}
+
+.cp-disk-legend-bar {
+  background-color: #f4f6f9;
+  border-top: 1px solid #d0d7e0;
+  padding: 4px 10px;
+  font-size: 9pt;
+  color: #2c3846;
+}
+
+.cp-disk-swatch {
+  min-width: 14px;
+  min-height: 10px;
+  border: 1px solid #4e5a68;
+}
+
+.cp-disk-swatch-primary {
+  background-color: #000080;
+}
+
+.cp-disk-swatch-efi {
+  background-color: #0078d7;
+}
+
+.cp-disk-swatch-extended {
+  background-color: #008000;
+}
+
+.cp-disk-swatch-unallocated {
+  background-color: #000000;
+}
+
+/* Windows Firewall live green/red shield status cards */
+.cp-fw-card {
+  border: 1px solid #c8d4e0;
+  border-radius: 2px;
+  background-color: #ffffff;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.cp-fw-card-header-on {
+  background-image: linear-gradient(to right, #2e7d32 0%, #3d9a42 100%);
+  color: #ffffff;
+  padding: 6px 12px;
+  font-size: 9pt;
+  font-weight: 600;
+}
+
+.cp-fw-card-header-off {
+  background-image: linear-gradient(to right, #b71c1c 0%, #d32f2f 100%);
+  color: #ffffff;
+  padding: 6px 12px;
+  font-size: 9pt;
+  font-weight: 600;
+}
+
+.cp-fw-card-header-on label,
+.cp-fw-card-header-off label {
+  color: #ffffff;
+  font-size: 9pt;
+}
+
+.cp-fw-card-body {
+  padding: 10px 14px;
+  background-color: #ffffff;
+  font-size: 9pt;
+}
+
+.cp-fw-status-on {
+  color: #1b5e20;
+  font-weight: 600;
+  font-size: 9pt;
+}
+
+.cp-fw-status-off {
+  color: #b71c1c;
+  font-weight: 600;
+  font-size: 9pt;
+}
+
+.cp-fw-chip {
+  background-color: #eef5fc;
+  border: 1px solid #bdd4eb;
+  border-radius: 2px;
+  padding: 2px 7px;
+  color: #163758;
+  font-size: 9pt;
+}
+
+.cp-sysprot-hint-box {
+  background-color: #f4f7fb;
+  border: 1px solid #c8d5e4;
+  border-radius: 2px;
+  padding: 8px 10px;
+  font-size: 9pt;
+  color: #203042;
+}

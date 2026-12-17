@@ -86,6 +86,7 @@ from ..backend.hardware_backend import (  # noqa: E402
     set_startup_sound_enabled,
     snap_to_curated_text_scale,
 )
+from ..dialogs.devmgmt_dialog import open_device_manager_dialog  # noqa: E402
 from ..dialogs.mouse_dialog import open_mouse_properties_dialog  # noqa: E402
 from ..dialogs.sound_dialog import open_sound_properties_dialog  # noqa: E402
 
@@ -566,6 +567,7 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
             (t("app.sound"), lambda: None, True),
             (t("snd.hub.manage_devices"), lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self), False),
             (t("snd.hub.change_sounds"), lambda: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self), False),
+            (t("app.devmgmt"), lambda: open_device_manager_dialog(win), False),
             (t("app.display"), lambda: win.navigate("display"), False),
             (t("app.mouse"), lambda: win.navigate("mouse"), False),
             (t("snd.btn_gnome"), lambda: win._dispatch_action(("gcc", "sound")), False),

@@ -10,4 +10,7 @@ __all__ = [
     "mouse_dialog",
     "sysdm_dialog",
     "network_dialog",
+    "devmgmt_dialog",
+    "diskmgmt_dialog",
+    "firewall_dialog",
 ]

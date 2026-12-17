@@ -38,16 +38,21 @@ try:
         BaseI18n,
         load_aero7_gsettings,
         make_color_icon,
+        make_dialog_footer,
         normalize_lang,
         show_aero7_info_dialog,
         show_aero7_prompt_dialog,
     )
     from .. import ensure_controlpanel_css  # noqa: E402
     from ..backend.system_backend import collect_sysdm_info  # noqa: E402
+    from ..cp_i18n import CP_STRINGS as _CP_STRINGS  # noqa: E402
+    from .devmgmt_dialog import open_device_manager_dialog  # noqa: E402
 
     _HAS_GTK = True
 except Exception:
     _HAS_GTK = False
+    _CP_STRINGS = {}  # type: ignore[assignment]
+    open_device_manager_dialog = None  # type: ignore[assignment]
     Gio = None  # type: ignore[assignment]
     GLib = None  # type: ignore[assignment]
     Gtk = None  # type: ignore[assignment]
@@ -836,11 +841,428 @@ def resolve_sysdm_i18n(i18n: Any | None = None, settings: Any | None = None) -> 
     gs = settings if settings is not None else getattr(i18n, "settings", None)
     if gs is None:
         gs = load_aero7_gsettings()
-    local = BaseI18n(SYSDM_STRINGS, gs)
+    merged: dict[str, dict[str, str]] = {}
+    for lang, tbl in SYSDM_STRINGS.items():
+        base = dict(_CP_STRINGS.get(lang, {})) if isinstance(_CP_STRINGS, dict) else {}
+        base.update(tbl)
+        merged[lang] = base
+    local = BaseI18n(merged, gs)
     caller_lang = getattr(i18n, "lang", None)
     if isinstance(caller_lang, str) and caller_lang:
         local.lang = normalize_lang(caller_lang)
     return local
+
+
+# ---------------------------------------------------------------------------
+# System Protection Snapshot / Restore-Point Parsers & Detectors (Pure Stdlib)
+# ---------------------------------------------------------------------------
+
+_TIMESHIFT_ROW_RE = re.compile(
+    r"^\s*\d+\s*>\s*(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\s+(\S+)\s*(.*)$"
+)
+_BTRFS_SNAP_RE = re.compile(
+    r"ID\s+(\d+)\s+.*?(?:otime\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+)?.*?path\s+(.+)$"
+)
+
+
+def parse_snapper_list(text: str) -> list[dict[str, str]]:
+    """Parse `snapper list` / `snapper -c root list` output into restore-point dicts."""
+    points: list[dict[str, str]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or "|" not in line:
+            continue
+        if set(line.replace("|", "").replace("+", "").replace("-", "").strip()) == set():
+            continue
+        cols = [c.strip() for c in line.split("|")]
+        if len(cols) < 4:
+            continue
+        snap_id = cols[0].rstrip("*+- ")
+        if not snap_id.isdigit() or snap_id == "0":
+            continue
+        snap_type = cols[1]
+        if len(cols) >= 7:
+            date_str = cols[3]
+            desc = cols[6]
+        else:
+            date_str = cols[2]
+            desc = cols[3]
+        if desc.lower() == "current" and not date_str:
+            continue
+        points.append(
+            {
+                "id": snap_id,
+                "provider": "snapper",
+                "type": snap_type or "single",
+                "date": date_str or "—",
+                "description": desc or f"Snapshot #{snap_id}",
+            }
+        )
+    return points
+
+
+def parse_timeshift_list(text: str) -> list[dict[str, str]]:
+    """Parse `timeshift --list` output into restore-point dicts."""
+    points: list[dict[str, str]] = []
+    for raw in (text or "").splitlines():
+        m = _TIMESHIFT_ROW_RE.match(raw)
+        if not m:
+            continue
+        snap_name, tags, desc = m.groups()
+        date_fmt = snap_name.replace("_", " ", 1)
+        if " " in date_fmt:
+            d_part, t_part = date_fmt.split(" ", 1)
+            date_fmt = f"{d_part} {t_part.replace('-', ':')}"
+        points.append(
+            {
+                "id": snap_name,
+                "provider": "timeshift",
+                "type": tags.strip() or "O",
+                "date": date_fmt,
+                "description": (desc or "").strip() or snap_name,
+            }
+        )
+    return points
+
+
+def parse_btrfs_subvolume_list(text: str) -> list[dict[str, str]]:
+    """Parse `btrfs subvolume list -s /` output into restore-point dicts."""
+    points: list[dict[str, str]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        m = _BTRFS_SNAP_RE.match(line)
+        if not m:
+            continue
+        sub_id, otime, path = m.groups()
+        points.append(
+            {
+                "id": sub_id,
+                "provider": "btrfs",
+                "type": "snapshot",
+                "date": (otime or "").strip() or "—",
+                "description": path.strip(),
+            }
+        )
+    return points
+
+
+def parse_lvm_snapshots(text: str) -> list[dict[str, str]]:
+    """Parse `lvs --noheadings --separator=| -o lv_name,vg_name,origin,lv_size,lv_time`."""
+    points: list[dict[str, str]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or "|" not in line:
+            continue
+        cols = [c.strip() for c in line.split("|")]
+        if len(cols) < 3:
+            continue
+        lv_name, vg_name, origin = cols[0], cols[1], cols[2]
+        if not origin:
+            continue
+        lv_size = cols[3] if len(cols) > 3 else ""
+        lv_time = cols[4] if len(cols) > 4 else ""
+        points.append(
+            {
+                "id": f"{vg_name}/{lv_name}" if vg_name else lv_name,
+                "provider": "lvm",
+                "type": f"origin:{origin}",
+                "date": lv_time or "—",
+                "description": f"{vg_name}/{lv_name} ({lv_size})".strip(),
+            }
+        )
+    return points
+
+
+def _probe_cmd_ro(argv: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
+    try:
+        res = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return int(res.returncode), res.stdout or "", res.stderr or ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, "", str(exc)
+
+
+def detect_restore_providers(
+    *,
+    which_fn: Callable[[str], str | None] = shutil.which,
+    run_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
+    volumes: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """
+    Pure read-only probe for Linux system restore/snapshot providers:
+    `snapper`, `timeshift`, `btrfs` subvolumes, and `lvm` snapshots.
+    """
+    runner = run_fn or (lambda argv: _probe_cmd_ro(argv, timeout=4.0))
+    installed: list[str] = []
+    active_provider: str | None = None
+    configured = False
+    restore_points: list[dict[str, str]] = []
+
+    # 1. Snapper
+    if which_fn("snapper"):
+        installed.append("snapper")
+        rc_cfg, out_cfg, _ = runner(["snapper", "list-configs"])
+        has_cfg = rc_cfg == 0 and any("|" in ln and "/" in ln for ln in out_cfg.splitlines())
+        rc_ls, out_ls, _ = runner(["snapper", "-c", "root", "list"])
+        if rc_ls != 0:
+            rc_ls, out_ls, _ = runner(["snapper", "list"])
+        pts = parse_snapper_list(out_ls) if rc_ls == 0 else []
+        if has_cfg or pts:
+            active_provider = "snapper"
+            configured = True
+            restore_points.extend(pts)
+
+    # 2. Timeshift
+    if which_fn("timeshift"):
+        installed.append("timeshift")
+        rc_ts, out_ts, _ = runner(["timeshift", "--list"])
+        pts = parse_timeshift_list(out_ts) if rc_ts == 0 else []
+        if pts or (rc_ts == 0 and "snapshots" in out_ts.lower()):
+            if active_provider is None:
+                active_provider = "timeshift"
+            if pts:
+                configured = True
+            restore_points.extend(pts)
+
+    # 3. Btrfs snapshots
+    if which_fn("btrfs"):
+        installed.append("btrfs")
+        rc_bt, out_bt, _ = runner(["btrfs", "subvolume", "list", "-s", "/"])
+        pts = parse_btrfs_subvolume_list(out_bt) if rc_bt == 0 else []
+        if pts:
+            if active_provider is None:
+                active_provider = "btrfs"
+            configured = True
+            restore_points.extend(pts)
+
+    # 4. LVM snapshots
+    if which_fn("lvs"):
+        installed.append("lvm")
+        rc_lv, out_lv, _ = runner(
+            ["lvs", "--noheadings", "--separator=|", "-o", "lv_name,vg_name,origin,lv_size,lv_time"]
+        )
+        pts = parse_lvm_snapshots(out_lv) if rc_lv == 0 else []
+        if pts:
+            if active_provider is None:
+                active_provider = "lvm"
+            configured = True
+            restore_points.extend(pts)
+
+    vol_list = list(volumes) if volumes else [{"mount": "/", "used_gb": 0.0, "total_gb": 0.0, "free_gb": 0.0}]
+    drives: list[dict[str, Any]] = []
+    for vol in vol_list:
+        mp = str(vol.get("mount") or "/")
+        label = "Local Disk (/)" if mp == "/" else f"Volume ({mp})"
+        prot_on = bool(configured and mp == "/")
+        drives.append(
+            {
+                "mount": mp,
+                "label": label,
+                "protection_on": prot_on,
+                "used_gb": float(vol.get("used_gb") or 0.0),
+                "total_gb": float(vol.get("total_gb") or 0.0),
+                "free_gb": float(vol.get("free_gb") or 0.0),
+            }
+        )
+
+    if configured and active_provider:
+        status_note = f"{active_provider} ({len(restore_points)} restore points)"
+    elif installed:
+        status_note = f"Installed ({', '.join(installed)}), not yet configured"
+    else:
+        status_note = "No snapshot provider installed"
+
+    return {
+        "providers": installed,
+        "active_provider": active_provider,
+        "configured": configured,
+        "protection_on": configured,
+        "restore_points": restore_points,
+        "drives": drives,
+        "status_note": status_note,
+    }
+
+
+def sanitize_restore_description(description: str) -> str:
+    """Validate and clean a user-entered restore point description."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", (description or "")).strip()
+    if not cleaned:
+        raise ValueError("Restore point description cannot be empty")
+    if cleaned.startswith("-"):
+        raise ValueError("Restore point description cannot start with '-'")
+    return cleaned[:120]
+
+
+def build_create_restore_point_cmd(provider: str, description: str) -> list[str]:
+    """Build safe list-form `pkexec` command to create a restore point (zero XDG_RUNTIME_DIR)."""
+    prov = (provider or "").strip().lower()
+    desc = sanitize_restore_description(description)
+    if prov == "snapper":
+        return ["pkexec", "snapper", "create", "--description", desc]
+    if prov == "timeshift":
+        return ["pkexec", "timeshift", "--create", "--comments", desc]
+    raise ValueError(f"Unsupported restore point provider for creation: {provider!r}")
+
+
+def build_configure_protection_cmd(provider: str, enable: bool, max_usage_pct: int = 10) -> list[str]:
+    """Build safe non-destructive `pkexec` command to configure Snapper space limit / timeline."""
+    prov = (provider or "").strip().lower()
+    pct = max(1, min(50, int(max_usage_pct)))
+    if prov == "snapper":
+        if enable:
+            return ["pkexec", "snapper", "-c", "root", "set-config", f"SPACE_LIMIT={pct / 100.0:.2f}"]
+        return ["pkexec", "snapper", "-c", "root", "set-config", "TIMELINE_CREATE=no"]
+    raise ValueError(f"Unsupported restore point provider for configuration: {provider!r}")
+
+
+class Aero7ProtectionConfigureDialog(Aero7DialogWindow):
+    """Win7 System Protection 'Configure...' modal for restore settings & disk space usage."""
+
+    def __init__(
+        self,
+        parent: Any | None,
+        prot_state: dict[str, Any],
+        *,
+        i18n: Any | None = None,
+        on_changed: Callable[[], None] | None = None,
+    ) -> None:
+        if not _HAS_GTK:
+            raise RuntimeError("GTK4 / PyGObject is required to instantiate Aero7ProtectionConfigureDialog")
+        ensure_controlpanel_css()
+        self.i18n = resolve_sysdm_i18n(i18n or getattr(parent, "i18n", None))
+        self._prot = dict(prot_state)
+        self._on_changed = on_changed
+        self._destroyed = False
+        t = self.i18n.t
+
+        super().__init__(
+            parent,
+            title=t("sysprot.cfg.title"),
+            icon_name="drive-harddisk",
+            width=450,
+            height=-1,
+            modal=True,
+            resizable=False,
+            white_client=False,
+        )
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_margin_top(12)
+        body.set_margin_bottom(8)
+        body.set_margin_start(14)
+        body.set_margin_end(14)
+
+        active_prov = self._prot.get("active_provider")
+        prov_lbl = Gtk.Label(
+            label=t("sysprot.provider_active", provider=active_prov)
+            if active_prov
+            else t("sysprot.provider_none"),
+            xalign=0.0,
+        )
+        prov_lbl.add_css_class("cp-field-val-strong")
+        prov_lbl.set_wrap(True)
+        body.append(prov_lbl)
+
+        grp_r = Gtk.Frame(label=t("sysprot.cfg.group"))
+        grp_r.add_css_class("aero7-propsheet-groupbox")
+        in_r = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        in_r.set_margin_top(8)
+        in_r.set_margin_bottom(8)
+        in_r.set_margin_start(10)
+        in_r.set_margin_end(10)
+
+        self.rad_on = Gtk.CheckButton(label=t("sysprot.cfg.turn_on"))
+        self.rad_off = Gtk.CheckButton(label=t("sysprot.cfg.turn_off"))
+        self.rad_off.set_group(self.rad_on)
+        self.rad_on.set_active(bool(self._prot.get("protection_on")))
+        self.rad_off.set_active(not bool(self._prot.get("protection_on")))
+        in_r.append(self.rad_on)
+        in_r.append(self.rad_off)
+        grp_r.set_child(in_r)
+        body.append(grp_r)
+
+        grp_u = Gtk.Frame(label=t("sysprot.cfg.usage_group"))
+        grp_u.add_css_class("aero7-propsheet-groupbox")
+        in_u = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        in_u.set_margin_top(8)
+        in_u.set_margin_bottom(8)
+        in_u.set_margin_start(10)
+        in_u.set_margin_end(10)
+
+        u_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        u_row.append(Gtk.Label(label=t("sysprot.cfg.max_usage"), xalign=0.0))
+        self.scale_usage = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 50, 1)
+        self.scale_usage.set_value(10)
+        self.scale_usage.set_hexpand(True)
+        self.lbl_pct = Gtk.Label(label="10%")
+        self.scale_usage.connect(
+            "value-changed",
+            lambda s: self.lbl_pct.set_text(f"{int(round(s.get_value()))}%"),
+        )
+        u_row.append(self.scale_usage)
+        u_row.append(self.lbl_pct)
+        in_u.append(u_row)
+        grp_u.set_child(in_u)
+        body.append(grp_u)
+
+        can_apply = active_prov == "snapper"
+        if not can_apply:
+            self.rad_on.set_sensitive(False)
+            self.rad_off.set_sensitive(False)
+            self.scale_usage.set_sensitive(False)
+            hint_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            hint_box.add_css_class("cp-sysprot-hint-box")
+            hl = Gtk.Label(label=t("sysprot.cfg.install_hint"), xalign=0.0)
+            hl.set_wrap(True)
+            hl.set_selectable(True)
+            hint_box.append(hl)
+            body.append(hint_box)
+
+        self.client_box.append(body)
+        actions = []
+        if can_apply:
+            actions.append((t("sysprot.cfg.apply"), lambda _b: self._on_apply(), True))
+        actions.append((t("sysprot.cfg.close"), lambda _b: self.close(), not can_apply))
+        footer, _ = make_dialog_footer(actions)
+        self.client_box.append(footer)
+        self.connect("destroy", lambda *_a: setattr(self, "_destroyed", True))
+
+    def _on_apply(self) -> None:
+        prov = str(self._prot.get("active_provider") or "")
+        enable = bool(self.rad_on.get_active())
+        pct = int(round(self.scale_usage.get_value()))
+        try:
+            cmd = build_configure_protection_cmd(prov, enable, pct)
+        except ValueError as exc:
+            show_aero7_info_dialog(self, self.i18n.t("sysprot.cfg.title"), str(exc))
+            return
+
+        def _worker() -> None:
+            rc, out, err = _probe_cmd_ro(cmd, timeout=25.0)
+
+            def _done() -> bool:
+                if self._destroyed:
+                    return False
+                if rc == 0:
+                    if callable(self._on_changed):
+                        self._on_changed()
+                    self.close()
+                else:
+                    msg = (err or out or f"Exit status {rc}").strip()
+                    show_aero7_info_dialog(
+                        self,
+                        self.i18n.t("sysprot.cfg.title"),
+                        self.i18n.t("sysprot.err_create", error=msg),
+                    )
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True, name="aero7-sysprot-cfg").start()
 
 
 # ---------------------------------------------------------------------------
@@ -1482,6 +1904,18 @@ class Aero7SystemPropertiesDialog(Aero7PropertySheetDialog):
             f"{self.info['cpu_model']} ({self.info['cpu_cores']}x)",
         )
         inner.append(row_c)
+        if callable(open_device_manager_dialog):
+            dm_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            dm_row.set_halign(Gtk.Align.END)
+            dm_row.set_margin_top(4)
+            btn_dm = Gtk.Button(label=t("sysprot.hw_open_devmgr"))
+            btn_dm.add_css_class("aero7-win7-btn")
+            btn_dm.connect(
+                "clicked",
+                lambda _b: open_device_manager_dialog(self._cp_win or self),
+            )
+            dm_row.append(btn_dm)
+            inner.append(dm_row)
         page.append(grp)
 
         pci_hdr = Gtk.Label(label=t("sysdm.hw.pci_hdr"), xalign=0.0)
@@ -1587,42 +2021,259 @@ class Aero7SystemPropertiesDialog(Aero7PropertySheetDialog):
 
     def _build_protection_tab(self) -> Gtk.Widget:
         t = self.i18n.t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._prot_state: dict[str, Any] = detect_restore_providers(
+            volumes=list(self.info.get("volumes") or [])
+        )
 
-        grp, inner = self.make_groupbox(t("sysdm.prot.group"))
-        desc = Gtk.Label(label=t("sysdm.prot.desc"), xalign=0.0)
-        desc.set_wrap(True)
-        inner.append(desc)
+        # Group 1: System Restore + existing restore points list
+        grp_sr, in_sr = self.make_groupbox(t("sysprot.restore_group"))
+        sr_desc = Gtk.Label(label=t("sysprot.restore_desc"), xalign=0.0)
+        sr_desc.set_wrap(True)
+        in_sr.append(sr_desc)
 
-        tools = self.info.get("snapshot_tools") or []
-        tools_text = t("sysdm.prot.tools", tools=", ".join(tools)) if tools else t("sysdm.prot.tools_none")
-        tl = Gtk.Label(label=tools_text, xalign=0.0)
-        tl.add_css_class("cp-field-val")
-        tl.set_wrap(True)
-        inner.append(tl)
+        self._prot_provider_lbl = Gtk.Label(label="", xalign=0.0)
+        self._prot_provider_lbl.add_css_class("cp-field-val")
+        self._prot_provider_lbl.set_wrap(True)
+        in_sr.append(self._prot_provider_lbl)
 
-        sunken = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        sunken.add_css_class("cp-win7-sunken-list")
-        sunken.set_margin_top(4)
-        for vol in self.info.get("volumes") or []:
-            vl = Gtk.Label(
-                label=t(
-                    "sysdm.prot.drive_row",
-                    mount=vol["mount"],
-                    used=vol["used_gb"],
-                    total=vol["total_gb"],
-                    free=vol["free_gb"],
-                ),
+        self._prot_points_hdr = Gtk.Label(label="", xalign=0.0)
+        self._prot_points_hdr.add_css_class("cp-field-key")
+        in_sr.append(self._prot_points_hdr)
+
+        pts_sunken = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        pts_sunken.add_css_class("cp-mmc-sunken")
+        pts_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pts_hdr.add_css_class("cp-disk-table-hdr")
+        h_dt = Gtk.Label(label=t("sysprot.col_date"), xalign=0.0)
+        h_dt.set_size_request(130, -1)
+        h_ds = Gtk.Label(label=t("sysprot.col_desc"), xalign=0.0)
+        h_ds.set_hexpand(True)
+        h_pr = Gtk.Label(label=t("sysprot.col_type"), xalign=0.0)
+        h_pr.set_size_request(70, -1)
+        pts_hdr.append(h_dt)
+        pts_hdr.append(h_ds)
+        pts_hdr.append(h_pr)
+        pts_sunken.append(pts_hdr)
+
+        pts_sw = Gtk.ScrolledWindow()
+        pts_sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        pts_sw.set_min_content_height(96)
+        self._prot_points_list = Gtk.ListBox()
+        self._prot_points_list.add_css_class("cp-mmc-tree")
+        self._prot_points_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        pts_sw.set_child(self._prot_points_list)
+        pts_sunken.append(pts_sw)
+        in_sr.append(pts_sunken)
+        page.append(grp_sr)
+
+        # Group 2: Protection Settings drive table + Configure... / Create...
+        grp_ps, in_ps = self.make_groupbox(t("sysprot.settings_group"))
+        drv_sunken = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        drv_sunken.add_css_class("cp-mmc-sunken")
+        drv_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        drv_hdr.add_css_class("cp-disk-table-hdr")
+        hd1 = Gtk.Label(label=t("sysprot.col_drive"), xalign=0.0)
+        hd1.set_hexpand(True)
+        hd2 = Gtk.Label(label=t("sysprot.col_protection"), xalign=0.0)
+        hd2.set_size_request(86, -1)
+        drv_hdr.append(hd1)
+        drv_hdr.append(hd2)
+        drv_sunken.append(drv_hdr)
+
+        self._prot_drives_list = Gtk.ListBox()
+        self._prot_drives_list.add_css_class("cp-mmc-tree")
+        self._prot_drives_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        drv_sunken.append(self._prot_drives_list)
+        in_ps.append(drv_sunken)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_row.set_halign(Gtk.Align.END)
+        btn_row.set_margin_top(4)
+
+        btn_cfg = Gtk.Button(label=t("sysprot.btn_configure"))
+        btn_cfg.add_css_class("aero7-win7-btn")
+        btn_cfg.connect("clicked", lambda _b: self._open_protection_configure())
+        btn_row.append(btn_cfg)
+
+        btn_create = Gtk.Button(label=t("sysprot.btn_create"))
+        btn_create.add_css_class("aero7-win7-btn")
+        btn_create.connect("clicked", lambda _b: self._prompt_create_restore_point())
+        btn_row.append(btn_create)
+        in_ps.append(btn_row)
+        page.append(grp_ps)
+
+        self._render_protection_state()
+        return page
+
+    def _render_protection_state(self) -> None:
+        t = self.i18n.t
+        st = self._prot_state
+        prov = st.get("active_provider")
+        if prov:
+            self._prot_provider_lbl.set_text(t("sysprot.provider_active", provider=prov))
+        else:
+            self._prot_provider_lbl.set_text(t("sysprot.provider_none"))
+
+        pts = list(st.get("restore_points") or [])
+        self._prot_points_hdr.set_text(t("sysprot.points_count", n=len(pts)))
+
+        while True:
+            ch = self._prot_points_list.get_first_child()
+            if ch is None:
+                break
+            self._prot_points_list.remove(ch)
+
+        if not pts:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            el = Gtk.Label(label=t("sysprot.points_empty"), xalign=0.0)
+            el.add_css_class("aero7-dialog-sub")
+            el.set_margin_start(6)
+            el.set_margin_top(4)
+            el.set_margin_bottom(4)
+            row.set_child(el)
+            self._prot_points_list.append(row)
+        else:
+            for pt in pts:
+                row = Gtk.ListBoxRow()
+                hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                hb.set_margin_start(4)
+                hb.set_margin_end(4)
+                l1 = Gtk.Label(label=str(pt.get("date") or "—"), xalign=0.0)
+                l1.set_size_request(130, -1)
+                l1.set_ellipsize(Pango.EllipsizeMode.END)
+                l2 = Gtk.Label(label=str(pt.get("description") or ""), xalign=0.0)
+                l2.set_hexpand(True)
+                l2.set_ellipsize(Pango.EllipsizeMode.END)
+                l3 = Gtk.Label(label=str(pt.get("provider") or ""), xalign=0.0)
+                l3.set_size_request(70, -1)
+                hb.append(l1)
+                hb.append(l2)
+                hb.append(l3)
+                row.set_child(hb)
+                self._prot_points_list.append(row)
+
+        while True:
+            ch = self._prot_drives_list.get_first_child()
+            if ch is None:
+                break
+            self._prot_drives_list.remove(ch)
+
+        for drv in st.get("drives") or []:
+            row = Gtk.ListBoxRow()
+            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hb.set_margin_start(6)
+            hb.set_margin_end(6)
+            dl = Gtk.Label(label=str(drv.get("label") or drv.get("mount") or "/"), xalign=0.0)
+            dl.set_hexpand(True)
+            pl = Gtk.Label(
+                label=t("sysprot.prot_on") if drv.get("protection_on") else t("sysprot.prot_off"),
                 xalign=0.0,
             )
-            vl.set_margin_top(6)
-            vl.set_margin_bottom(6)
-            vl.set_margin_start(8)
-            vl.set_margin_end(8)
-            sunken.append(vl)
-        inner.append(sunken)
-        page.append(grp)
-        return page
+            pl.set_size_request(86, -1)
+            hb.append(dl)
+            hb.append(pl)
+            row.set_child(hb)
+            self._prot_drives_list.append(row)
+
+    def _refresh_protection_async(self) -> None:
+        vols = list(self.info.get("volumes") or [])
+
+        def _worker() -> None:
+            fresh = detect_restore_providers(volumes=vols)
+
+            def _apply() -> bool:
+                if self.get_visible():
+                    self._prot_state = fresh
+                    self._render_protection_state()
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=_worker, daemon=True, name="aero7-sysprot-refresh").start()
+
+    def _open_protection_configure(self) -> None:
+        dlg = Aero7ProtectionConfigureDialog(
+            self,
+            self._prot_state,
+            i18n=self.i18n,
+            on_changed=self._refresh_protection_async,
+        )
+        dlg.present()
+
+    def _prompt_create_restore_point(self) -> None:
+        t = self.i18n.t
+        active_prov = self._prot_state.get("active_provider")
+        creatable = active_prov if active_prov in ("snapper", "timeshift") else None
+        if creatable is None:
+            for cand in ("snapper", "timeshift"):
+                if cand in (self._prot_state.get("providers") or []):
+                    creatable = cand
+                    break
+
+        if creatable is None:
+            show_aero7_info_dialog(
+                self,
+                title=t("sysprot.create.title"),
+                message=f"{t('sysprot.provider_none')}\n\n{t('sysprot.cfg.install_hint')}",
+                icon_name="dialog-information",
+                ok_label=t("sysdm.ok"),
+            )
+            return
+
+        def _on_resp(text: str | None) -> None:
+            if text is None:
+                return
+            try:
+                cmd = build_create_restore_point_cmd(creatable, text)
+                desc = sanitize_restore_description(text)
+            except ValueError as exc:
+                show_aero7_info_dialog(
+                    self,
+                    title=t("sysprot.create.title"),
+                    message=str(exc),
+                    icon_name="dialog-warning",
+                    ok_label=t("sysdm.ok"),
+                )
+                return
+
+            def _worker() -> None:
+                rc, out, err = _probe_cmd_ro(cmd, timeout=60.0)
+
+                def _done() -> bool:
+                    if rc == 0:
+                        self._refresh_protection_async()
+                        show_aero7_info_dialog(
+                            self,
+                            title=t("sysprot.create.title"),
+                            message=t("sysprot.create_ok", desc=desc),
+                            icon_name="dialog-information",
+                            ok_label=t("sysdm.ok"),
+                        )
+                    else:
+                        msg = (err or out or f"Exit status {rc}").strip()
+                        show_aero7_info_dialog(
+                            self,
+                            title=t("sysprot.create.title"),
+                            message=t("sysprot.err_create", error=msg),
+                            icon_name="dialog-warning",
+                            ok_label=t("sysdm.ok"),
+                        )
+                    return False
+
+                GLib.idle_add(_done)
+
+            threading.Thread(target=_worker, daemon=True, name="aero7-sysprot-create").start()
+
+        show_aero7_prompt_dialog(
+            self,
+            t("sysprot.create.title"),
+            t("sysprot.create.prompt"),
+            initial_text=t("sysprot.create.default_desc"),
+            on_response=_on_resp,
+            select_stem=False,
+        )
 
     def _mark_remote_dirty(self, *_args: Any) -> None:
         self._remote_dirty = True
@@ -1767,6 +2418,15 @@ __all__ = [
     "read_visual_effects_state",
     "apply_visual_effects_state",
     "resolve_sysdm_i18n",
+    "parse_snapper_list",
+    "parse_timeshift_list",
+    "parse_btrfs_subvolume_list",
+    "parse_lvm_snapshots",
+    "detect_restore_providers",
+    "sanitize_restore_description",
+    "build_create_restore_point_cmd",
+    "build_configure_protection_cmd",
+    "Aero7ProtectionConfigureDialog",
     "Aero7EnvVarsDialog",
     "Aero7VisualEffectsDialog",
     "Aero7SystemPropertiesDialog",

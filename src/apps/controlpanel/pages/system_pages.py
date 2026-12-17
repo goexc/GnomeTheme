@@ -35,6 +35,14 @@ from common.aero7_window import (  # noqa: E402
     show_aero7_info_dialog,
 )
 from ..backend.personalize_backend import _schema_has_key  # noqa: E402
+from ..dialogs.devmgmt_dialog import open_device_manager_dialog  # noqa: E402
+from ..dialogs.diskmgmt_dialog import open_disk_management_dialog  # noqa: E402
+from ..dialogs.firewall_dialog import (  # noqa: E402
+    make_firewall_shield_icon,
+    open_firewall_apps_dialog,
+    open_firewall_toggle_dialog,
+    query_firewalld_status,
+)
 from ..dialogs.network_dialog import open_adapter_status_dialog  # noqa: E402
 from ..dialogs.sysdm_dialog import open_system_properties_dialog  # noqa: E402
 from ..backend.system_backend import (  # noqa: E402
@@ -73,15 +81,23 @@ def rebuild_system_page(win: Any) -> None:
     t = win.i18n.t
     info = collect_system_info()
 
+    def _open_device_manager() -> None:
+        try:
+            open_device_manager_dialog(win)
+        except Exception:
+            open_system_properties_dialog(win, initial_tab=1)
+
     shell, pane = win._make_subpage_shell(
         "system",
         primary_links=[
-            (t("sys.sidebar_devmgr"), lambda: open_system_properties_dialog(win, initial_tab=1), False, "uac"),
+            (t("sys.sidebar_devmgr"), _open_device_manager, False, "uac"),
             (t("sys.sidebar_remote"), lambda: open_system_properties_dialog(win, initial_tab=4), False, "uac"),
             (t("sys.sidebar_protect"), lambda: open_system_properties_dialog(win, initial_tab=3), False, "uac"),
             (t("sys.sidebar_advanced"), lambda: open_system_properties_dialog(win, initial_tab=2), False, "uac"),
         ],
         see_also_links=[
+            (t("app.firewall"), lambda: win.navigate("firewall")),
+            (t("app.diskmgmt"), lambda: open_disk_management_dialog(win)),
             (t("app.personalization"), lambda: win.navigate("personalization")),
             (t("app.power"), lambda: win.navigate("power")),
             (t("app.region"), lambda: win.navigate("region")),
@@ -1156,6 +1172,7 @@ def rebuild_network_page(win: Any) -> None:
             (t("sidebar.refresh"), lambda: rebuild_network_page(win), False),
         ],
         see_also_links=[
+            (t("app.firewall"), lambda: win.navigate("firewall")),
             (t("app.system"), lambda: win.navigate("system")),
             (t("app.privacy"), lambda: win._dispatch_action(("gcc", "privacy"))),
             (t("app.region"), lambda: win.navigate("region")),
@@ -2093,3 +2110,187 @@ def ensure_clock_timer(win: Any, active: bool) -> None:
         if win._clock_timer_id:
             GLib.source_remove(win._clock_timer_id)
             win._clock_timer_id = 0
+
+
+def rebuild_firewall_page(win: Any) -> None:
+    """Authentic Windows 7 Windows Firewall Control Panel page backed by live `firewalld`."""
+    container = win._page_containers["firewall"]
+    clear_box(container)
+    t = win.i18n.t
+    fw = query_firewalld_status()
+    is_on = bool(fw.get("active"))
+    state = str(fw.get("state") or "unavailable")
+    default_zone = str(fw.get("default_zone") or "public")
+
+    def _on_fw_changed() -> None:
+        if getattr(win, "current_page", "") == "firewall":
+            rebuild_firewall_page(win)
+
+    shell, pane = win._make_subpage_shell(
+        "firewall",
+        primary_links=[
+            (
+                t("fw.sidebar.allow_apps"),
+                lambda: open_firewall_apps_dialog(win, status=fw, on_changed=_on_fw_changed),
+                False,
+                "uac",
+            ),
+            (
+                t("fw.sidebar.toggle"),
+                lambda: open_firewall_toggle_dialog(win, status=fw, on_changed=_on_fw_changed),
+                False,
+                "uac",
+            ),
+            (t("fw.sidebar.refresh"), lambda: rebuild_firewall_page(win), False),
+        ],
+        see_also_links=[
+            (t("app.system"), lambda: win.navigate("system")),
+            (t("app.network"), lambda: win.navigate("network")),
+            (t("app.devmgmt"), lambda: open_device_manager_dialog(win)),
+        ],
+    )
+    pane.set_spacing(6)
+    container.append(shell)
+
+    heading = Gtk.Label(label=t("fw.heading"), xalign=0.0)
+    heading.add_css_class("cp-page-title")
+    heading.set_wrap(True)
+    pane.append(heading)
+
+    sub = Gtk.Label(label=t("fw.subtitle"), xalign=0.0)
+    sub.add_css_class("cp-page-subtitle")
+    sub.set_wrap(True)
+    pane.append(sub)
+
+    if fw.get("read_only") or state == "unavailable":
+        notice = Gtk.Label(label=t("fw.readonly_notice"), xalign=0.0)
+        notice.add_css_class("cp-notice-bar")
+        notice.set_wrap(True)
+        pane.append(notice)
+
+    def _build_shield_card(
+        title_text: str,
+        connected: bool,
+        zone_name: str,
+        ifaces: list[str],
+    ) -> Gtk.Box:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.add_css_class("cp-fw-card")
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hdr.add_css_class("cp-fw-card-header-on" if is_on else "cp-fw-card-header-off")
+        hdr.append(make_firewall_shield_icon(is_on, size=24))
+        tl = Gtk.Label(label=title_text, xalign=0.0)
+        tl.set_hexpand(True)
+        hdr.append(tl)
+        conn_lbl = Gtk.Label(label=t("fw.connected") if connected else t("fw.not_connected"))
+        hdr.append(conn_lbl)
+        card.append(hdr)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("cp-fw-card-body")
+        body.append(make_firewall_shield_icon(is_on, size=36))
+
+        kv_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        kv_col.set_hexpand(True)
+
+        if state == "running":
+            st_str = t("fw.state_on")
+        elif state == "not running":
+            st_str = t("fw.state_off")
+        else:
+            st_str = t("fw.state_unavailable")
+
+        st_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        sk = Gtk.Label(label=t("fw.state_label"), xalign=0.0)
+        sk.add_css_class("cp-field-key")
+        sk.set_size_request(180, -1)
+        sv = Gtk.Label(label=st_str, xalign=0.0)
+        sv.add_css_class("cp-fw-status-on" if is_on else "cp-fw-status-off")
+        st_row.append(sk)
+        st_row.append(sv)
+        kv_col.append(st_row)
+
+        kv_col.append(
+            win._make_kv_row(
+                t("fw.incoming_label"),
+                t("fw.incoming_block") if is_on else t("fw.incoming_open"),
+                key_width=180,
+            )
+        )
+        kv_col.append(
+            win._make_kv_row(
+                t("fw.zone_label"),
+                t("fw.zone_active_fmt", zone=zone_name or default_zone or t("fw.none")),
+                key_width=180,
+            )
+        )
+        kv_col.append(
+            win._make_kv_row(
+                t("fw.ifaces_label"),
+                ", ".join(ifaces) if ifaces else t("fw.none"),
+                key_width=180,
+            )
+        )
+        body.append(kv_col)
+        card.append(body)
+        return card
+
+    priv_ifaces = list(fw.get("private_interfaces") or [])
+    pub_ifaces = list(fw.get("public_interfaces") or [])
+    priv_zone = next(
+        (z for z in (fw.get("active_zones") or {}) if z in ("home", "work", "internal", "trusted", "FedoraWorkstation")),
+        "home",
+    )
+    pub_zone = next(
+        (z for z in (fw.get("active_zones") or {}) if z not in ("home", "work", "internal", "trusted", "FedoraWorkstation")),
+        default_zone or "public",
+    )
+
+    pane.append(_build_shield_card(t("fw.card.private"), bool(fw.get("private_connected")), priv_zone, priv_ifaces))
+    pane.append(_build_shield_card(t("fw.card.public"), bool(fw.get("public_connected")), pub_zone, pub_ifaces))
+
+    # Active Allowed Services & Ports Summary
+    pane.append(win._make_section_header(t("fw.sec_allowed")))
+    summary_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    summary_box.set_margin_start(14)
+    summary_box.set_margin_top(4)
+
+    services = list(fw.get("services") or [])
+    ports = list(fw.get("ports") or [])
+
+    summary_box.append(
+        win._make_kv_row(
+            t("fw.services_count", n=len(services)),
+            ", ".join(services) if services else t("fw.none"),
+            key_width=190,
+        )
+    )
+    summary_box.append(
+        win._make_kv_row(
+            t("fw.ports_count", n=len(ports)),
+            ", ".join(ports) if ports else t("fw.none"),
+            key_width=190,
+        )
+    )
+
+    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    act_row.set_margin_top(4)
+    act_row.append(
+        win._make_win7_link(
+            t("fw.sidebar.allow_apps"),
+            lambda: open_firewall_apps_dialog(win, status=fw, on_changed=_on_fw_changed),
+            uac=True,
+            wrap=False,
+        )
+    )
+    act_row.append(
+        win._make_win7_link(
+            t("fw.sidebar.toggle"),
+            lambda: open_firewall_toggle_dialog(win, status=fw, on_changed=_on_fw_changed),
+            uac=True,
+            wrap=False,
+        )
+    )
+    summary_box.append(act_row)
+    pane.append(summary_box)

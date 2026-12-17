@@ -65,6 +65,7 @@ VALID_PAGES = (
     "mouse",
     "default_programs",
     "fonts",
+    "firewall",
 )
 
 
@@ -95,6 +96,8 @@ PAGE_ALIASES: dict[str, str] = {
     "user": "users",
     "avatar": "change_picture",
     "picture": "change_picture",
+    "windows_firewall": "firewall",
+    "wf": "firewall",
 }
 
 

@@ -110,6 +110,20 @@ from controlpanel.backend.system_backend import (  # noqa: E402, F401
     spawn_detached,
 )
 from controlpanel.dialogs.deskicons_dialog import open_desktop_icons_dialog  # noqa: E402
+from controlpanel.dialogs.devmgmt_dialog import (  # noqa: E402, F401
+    Aero7DeviceManagerDialog,
+    open_device_manager_dialog,
+)
+from controlpanel.dialogs.diskmgmt_dialog import (  # noqa: E402, F401
+    Aero7DiskManagementDialog,
+    open_disk_management_dialog,
+)
+from controlpanel.dialogs.firewall_dialog import (  # noqa: E402, F401
+    Aero7FirewallAppsDialog,
+    Aero7FirewallToggleDialog,
+    open_firewall_apps_dialog,
+    open_firewall_toggle_dialog,
+)
 from controlpanel.dialogs.fontview_dialog import (  # noqa: E402, F401
     Aero7FontViewerWindow,
     open_font_viewer_window,
@@ -162,6 +176,7 @@ from controlpanel.pages.system_pages import (  # noqa: E402
     apply_program_filter,
     ensure_clock_timer,
     load_packages_async,
+    rebuild_firewall_page,
     rebuild_network_page,
     rebuild_power_page,
     rebuild_programs_page,
@@ -198,8 +213,32 @@ _CP_ADDRESS_ROUTES: dict[str, tuple[str, str]] = {
     "sysdm.cpl": ("sysdm_dialog", "computer_name"),
     "system properties": ("sysdm_dialog", "computer_name"),
     "系统属性": ("sysdm_dialog", "computer_name"),
-    "device manager": ("sysdm_dialog", "hardware"),
-    "设备管理器": ("sysdm_dialog", "hardware"),
+    "device manager": ("devmgmt_dialog", ""),
+    "devmgmt": ("devmgmt_dialog", ""),
+    "devmgmt.msc": ("devmgmt_dialog", ""),
+    "设备管理器": ("devmgmt_dialog", ""),
+    "裝置管理員": ("devmgmt_dialog", ""),
+    "デバイス マネージャー": ("devmgmt_dialog", ""),
+    "장치 관리자": ("devmgmt_dialog", ""),
+    "disk management": ("diskmgmt_dialog", ""),
+    "diskmgmt": ("diskmgmt_dialog", ""),
+    "diskmgmt.msc": ("diskmgmt_dialog", ""),
+    "磁盘管理": ("diskmgmt_dialog", ""),
+    "磁碟管理": ("diskmgmt_dialog", ""),
+    "ディスクの管理": ("diskmgmt_dialog", ""),
+    "디스크 관리": ("diskmgmt_dialog", ""),
+    "firewall": ("page", "firewall"),
+    "firewall.cpl": ("page", "firewall"),
+    "wf.msc": ("page", "firewall"),
+    "windows firewall": ("page", "firewall"),
+    "windows 防火墙": ("page", "firewall"),
+    "防火墙": ("page", "firewall"),
+    "windows 防火牆": ("page", "firewall"),
+    "防火牆": ("page", "firewall"),
+    "windows ファイアウォール": ("page", "firewall"),
+    "ファイアウォール": ("page", "firewall"),
+    "windows 방화벽": ("page", "firewall"),
+    "방화벽": ("page", "firewall"),
     "advanced system settings": ("sysdm_dialog", "advanced"),
     "高级系统设置": ("sysdm_dialog", "advanced"),
     "system protection": ("sysdm_dialog", "protection"),
@@ -388,6 +427,8 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self._timedate_props_dlg: Any = None
         self._keyboard_props_dlg: Any = None
         self._sysdm_props_dlg: Any = None
+        self._devmgmt_dlg: Any = None
+        self._diskmgmt_dlg: Any = None
         self._folder_options_dlg: Any = None
         self._font_viewer_wins: list[Any] = []
         self._region_prefs: dict[str, Any] = load_region_prefs()
@@ -672,6 +713,20 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             tab_idx = tab_map.get((target or "computer_name").strip().lower(), 0)
             self.open_system_properties_dialog(initial_tab=tab_idx)
             return
+        if kind == "devmgmt_dialog":
+            self.open_device_manager_dialog()
+            return
+        if kind == "diskmgmt_dialog":
+            self.open_disk_management_dialog()
+            return
+        if kind == "firewall_dialog":
+            sub = (target or "").strip().lower()
+            self.navigate("firewall", record_history=True)
+            if sub in ("apps", "allow"):
+                open_firewall_apps_dialog(self, on_changed=lambda: rebuild_firewall_page(self))
+            elif sub in ("toggle", "onoff"):
+                open_firewall_toggle_dialog(self, on_changed=lambda: rebuild_firewall_page(self))
+            return
         if kind == "mouse_dialog":
             open_mouse_properties_dialog(self, initial_tab=target or "pointers")
             return
@@ -767,6 +822,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             "mouse": "app.mouse",
             "default_programs": "app.default_programs",
             "fonts": "app.fonts",
+            "firewall": "app.firewall",
         }
         return self.i18n.t(mapping.get(page_id, "app.title"))
 
@@ -789,6 +845,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             "mouse": "preferences-system",
             "default_programs": "system-software-install",
             "fonts": "preferences-desktop-font",
+            "firewall": "security-high",
         }
         if page_id == "fonts":
             display = Gdk.Display.get_default()
@@ -938,6 +995,9 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         elif page_id == "fonts":
             rebuild_fonts_page(self)
             self._built_pages.add("fonts")
+        elif page_id == "firewall":
+            rebuild_firewall_page(self)
+            self._built_pages.add("firewall")
 
         self.page_stack.set_visible_child_name(visible_stack_name)
 
@@ -1082,6 +1142,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         scope_map: dict[str, list[tuple[str, str | None, str]]] = {
             "cat.system": [
                 ("system", None, self.i18n.t("app.system")),
+                ("firewall", None, self.i18n.t("app.firewall")),
                 ("power", None, self.i18n.t("app.power")),
             ],
             "cat.network": [
@@ -1122,6 +1183,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
                 ("home", "category", self.i18n.t("sidebar.home")),
                 ("home", "large", self.i18n.t("crumb.all_items")),
                 ("system", None, self.i18n.t("app.system")),
+                ("firewall", None, self.i18n.t("app.firewall")),
                 ("personalization", None, self.i18n.t("app.personalization")),
                 ("programs", None, self.i18n.t("app.programs")),
                 ("network", None, self.i18n.t("app.network")),
@@ -1181,6 +1243,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
 
         cat_parent_map = {
             "system": "cat.system",
+            "firewall": "cat.system",
             "network": "cat.network",
             "power": "cat.hardware",
             "sound": "cat.hardware",
@@ -1288,6 +1351,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             return root
         cat_parent_map = {
             "system": "cat.system",
+            "firewall": "cat.system",
             "network": "cat.network",
             "power": "cat.hardware",
             "sound": "cat.hardware",
@@ -1803,6 +1867,16 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self._sysdm_props_dlg = dlg
         return dlg
 
+    def open_device_manager_dialog(self) -> Aero7DeviceManagerDialog:
+        dlg = open_device_manager_dialog(self)
+        self._devmgmt_dlg = dlg
+        return dlg
+
+    def open_disk_management_dialog(self) -> Aero7DiskManagementDialog:
+        dlg = open_disk_management_dialog(self)
+        self._diskmgmt_dlg = dlg
+        return dlg
+
     def open_folder_options_dialog(self) -> Any:
         """Open Aero7 Explorer's 3-tab Windows 7 Folder Options (`Aero7FolderOptionsDialog`)."""
         if self._folder_options_dlg is not None:
@@ -2189,6 +2263,18 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             except Exception:
                 pass
             self._sysdm_props_dlg = None
+        if self._devmgmt_dlg is not None:
+            try:
+                self._devmgmt_dlg.close()
+            except Exception:
+                pass
+            self._devmgmt_dlg = None
+        if self._diskmgmt_dlg is not None:
+            try:
+                self._diskmgmt_dlg.close()
+            except Exception:
+                pass
+            self._diskmgmt_dlg = None
         if self._folder_options_dlg is not None:
             try:
                 self._folder_options_dlg.close()
@@ -2209,6 +2295,46 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
 
     def _on_destroy_cleanup(self, *_args: Any) -> None:
         self._cleanup_window_resources()
+
+
+def resolve_cli_dialog_target(raw_dialog: str | None) -> tuple[str, str] | None:
+    """Resolve Control Panel `--dialog=<name>` CLI tokens into canonical `(kind, arg)` pairs."""
+    if not raw_dialog:
+        return None
+    low = raw_dialog.strip().lower()
+    if low in ("region", "intl", "intl.cpl"):
+        return ("region", "0")
+    if low in ("timedate", "timedate.cpl", "datetime", "date-time", "date_time", "clock"):
+        return ("timedate", "0")
+    if low in ("keyboard", "keyboard.cpl", "kb"):
+        return ("keyboard", "0")
+    if low in ("fontview", "fontview.exe", "font-viewer", "font_viewer"):
+        return ("fontview", "")
+    if low in ("sound", "mmsys", "mmsys.cpl"):
+        return ("sound", "playback")
+    if low in ("sounds", "sound_schemes"):
+        return ("sound", "sounds")
+    if low in ("mouse", "main", "main.cpl"):
+        return ("mouse", "pointers")
+    if low in ("deskicons", "desktop_icons", "desk.cpl"):
+        return ("deskicons", "")
+    if low in ("taskbar", "taskbar-props", "taskbar_props", "taskbar-properties", "taskbar_properties"):
+        return ("taskbar", "0")
+    if low in ("sysdm", "sysdm.cpl", "system_properties", "system-properties"):
+        return ("sysdm", "0")
+    if low in ("folder_options", "folder-options", "folderoptions"):
+        return ("folder_options", "")
+    if low in ("devmgmt", "devmgmt.msc", "device_manager", "device-manager"):
+        return ("devmgmt", "")
+    if low in ("diskmgmt", "diskmgmt.msc", "disk_management", "disk-management"):
+        return ("diskmgmt", "")
+    if low in ("firewall", "firewall.cpl", "wf.msc", "windows_firewall", "windows-firewall"):
+        return ("firewall", "page")
+    if low in ("firewall-apps", "firewall_apps"):
+        return ("firewall", "apps")
+    if low in ("firewall-toggle", "firewall_toggle"):
+        return ("firewall", "toggle")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -2321,6 +2447,10 @@ class Aero7ControlPanelApp(Gtk.Application):
                             req_page = cand
             i += 1
 
+        dialog_target = resolve_cli_dialog_target(req_dialog)
+        if dialog_target is not None and dialog_target[0] == "firewall" and req_page is None:
+            req_page = "firewall"
+
         existing = self._find_main_window()
         if isinstance(existing, Aero7ControlPanelWindow):
             target_page = req_page or existing.current_page
@@ -2335,53 +2465,56 @@ class Aero7ControlPanelApp(Gtk.Application):
             )
             win.present()
 
-        if req_dialog in ("region", "intl", "intl.cpl"):
-            GLib.idle_add(lambda w=win: (w.open_region_properties_dialog(0), False)[1])
-        elif req_dialog in timedate_aliases:
-            GLib.idle_add(lambda w=win: (w.open_timedate_properties_dialog(0), False)[1])
-        elif req_dialog in keyboard_aliases:
-            GLib.idle_add(lambda w=win: (w.open_keyboard_properties_dialog(0), False)[1])
-        elif req_dialog in fontview_aliases:
-            GLib.idle_add(
-                lambda w=win, fp=req_font_path: (w.open_font_viewer_window(font_path=fp), False)[1]
-            )
-        elif req_dialog in ("sound", "mmsys", "mmsys.cpl"):
-            GLib.idle_add(
-                lambda w=win: (
-                    w._open_sound_dialog_or_page(initial_tab="playback", fallback_page="sound"),
-                    False,
-                )[1]
-            )
-        elif req_dialog in ("sounds", "sound_schemes"):
-            GLib.idle_add(
-                lambda w=win: (
-                    w._open_sound_dialog_or_page(initial_tab="sounds", fallback_page="sound"),
-                    False,
-                )[1]
-            )
-        elif req_dialog in ("mouse", "main", "main.cpl"):
-            GLib.idle_add(
-                lambda w=win: (
-                    open_mouse_properties_dialog(w, initial_tab="pointers"),
-                    False,
-                )[1]
-            )
-        elif req_dialog in ("deskicons", "desktop_icons", "desk.cpl"):
-            GLib.idle_add(
-                lambda w=win: (open_desktop_icons_dialog(w), False)[1]
-            )
-        elif req_dialog in taskbar_aliases:
-            GLib.idle_add(
-                lambda w=win: (w.open_taskbar_properties_dialog(0), False)[1]
-            )
-        elif req_dialog in ("sysdm", "sysdm.cpl", "system_properties", "system-properties"):
-            GLib.idle_add(
-                lambda w=win: (w.open_system_properties_dialog(0), False)[1]
-            )
-        elif req_dialog in ("folder_options", "folder-options", "folderoptions"):
-            GLib.idle_add(
-                lambda w=win: (w.open_folder_options_dialog(), False)[1]
-            )
+        if dialog_target is not None:
+            dkind, darg = dialog_target
+            if dkind == "region":
+                GLib.idle_add(lambda w=win: (w.open_region_properties_dialog(0), False)[1])
+            elif dkind == "timedate":
+                GLib.idle_add(lambda w=win: (w.open_timedate_properties_dialog(0), False)[1])
+            elif dkind == "keyboard":
+                GLib.idle_add(lambda w=win: (w.open_keyboard_properties_dialog(0), False)[1])
+            elif dkind == "fontview":
+                GLib.idle_add(
+                    lambda w=win, fp=req_font_path: (w.open_font_viewer_window(font_path=fp), False)[1]
+                )
+            elif dkind == "sound":
+                GLib.idle_add(
+                    lambda w=win, tab=darg: (
+                        w._open_sound_dialog_or_page(initial_tab=tab, fallback_page="sound"),
+                        False,
+                    )[1]
+                )
+            elif dkind == "mouse":
+                GLib.idle_add(
+                    lambda w=win: (open_mouse_properties_dialog(w, initial_tab="pointers"), False)[1]
+                )
+            elif dkind == "deskicons":
+                GLib.idle_add(lambda w=win: (open_desktop_icons_dialog(w), False)[1])
+            elif dkind == "taskbar":
+                GLib.idle_add(lambda w=win: (w.open_taskbar_properties_dialog(0), False)[1])
+            elif dkind == "sysdm":
+                GLib.idle_add(lambda w=win: (w.open_system_properties_dialog(0), False)[1])
+            elif dkind == "folder_options":
+                GLib.idle_add(lambda w=win: (w.open_folder_options_dialog(), False)[1])
+            elif dkind == "devmgmt":
+                GLib.idle_add(lambda w=win: (w.open_device_manager_dialog(), False)[1])
+            elif dkind == "diskmgmt":
+                GLib.idle_add(lambda w=win: (w.open_disk_management_dialog(), False)[1])
+            elif dkind == "firewall":
+                if darg == "apps":
+                    GLib.idle_add(
+                        lambda w=win: (
+                            open_firewall_apps_dialog(w, on_changed=lambda: rebuild_firewall_page(w)),
+                            False,
+                        )[1]
+                    )
+                elif darg == "toggle":
+                    GLib.idle_add(
+                        lambda w=win: (
+                            open_firewall_toggle_dialog(w, on_changed=lambda: rebuild_firewall_page(w)),
+                            False,
+                        )[1]
+                    )
         return 0
 
 
