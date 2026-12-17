@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v2.3.0`（M-DWM-4 GA + M-DWM-5 + M-99 + ADR-0005 + Win7 98%+ 机制三轮收口：副屏视口 / 完整 `scene_tex` & 缩略图 / `WM_GETMINMAXINFO` / 真 PipeWire VU / 多屏实效化锁屏）** ｜ **更新日期**：2026-12-17  
+> **当前基线**：**`v2.4.0`（M-DWM-4 GA + M-DWM-5 + M-99 + ADR-0005 + 第 4 轮攻坚：真零拷贝 75Hz `CThumbnailVisual` / 异构多屏分键 + 动态 8→16 槽模糊池 / 跨应用 Wayland `wl_data_device` 桌面双向拖放）** ｜ **更新日期**：2026-12-17  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）、[ADR-0005](../docs/adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)（L17–L18）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -145,6 +145,16 @@
 
 - [x] **渲染、副屏、OpaqueBlend 与缩略图完备（Track 1A）**：全路径减去 `out_geo.loc` 支持多屏视口变换与裁剪；`scene_tex` 与缩略图 FBO 完整绘制标题文字、20×20 应用图标、`p=55` 白雾与 `STREAM/971` 三联键（消除缩略图/Flip3D/3D 动效空白标题栏）；OpaqueBlend 补齐 Snap 预览、壳层投影、Pressed/Restore 与四边 `u_edge` 实心任务栏；移除 960px 标题宽度截断并独立渲染图标；同步 Wayland `XdgToplevelSurfaceData::{min_size,max_size}` (`WM_GETMINMAXINFO`) 并在固定尺寸窗禁用最大化与缩放；落地跨屏共享边低速防误贴壁垒、Aero Shake 归属追踪与批量还原、`WindowSystemMenu` 全键盘导航与助记符、`Alt+Esc`/`Shift+Alt+Esc`、持久化 Jump List/任务栏固定、Peek `CloseWindow` 防闪烁与 380ms 悬停、Wi-Fi 断开与内联密码框，以及桌面 `Auto arrange`/`Align to grid`/自由坐标持久化/新建文件夹与文本/实时回收站图标同步。
 - [x] **真 PipeWire 音频 VU 与多屏实效化锁屏（Track 1B）**：`aero7-dwm-dbus-bridge.py` 落地按需零空闲开销 PipeWire/PulseAudio 12Hz `audio_peak` 实时峰值流（关闭飞出即刻清理子进程零僵尸）；`aero7_dwm_lock.rs` 落地多屏仅主屏认证提示、可用 5 语言关机分体弹出菜单（重启/睡眠/休眠/关机）与实效化轻松访问（高对比度/1.35× 放大镜含逆投影点击/屏幕键盘输入 `PasswordBuffer`/粘滞键/取消回滚与 Esc 关闭）。
+
+---
+
+### Win7 ≥ 98% 桌面层机制一致性第 4 轮攻坚（`v2.4` — 零拷贝 `CThumbnailVisual` / 异构多屏动态模糊池 / 跨应用桌面 Wayland DnD） — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通关（2026-12-17）`
+
+> **实测验收摘要**：`cargo test --workspace --offline` **`169/169` 全绿（`0.03s`，0 警）**、`cargo build --release --bins` **0 错 0 警**、`aero7-dwm/tests` **`61/61` 全绿**、`dwm_preflight.py`（46 Rust + 14 GLSL）**`0 err / 0 warn`**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）3 窗满载全 FBO 同拖压测 **`74.89 FPS`**（337 帧 100% 满刷）、原生锁屏稳态跳帧 **`96.7%`（`352/364`）**、3 应用静态跳帧 **`550/642`（稳态 >95%）**、Alt+Tab 与 Aero Peek 零拷贝实时 `CThumbnailVisual` 2K 实拍目检 100% 通过，详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
+
+- [x] **真零拷贝 75Hz 实时 `CThumbnailVisual`（`render/thumbnail.rs`, `render/shell_pass.rs`, `backend/udev.rs`）**：新增 `LiveThumbnailSurfaceElement`（`CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>` + `LiveThumbnailIdCache` 独立损伤跟踪 ID + 禁止主平面直出），Aero Peek 悬停卡片与经典 2D `Alt+Tab` 对非最小化映射活窗口 75Hz 直采客户端 GPU 表面纹理并支持 `thumbnail_clip` 裁剪，最小化窗/关闭残影/未提交表面与 3D 透视 Flip 3D 自动无缝回退离屏 FBO 快照；`CompositorHandler::commit` 与 `udev.rs` 事件循环补齐活缩略图即时提交唤醒。
+- [x] **异构多屏分键 + 动态 8→16 槽玻璃模糊池（`render/blur.rs`, `render/mod.rs`, `backend/udev.rs`）**：新增 `PerOutputBlurPoolMap<T>` 按 `output.name()` 分键维护各显示器半分辨率 FBO 池（并在 DRM 热拔出与渲染周期自动回收断开输出），消除异构双屏分辨率反复重建 FBO 抖动；新增 `compute_dynamic_blur_slot_budget` 懒分配 `BASE_PER_WINDOW_BLUR_SLOTS = 8` 至 `MAX_DYNAMIC_BLUR_SLOTS = 16` 槽位（≤8 窗零额外常驻显存，9–16 窗堆叠零 slot-0 串色，关窗后自动回收到 `target.max(4)`）。
+- [x] **跨应用 Wayland `wl_data_device` 桌面双向文件拖放（`shell/desktop.rs`, `protocols/handlers.rs`, `state.rs`, `input.rs`）**：落地 RFC 2483 `text/uri-list` 编解码、FreeDesktop Trash v1.0 `.trashinfo` 生成器与桌面落点分类（空白格移入/复制至 `~/Desktop` 并落位、桌面文件夹移入/复制、回收站移入并即时刷新满/空图标）；接线 `ClientDndGrabHandler` 非阻塞 `UnixStream::pair()` 预取与释放前接收（规避 Smithay 0.7 `DnDGrab` 取消竞态），以及桌面图标拖至已映射应用窗口上空触发真实 Wayland `ServerDnDGrab` 拖出（保留桌面内自由摆放、`Esc` 取消及本地拖至回收站/文件夹行为）。
 
 ---
 

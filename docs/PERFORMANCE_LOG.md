@@ -34,6 +34,23 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [Win7 ≥ 98% 桌面层机制一致性第 4 轮攻坚（`aero7-dwm v2.4` 零拷贝 75Hz `CThumbnailVisual` / 异构多屏动态 16 槽模糊池 / 跨应用桌面 Wayland DnD + UxTheme 3px 锁角九宫格双帧淡变与 17px 滚动条步进器 + Explorer 分组/Security ACL/SQLite 索引 + 原生设备管理/磁盘管理/防火墙/系统保护）裸金属实测] 2026-12-17
+- **全仓自动化测试金字塔（合计 `984` 项自动化测试全绿，+52 项新增单测，0 失败，0 错误，0 编译警告）**：
+  - Rust Workspace `cargo test --workspace --offline`：**`169/169` 全绿（`0.03s`：`152` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins`：**0 错误、0 警告**（`1m 46s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm*` 与 `/usr/local/bin/aero7-dwm-session`；
+  - 预检与 Git 零泄漏门禁：`dwm_preflight.py`（46 Rust + 14 GLSL）与 `preflight.py --scope all --strict-i18n`（80 Py / 6 Shell / 6 Tmpl / 15 CSS / 41 JS / 31 i18n 字典 320 参数化键 / 488 跟踪文件 `check_git_asset_isolation()`）双双 **`0 err / 0 warn`**；
+  - 根目录 `python -m unittest discover -s tests`：**`599/599` 全绿（`5` 仅限 Linux 沙箱跳过，含新增 `test_win7_mech_r4_uxtheme_controls.py`、`test_win7_mech_r4_explorer.py`、`test_win7_mech_r4_controlpanel_mmc.py`）**；
+  - `aero7-dwm/tests`：**`61/61` 全绿**；伴生子项目零回归：`wgestures-linux` **`66/66 + 28/28 = 94/94`**、`potplayer-linux` **`61/61`**。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）双会话 2K 实拍与压测终验**：
+  - **`aero7-dwm v2.4` 4 组 2K KMS 实拍与压测**：
+    - 多应用 + 原生磁盘管理实拍（`aero7-explorer` + `aero7-control-panel --dialog=diskmgmt` + `aero7-calc`）：实机目检控制面板新增入口、资源管理器、原生 `lsblk` 卷占用百分比及经典绿/深蓝 Win7 分色条纹分区图完整清晰；
+    - 零拷贝实时 `CThumbnailVisual` `Alt+Tab` 与 Aero Peek 实拍（`aero7-explorer` + `aero7-control-panel --dialog=devmgmt`）：实机目检 3 个映射活窗口（资源管理器、原生设备管理器真实硬件树、控制面板）均以零拷贝 `LiveThumbnailSurfaceElement` 清晰呈现于毛玻璃卡片中；
+    - 3 应用静态空载（10s）：`rendered=92 / idle_skipped=550`（稳态空闲跳过率 **>95%**）；原生 `ext-session-lock-v1` 锁屏（`aero7-dwm-lock`）实拍 1:1 还原 Win7 旗舰版锁屏，稳态跳过率 **`96.7%`（`idle_skipped=352 / 364`）**；
+    - **3 窗满载全 FBO 毛玻璃同拖压测**（`--demo-drag-stress-after-ms 2500`）：实测 **`337` 压测帧 = `74.89 FPS`**（**100.0% 锁满显示器 `74.598Hz` 物理刷新率**，总渲染 `427` 帧 + `87` 跳帧，0 掉帧/0 报错）；
+  - **GNOME 49 `--with-gdm` 全量部署与实机 `verify`**：
+    - `build.py` 融合 `3,477` 项本地原件，`verify` **`PASSED (failures=0)`**（15/15 GTK4 CSS 0 错 0 警、15/15 核心应用模块导入 OK、74 枚 GDM 原件、`aero7-glass@aero7-theme` `State: ACTIVE`、`journalctl` 0 JS 报错）；
+    - 退回 `tty2` 后 `nvidia-smi` 稳态基线 **`0% GPU / 156 MiB / 2048 MiB VRAM / P8 / 20°C`**（显存占比仅 `7.6%`），全部 5 项宿主机受保护在线生产服务全程保持 `active` 零中断。
+
 ### [Win7 98%+ 机制一致性三轮冲刺收口（55 项深层机制缺口清零 + `aeroEffects.js` P0 修复 + 265 枚 `aero.msstyles` 完整控件 + 控制面板全面去占位 + 真 PipeWire VU + 多屏锁屏实效化）裸金属实测] 2026-12-17
 - **全仓自动化测试金字塔（合计 `932` 项自动化测试全绿，0 失败，0 错误，0 编译警告）**：
   - Rust Workspace `cargo test --workspace --offline`：**`163/163` 全绿（`0.02s`：`146` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
