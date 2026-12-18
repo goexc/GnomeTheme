@@ -760,28 +760,28 @@ def compute_aero7_glass_palette(
     bezel_active_css = _rgb_to_rgba_css(wg_active_rgb, min(0.62, max(0.24, op + 0.14)))
     bezel_inactive_css = _rgb_to_rgba_css(wg_inactive_rgb, min(0.40, max(0.14, op * 0.56 + 0.06)))
 
-    # Focused outer 9px bezel & translucent top crystal gradient stops (ADR-0003 Win7 125% @ 100% scale)
-    top_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
-    upper_rgb = _mix_rgb(tint, (0.96, 0.98, 1.0), 0.62)
-    horizon_rgb = _mix_rgb(tint, (0.86, 0.93, 0.99), 0.28)
-    bezel_rgb = _mix_rgb(tint, (0.90, 0.95, 1.0), 0.38)
+    # Focused outer 9px bezel & light luminous specular glaze (avoid double-tinting over Mutter windowGlass.js)
+    top_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.06)
+    upper_rgb = _mix_rgb(tint, (0.97, 0.99, 1.0), 0.72)
+    horizon_rgb = _mix_rgb(tint, (0.90, 0.96, 1.0), 0.44)
+    bezel_rgb = _mix_rgb(tint, (0.92, 0.96, 1.0), 0.48)
 
-    top_a = min(0.34, max(0.16, 0.22 + (op - DEFAULT_GLASS_OPACITY) * 0.22))
-    upper_a = min(0.42, max(0.08, op * 0.50))
-    horizon_a = min(0.56, max(0.10, op * 0.72))
-    bezel_a = min(0.62, max(0.14, op * 0.85))
+    top_a = min(0.26, max(0.12, 0.17 + (op - DEFAULT_GLASS_OPACITY) * 0.14))
+    upper_a = min(0.24, max(0.05, op * 0.28))
+    horizon_a = min(0.32, max(0.06, op * 0.38))
+    bezel_a = min(0.36, max(0.08, op * 0.44))
 
     focused_top_highlight = _rgb_to_rgba_css(top_rgb, top_a)
     focused_upper_sheen = _rgb_to_rgba_css(upper_rgb, upper_a)
     focused_horizon_tint = _rgb_to_rgba_css(horizon_rgb, horizon_a)
     focused_lower_bezel = _rgb_to_rgba_css(bezel_rgb, bezel_a)
 
-    # Extended-header (Explorer 80px / Control Panel 68px @ ADR-0003 Win7 125% UI) slightly richer top glaze
-    ext_top = _rgb_to_rgba_css(top_rgb, min(0.44, max(0.22, top_a + 0.10)))
-    ext_upper = _rgb_to_rgba_css(upper_rgb, min(0.48, max(0.12, upper_a + 0.08)))
-    ext_horizon = _rgb_to_rgba_css(horizon_rgb, min(0.60, max(0.16, horizon_a + 0.06)))
-    ext_mid = _rgb_to_rgba_css(bezel_rgb, min(0.64, max(0.18, bezel_a + 0.08)))
-    ext_bezel = _rgb_to_rgba_css(bezel_rgb, min(0.62, max(0.16, bezel_a + 0.04)))
+    # Extended-header (Explorer 80px / Control Panel 68px @ ADR-0003 Win7 125% UI) airy crystalline glaze
+    ext_top = _rgb_to_rgba_css(top_rgb, min(0.28, max(0.14, top_a + 0.04)))
+    ext_upper = _rgb_to_rgba_css(upper_rgb, min(0.24, max(0.06, upper_a + 0.02)))
+    ext_horizon = _rgb_to_rgba_css(horizon_rgb, min(0.32, max(0.08, horizon_a + 0.02)))
+    ext_mid = _rgb_to_rgba_css(bezel_rgb, min(0.34, max(0.09, bezel_a + 0.02)))
+    ext_bezel = _rgb_to_rgba_css(bezel_rgb, min(0.32, max(0.08, bezel_a)))
 
     focused_frame_bg = (
         "linear-gradient(\n"
@@ -827,15 +827,15 @@ def compute_aero7_glass_palette(
     border_rgb = _mix_rgb((0.02, 0.04, 0.07), tint, 0.42)
     border_a = min(0.94, max(0.80, 0.80 + op * 0.22))
     focused_border = _rgb_to_rgba_css(border_rgb, border_a)
-    focused_inner_bevel = "rgba(255, 255, 255, 0.860)"
+    focused_inner_bevel = "rgba(255, 255, 255, 0.900)"
     shadow_rgb = _mix_rgb((0.01, 0.02, 0.04), tint, 0.14)
     focused_shadow = _rgb_to_rgba_css(shadow_rgb, 0.56)
 
-    # Unfocused / backdrop light translucent pale silver-ice veil (minimal tint bleed)
-    unfocused_top_rgb = _mix_rgb((0.96, 0.97, 0.99), tint, 0.04)
-    unfocused_bottom_rgb = _mix_rgb((0.89, 0.92, 0.95), tint, 0.08)
-    unfocused_top_a = min(0.30, max(0.12, op * 0.52 + 0.06))
-    unfocused_bottom_a = min(0.26, max(0.10, op * 0.44 + 0.04))
+    # Unfocused / backdrop ultra-clear delicate crystal veil (zero milky gray haze over Mutter blur)
+    unfocused_top_rgb = _mix_rgb((0.97, 0.985, 1.0), tint, 0.04)
+    unfocused_bottom_rgb = _mix_rgb((0.92, 0.95, 0.98), tint, 0.06)
+    unfocused_top_a = min(0.14, max(0.05, op * 0.22 + 0.02))
+    unfocused_bottom_a = min(0.11, max(0.04, op * 0.16 + 0.015))
     unfocused_top = _rgb_to_rgba_css(unfocused_top_rgb, unfocused_top_a)
     unfocused_bottom = _rgb_to_rgba_css(unfocused_bottom_rgb, unfocused_bottom_a)
     unfocused_frame_bg = (
@@ -845,9 +845,9 @@ def compute_aero7_glass_palette(
         f"    {unfocused_bottom} 100%\n"
         "  )"
     )
-    unfocused_border_rgb = _mix_rgb((0.50, 0.54, 0.59), tint, 0.16)
-    unfocused_border = _rgb_to_rgba_css(unfocused_border_rgb, 0.56)
-    unfocused_inner_bevel = "rgba(255, 255, 255, 0.580)"
+    unfocused_border_rgb = _mix_rgb((0.46, 0.52, 0.58), tint, 0.18)
+    unfocused_border = _rgb_to_rgba_css(unfocused_border_rgb, 0.62)
+    unfocused_inner_bevel = "rgba(255, 255, 255, 0.680)"
 
     # Titlebar soft luminous glow behind dark title ink (high contrast on any tint)
     title_glow_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.14)
@@ -2298,6 +2298,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             shortcut="Alt+F4",
             bold=True,
         )
+        self.populate_system_menu_extras(pop)
 
         self._system_menu_popover = pop
 
@@ -2319,6 +2320,10 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         if focus_first:
             pop.focus_first_item()
         return pop
+
+    def populate_system_menu_extras(self, pop: Win32MenuPopover) -> None:
+        """Virtual hook for subclasses (e.g., Command Prompt) to append Win32 system menu entries."""
+        _ = pop
 
     def set_aero_title(self, title: str) -> None:
         self.set_title(title)

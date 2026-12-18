@@ -9,19 +9,19 @@
 /* 1. Outer 4-Sided Translucent Crystal Glass Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel @ 100% Scale) */
 window.csd.aero7-app-window,
 window.background.csd.aero7-app-window {
-  border-radius: 7px 7px 6px 6px;
+  border-radius: 8px 8px 6px 6px;
   border: 1px solid rgba(18, 51, 85, 0.857);
   padding: 0 7px 7px 7px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(237, 243, 249, 0.220) 0px,
-    rgba(165, 196, 226, 0.130) 28px,
-    rgba(87, 143, 199, 0.187) 30px,
-    rgba(110, 158, 207, 0.221) 100%
+    rgba(245, 250, 255, 0.180) 0px,
+    rgba(204, 228, 250, 0.090) 28px,
+    rgba(130, 178, 224, 0.110) 30px,
+    rgba(148, 192, 232, 0.130) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.860),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.900),
     0 18px 48px rgba(7, 19, 34, 0.560),
     0 6px 16px rgba(0, 0, 0, 0.34),
     0 1px 3px rgba(0, 0, 0, 0.24);
@@ -31,14 +31,14 @@ window.background.csd.aero7-app-window {
 
 window.csd.aero7-app-window:backdrop,
 window.background.csd.aero7-app-window:backdrop {
-  border-color: rgba(113, 133, 155, 0.560);
+  border-color: rgba(102, 122, 144, 0.620);
   background-image: linear-gradient(
     to bottom,
-    rgba(236, 242, 249, 0.195) 0px,
-    rgba(212, 224, 237, 0.154) 100%
+    rgba(246, 250, 255, 0.080) 0px,
+    rgba(226, 236, 246, 0.055) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.580),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.680),
     0 4px 14px rgba(0, 0, 0, 0.14),
     0 1px 3px rgba(0, 0, 0, 0.08);
 }
@@ -213,18 +213,18 @@ button.aero7-nav-hit:backdrop {
   padding: 0;
   margin: 0 8px 0 0;
   border-radius: 2px;
-  border: 1px solid #688caf;
+  border: 1px solid rgba(46, 86, 128, 0.78);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.90) 0%,
-    rgba(244, 249, 255, 0.82) 100%
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(247, 251, 255, 0.93) 100%
   );
   box-shadow:
     inset 0 1px 1px rgba(10, 36, 68, 0.14),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.50),
-    0 0 0 1px rgba(255, 255, 255, 0.58),
-    0 1px 0 rgba(255, 255, 255, 0.78);
+    inset 0 -1px 0 rgba(255, 255, 255, 0.64),
+    0 0 0 1px rgba(255, 255, 255, 0.66),
+    0 1px 0 rgba(255, 255, 255, 0.84);
 }
 
 .aero7-address-box:focus-within {
@@ -238,15 +238,15 @@ button.aero7-nav-hit:backdrop {
 
 .aero7-address-box:backdrop,
 window:backdrop .aero7-address-box {
-  border-color: rgba(128, 148, 170, 0.54);
+  border-color: rgba(116, 140, 166, 0.62);
   background-image: linear-gradient(
     to bottom,
-    rgba(252, 254, 255, 0.64) 0%,
-    rgba(238, 244, 250, 0.56) 100%
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(244, 249, 255, 0.78) 100%
   );
   box-shadow:
     inset 0 1px 1px rgba(24, 48, 76, 0.08),
-    0 0 0 1px rgba(255, 255, 255, 0.44);
+    0 0 0 1px rgba(255, 255, 255, 0.52);
 }
 
 .aero7-address-icon {
@@ -397,18 +397,18 @@ button.aero7-addr-action.menu-open {
   padding: 0 1px 0 6px;
   margin: 0;
   border-radius: 2px;
-  border: 1px solid #688caf;
+  border: 1px solid rgba(46, 86, 128, 0.78);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.90) 0%,
-    rgba(245, 250, 255, 0.82) 100%
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(248, 252, 255, 0.93) 100%
   );
   box-shadow:
     inset 0 1px 1px rgba(10, 36, 68, 0.14),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.50),
-    0 0 0 1px rgba(255, 255, 255, 0.58),
-    0 1px 0 rgba(255, 255, 255, 0.78);
+    inset 0 -1px 0 rgba(255, 255, 255, 0.64),
+    0 0 0 1px rgba(255, 255, 255, 0.66),
+    0 1px 0 rgba(255, 255, 255, 0.84);
 }
 
 .aero7-search-box:focus-within {
@@ -422,15 +422,15 @@ button.aero7-addr-action.menu-open {
 
 .aero7-search-box:backdrop,
 window:backdrop .aero7-search-box {
-  border-color: rgba(128, 148, 170, 0.54);
+  border-color: rgba(116, 140, 166, 0.62);
   background-image: linear-gradient(
     to bottom,
-    rgba(252, 254, 255, 0.64) 0%,
-    rgba(238, 244, 250, 0.56) 100%
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(244, 249, 255, 0.78) 100%
   );
   box-shadow:
     inset 0 1px 1px rgba(24, 48, 76, 0.08),
-    0 0 0 1px rgba(255, 255, 255, 0.44);
+    0 0 0 1px rgba(255, 255, 255, 0.52);
 }
 
 entry.aero7-search-entry {
@@ -544,19 +544,21 @@ window.aero7-app-window .aero7-caption-wrap windowcontrols > button:backdrop,
 window.aero7-app-window .aero7-caption-wrap windowcontrols > button.close:backdrop,
 window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button,
 window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button.close {
-  opacity: 0.86;
-  border-color: rgba(126, 138, 152, 0.52);
+  opacity: 0.90;
+  border-color: rgba(88, 108, 130, 0.58);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.38) 0%,
-    rgba(238, 242, 247, 0.28) 47%,
-    rgba(216, 223, 231, 0.22) 50%,
-    rgba(226, 232, 238, 0.26) 100%
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(236, 244, 252, 0.12) 47%,
+    rgba(204, 218, 232, 0.10) 50%,
+    rgba(222, 234, 246, 0.14) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.34),
+    inset -1px 0 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32);
 }
 
 window.aero7-app-window .aero7-caption-wrap windowcontrols > button:backdrop:hover,
@@ -607,20 +609,22 @@ button.aero7-cap-btn {
   padding: 0;
   margin: 0;
   border-radius: 0;
-  border: 1px solid rgba(20, 48, 78, 0.72);
+  border: 1px solid rgba(22, 54, 88, 0.70);
   border-top: none;
   color: #ffffff;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(186, 216, 242, 0.36) 46%,
-    rgba(52, 102, 154, 0.46) 50%,
-    rgba(108, 166, 218, 0.52) 100%
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(208, 232, 252, 0.28) 46%,
+    rgba(84, 138, 190, 0.30) 50%,
+    rgba(142, 192, 238, 0.36) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 1px 0 0 rgba(255, 255, 255, 0.36),
+    inset -1px 0 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.38);
   transition: all 130ms ease-out;
 }
 
@@ -644,18 +648,20 @@ button.aero7-cap-btn.close {
   min-width: 56px;
   min-height: 24px;
   border-radius: 0 0 4px 0;
-  border-color: rgba(108, 26, 20, 0.78);
+  border-color: rgba(92, 20, 14, 0.82);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(233, 169, 156, 0.90) 0%,
-    rgba(223, 149, 135, 0.86) 47%,
-    rgba(186, 73, 51, 0.92) 50%,
-    rgba(210, 127, 110, 0.90) 100%
+    rgba(236, 174, 162, 0.82) 0%,
+    rgba(216, 132, 118, 0.76) 47%,
+    rgba(176, 46, 26, 0.86) 50%,
+    rgba(208, 100, 78, 0.82) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(255, 198, 190, 0.44);
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 1px 0 0 rgba(255, 224, 216, 0.40),
+    inset -1px 0 0 rgba(255, 224, 216, 0.40),
+    inset 0 -1px 0 rgba(248, 186, 164, 0.50);
 }
 
 button.aero7-cap-btn.close.first {
@@ -701,19 +707,21 @@ button.aero7-cap-btn:backdrop,
 button.aero7-cap-btn.close:backdrop,
 window.aero7-app-window:backdrop button.aero7-cap-btn,
 window.aero7-app-window:backdrop button.aero7-cap-btn.close {
-  opacity: 0.86;
-  border-color: rgba(126, 138, 152, 0.52);
+  opacity: 0.90;
+  border-color: rgba(88, 108, 130, 0.58);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.38) 0%,
-    rgba(238, 242, 247, 0.28) 47%,
-    rgba(216, 223, 231, 0.22) 50%,
-    rgba(226, 232, 238, 0.26) 100%
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(236, 244, 252, 0.12) 47%,
+    rgba(204, 218, 232, 0.10) 50%,
+    rgba(222, 234, 246, 0.14) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 1px 0 0 rgba(255, 255, 255, 0.34),
+    inset -1px 0 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32);
 }
 
 button.aero7-cap-btn:backdrop > image,
