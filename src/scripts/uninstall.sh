@@ -338,6 +338,7 @@ rm -rf \
   "${TARGET_HOME}/.local/bin/aero7-gadgets" \
   "${TARGET_HOME}/.local/bin/aero7-snipping" \
   "${TARGET_HOME}/.local/bin/aero7-shutdown" \
+  "${TARGET_HOME}/.local/bin/aero7-cmd" \
   "${TARGET_HOME}/.local/bin/aero7-fontview" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" \
@@ -350,6 +351,7 @@ rm -rf \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.CommandPrompt.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.FontViewer.desktop"
 
 # Symmetrically sweep any additional Aero7-Sounds* theme directories
@@ -366,8 +368,8 @@ else
   if [[ "${REMOVE_APPS}" -eq 1 ]]; then
     rm -f "${TARGET_HOME}/.config/aero7-glass/pre-install-favorite-apps.txt" "${TARGET_HOME}/.config/autostart/aero7-gadgets-restore.desktop"
     rm -rf "${TARGET_HOME}/.local/share/aero7-explorer" "${TARGET_HOME}/.local/share/aero7-taskmgr" "${TARGET_HOME}/.local/share/aero7-apps"
-    rm -f "${TARGET_HOME}/.local/bin/aero7-explorer" "${TARGET_HOME}/.local/bin/aero7-taskmgr" "${TARGET_HOME}/.local/bin/aero7-photoviewer" "${TARGET_HOME}/.local/bin/aero7-calc" "${TARGET_HOME}/.local/bin/aero7-notepad" "${TARGET_HOME}/.local/bin/aero7-run" "${TARGET_HOME}/.local/bin/aero7-control-panel" "${TARGET_HOME}/.local/bin/aero7-gadgets" "${TARGET_HOME}/.local/bin/aero7-snipping" "${TARGET_HOME}/.local/bin/aero7-shutdown" "${TARGET_HOME}/.local/bin/aero7-fontview"
-    rm -f "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.TaskMgr.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.PhotoViewer.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Calculator.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Notepad.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Run.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.FontViewer.desktop"
+    rm -f "${TARGET_HOME}/.local/bin/aero7-explorer" "${TARGET_HOME}/.local/bin/aero7-taskmgr" "${TARGET_HOME}/.local/bin/aero7-photoviewer" "${TARGET_HOME}/.local/bin/aero7-calc" "${TARGET_HOME}/.local/bin/aero7-notepad" "${TARGET_HOME}/.local/bin/aero7-run" "${TARGET_HOME}/.local/bin/aero7-control-panel" "${TARGET_HOME}/.local/bin/aero7-gadgets" "${TARGET_HOME}/.local/bin/aero7-snipping" "${TARGET_HOME}/.local/bin/aero7-shutdown" "${TARGET_HOME}/.local/bin/aero7-cmd" "${TARGET_HOME}/.local/bin/aero7-fontview"
+    rm -f "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.TaskMgr.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.PhotoViewer.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Calculator.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Notepad.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Run.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.CommandPrompt.desktop" "${TARGET_HOME}/.local/share/applications/org.aero7.FontViewer.desktop"
   fi
 fi
 

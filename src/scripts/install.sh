@@ -559,6 +559,7 @@ EOF
   install_aero_app "gadgets"      "aero7_gadgets.py"       "aero7-gadgets"       "org.aero7.Gadgets"
   install_aero_app "snipping"     "aero7_snipping.py"      "aero7-snipping"      "org.aero7.SnippingTool"
   install_aero_app "shutdown"     "aero7_shutdown.py"      "aero7-shutdown"      "org.aero7.Shutdown"
+  install_aero_app "cmd"          "aero7_cmd.py"           "aero7-cmd"           "org.aero7.CommandPrompt"
 
   # Standalone Windows 7 Font Viewer CLI wrapper + MIME desktop entry (M23 Option A)
   FONTVIEW_SCRIPT="${AERO_APPS_DIR}/controlpanel/dialogs/fontview_dialog.py"
@@ -781,8 +782,12 @@ PY
   if [[ -d "/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com" ]]; then
     run_as_user "gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com" 2>/dev/null || true
     USER_THEME_SCHEMA="/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"
-    if [[ "${WITH_THEME}" -eq 1 && -d "${USER_THEME_SCHEMA}" ]]; then
-      run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' set org.gnome.shell.extensions.user-theme name 'Aero7-Glass'" 2>/dev/null || true
+    if [[ "${WITH_THEME}" -eq 1 ]]; then
+      if [[ -d "${USER_THEME_SCHEMA}" ]]; then
+        run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' set org.gnome.shell.extensions.user-theme name 'Aero7-Glass'" 2>/dev/null || true
+      else
+        run_as_user "gsettings set org.gnome.shell.extensions.user-theme name 'Aero7-Glass'" 2>/dev/null || true
+      fi
     fi
   fi
 
@@ -1204,6 +1209,24 @@ GDMEOF
     fi
     if command -v dconf >/dev/null 2>&1; then
       dconf update >/dev/null 2>&1 || true
+      # Clear any stale crash-recovery `disable-user-extensions=true` in GDM's user-db
+      # (user-db:user outranks system-db:gdm in /usr/share/dconf/profile/gdm and would
+      # otherwise permanently suppress aero7-logon@aero7-theme on the login screen).
+      if id -u gdm >/dev/null 2>&1 && [[ -f /var/lib/gdm/.config/dconf/user ]]; then
+        GDM_UID="$(id -u gdm 2>/dev/null || true)"
+        GDM_TMP_RT="$(mktemp -d)"
+        chown gdm:gdm "${GDM_TMP_RT}" 2>/dev/null || true
+        chmod 0700 "${GDM_TMP_RT}" 2>/dev/null || true
+        if command -v dbus-run-session >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+          runuser -u gdm -- env \
+            HOME="/var/lib/gdm" \
+            XDG_CONFIG_HOME="/var/lib/gdm/.config" \
+            XDG_RUNTIME_DIR="${GDM_TMP_RT}" \
+            DCONF_PROFILE="gdm" \
+            dbus-run-session -- dconf reset /org/gnome/shell/disable-user-extensions >/dev/null 2>&1 || true
+        fi
+        rm -rf "${GDM_TMP_RT}" 2>/dev/null || true
+      fi
     fi
   fi
 
@@ -1232,6 +1255,45 @@ GDMEOF
 
   glib-compile-resources --sourcedir="${TMP_GDM}" --target="${TMP_GDM}/patched.gresource" "${XML_FILE}"
   install -m 0644 "${TMP_GDM}/patched.gresource" "${GRES}"
+
+  # 6d. Sync desktop user / default Sunflower avatar to system logon dir & AccountsService so GDM matches Lock Screen
+  _gdm_avatar_src=""
+  for _av_cand in \
+    "${TARGET_HOME}/.face" \
+    "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}/assets/user-avatar.png" \
+    "${DIST_DIR}/extension/assets/user-avatar.png" \
+    "${TARGET_HOME}/.local/share/aero7-avatars/user.png" \
+    "${DIST_DIR}/avatars/user.png"; do
+    if [[ -f "${_av_cand}" && -s "${_av_cand}" ]]; then
+      _gdm_avatar_src="${_av_cand}"
+      break
+    fi
+  done
+  if [[ -n "${_gdm_avatar_src}" ]]; then
+    mkdir -p /usr/share/backgrounds/aero7-glass/logon
+    install -m 0644 "${_gdm_avatar_src}" /usr/share/backgrounds/aero7-glass/logon/default-avatar.png
+    if [[ -d /var/lib/AccountsService/icons && -n "${TARGET_USER}" && "${TARGET_USER}" != "root" ]]; then
+      if [[ ! -s "/var/lib/AccountsService/icons/${TARGET_USER}" || -f "${TARGET_HOME}/.face" ]]; then
+        install -m 0644 "${_gdm_avatar_src}" "/var/lib/AccountsService/icons/${TARGET_USER}"
+      fi
+      if [[ -d /var/lib/AccountsService/users ]]; then
+        _as_user_file="/var/lib/AccountsService/users/${TARGET_USER}"
+        if [[ -f "${_as_user_file}" ]]; then
+          if grep -q '^Icon=' "${_as_user_file}"; then
+            sed -i "s|^Icon=.*|Icon=/var/lib/AccountsService/icons/${TARGET_USER}|" "${_as_user_file}"
+          elif grep -q '^\[User\]' "${_as_user_file}"; then
+            sed -i "/^\[User\]/a Icon=/var/lib/AccountsService/icons/${TARGET_USER}" "${_as_user_file}"
+          else
+            printf '\n[User]\nIcon=/var/lib/AccountsService/icons/%s\n' "${TARGET_USER}" >> "${_as_user_file}"
+          fi
+        else
+          printf '[User]\nIcon=/var/lib/AccountsService/icons/%s\nSystemAccount=false\n' "${TARGET_USER}" > "${_as_user_file}"
+          chmod 0644 "${_as_user_file}"
+        fi
+      fi
+    fi
+  fi
+
   echo "[Aero7-Glass] GDM login screen overlay installed safely."
 fi
 

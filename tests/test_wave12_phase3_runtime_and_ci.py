@@ -1127,7 +1127,7 @@ class TestRunShutdownAndGadgetsRuntimeBehavior(unittest.TestCase):
 
     def test_run_windows_alias_expansion_and_atomic_history(self) -> None:
         expected_aliases = {
-            "cmd": "ptyxis",
+            "cmd": "aero7-cmd",
             "calc": "aero7-calc",
             "notepad": "aero7-notepad",
             "control": "aero7-control-panel",

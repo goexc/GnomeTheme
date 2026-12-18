@@ -226,9 +226,9 @@ _EXPLORER_CANDIDATES: tuple[str, ...] = (
 # Alias table: canonical command key -> (candidate executables, fixed prefix args)
 _WIN_ALIASES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "explorer": (_EXPLORER_CANDIDATES, ()),
-    "cmd": (("ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
-    "powershell": (("ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
-    "wt": (("ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
+    "cmd": (("~/.local/bin/aero7-cmd", "aero7-cmd", "ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
+    "powershell": (("~/.local/bin/aero7-cmd", "aero7-cmd", "ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
+    "wt": (("~/.local/bin/aero7-cmd", "aero7-cmd", "ptyxis", "kgx", "gnome-terminal", "xterm"), ()),
     "notepad": (("~/.local/bin/aero7-notepad", "aero7-notepad", "gnome-text-editor", "gedit"), ()),
     "calc": (("~/.local/bin/aero7-calc", "aero7-calc", "gnome-calculator"), ()),
     "taskmgr": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr", "gnome-system-monitor"), ()),

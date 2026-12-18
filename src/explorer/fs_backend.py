@@ -1481,15 +1481,39 @@ def open_entry_default(uri: str) -> None:
             pass
 
 
+def _is_aero7_dwm_session() -> bool:
+    if os.environ.get("AERO7_DWM_PORTAL_SOCK") or os.environ.get("AERO7_DWM_SESSION"):
+        return True
+    for key in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"):
+        val = (os.environ.get(key) or "").lower()
+        if "aero7-dwm" in val or "aero7_dwm" in val:
+            return True
+    return False
+
+
 def open_terminal_in(path: str) -> None:
     cwd = path if path and Path(path).is_dir() else str(Path.home())
-    for cmd in (
+    local_cmd = Path.home() / ".local/bin/aero7-cmd"
+    aero7_cmd_candidates: list[list[str]] = []
+    if local_cmd.is_file() and os.access(local_cmd, os.X_OK):
+        aero7_cmd_candidates.append([str(local_cmd), "--cwd", cwd])
+    if shutil.which("aero7-cmd"):
+        aero7_cmd_candidates.append(["aero7-cmd", "--cwd", cwd])
+
+    standard_candidates: list[list[str]] = [
         ["ptyxis", "--working-directory", cwd],
         ["kgx", "--working-directory", cwd],
         ["gnome-terminal", f"--working-directory={cwd}"],
         ["xterm"],
-    ):
-        if shutil.which(cmd[0]):
+    ]
+    ordered = (
+        aero7_cmd_candidates + standard_candidates
+        if _is_aero7_dwm_session()
+        else standard_candidates + aero7_cmd_candidates
+    )
+    for cmd in ordered:
+        exe = cmd[0]
+        if (os.path.isabs(exe) and os.access(exe, os.X_OK)) or shutil.which(exe):
             try:
                 subprocess.Popen(cmd, cwd=cwd, start_new_session=True)
                 return

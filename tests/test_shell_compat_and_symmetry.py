@@ -475,9 +475,11 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
             for p in self.uninstall_rm_paths
             if "/.local/bin/" in p
         }
-        self.assertEqual(len(install_bins), 11, f"Expected 11 native app binaries in install.sh, got {sorted(install_bins)}")
+        self.assertEqual(len(install_bins), 12, f"Expected 12 native app binaries in install.sh, got {sorted(install_bins)}")
         self.assertIn("aero7-shutdown", install_bins)
         self.assertIn("aero7-shutdown", uninstall_bins)
+        self.assertIn("aero7-cmd", install_bins)
+        self.assertIn("aero7-cmd", uninstall_bins)
         self.assertIn("aero7-fontview", install_bins)
         self.assertIn("aero7-fontview", uninstall_bins)
         self.assertEqual(

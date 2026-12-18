@@ -1,0 +1,100 @@
+/* Aero7 Command Prompt (`org.aero7.CommandPrompt`) - 1:1 Windows 7 Ultimate cmd.exe GTK4 CSS */
+
+window.aero7-cmd-window .aero7-app-client {
+  padding: 0;
+  margin: 0;
+  background-color: #000000;
+  border: 1px solid rgba(16, 40, 68, 0.82);
+  border-radius: 1px;
+}
+
+.aero7-cmd-host {
+  background-color: #000000;
+  padding: 0;
+  margin: 0;
+}
+
+.aero7-cmd-vte {
+  padding: 2px 4px 2px 5px;
+}
+
+/* Authentic Windows 7 17px classic vertical scrollbar beside the black console canvas */
+.aero7-cmd-scrollbar {
+  background-color: #f0f0f0;
+  border-left: 1px solid #d4d4d4;
+  min-width: 17px;
+  padding: 0;
+  margin: 0;
+}
+
+.aero7-cmd-scrollbar > range > trough {
+  background-color: #f0f0f0;
+  min-width: 15px;
+  padding: 1px;
+  border: none;
+  border-radius: 0;
+}
+
+.aero7-cmd-scrollbar > range > trough > slider {
+  background-image: linear-gradient(to right, #f3f3f3 0%, #e5e5e5 48%, #d8d8d8 52%, #e0e0e0 100%);
+  border: 1px solid #a6a6a6;
+  border-radius: 1px;
+  min-width: 13px;
+  min-height: 24px;
+  margin: 0;
+}
+
+.aero7-cmd-scrollbar > range > trough > slider:hover {
+  background-image: linear-gradient(to right, #eaf6fd 0%, #d4edfb 48%, #a9d9f6 52%, #bee3f8 100%);
+  border-color: #3c7fb1;
+}
+
+.aero7-cmd-scrollbar > range > trough > slider:active {
+  background-image: linear-gradient(to right, #d7effc 0%, #a5daf7 48%, #68bef0 52%, #88ccf4 100%);
+  border-color: #2c628b;
+}
+
+/* Win7 4-Tab Properties Dialog Swatches & Preview Boxes */
+.aero7-cmd-props-page {
+  padding: 10px 12px;
+}
+
+.aero7-cmd-swatch-row {
+  border: 1px solid #828790;
+  background-color: #ffffff;
+  padding: 2px;
+}
+
+.aero7-cmd-swatch {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin: 1px;
+  border-radius: 0;
+  border: 1px solid #606060;
+}
+
+.aero7-cmd-swatch.active {
+  border: 2px solid #000000;
+  outline: 1px solid #ffffff;
+}
+
+.aero7-cmd-preview-box {
+  border: 1px solid #828790;
+  padding: 8px 10px;
+  min-height: 68px;
+}
+
+.aero7-cmd-list-frame {
+  border: 1px solid #828790;
+  background-color: #ffffff;
+}
+
+.aero7-cmd-list-frame listview,
+.aero7-cmd-list-frame listbox {
+  background-color: #ffffff;
+}
+
+.aero7-cmd-find-body {
+  padding: 12px 14px;
+}
