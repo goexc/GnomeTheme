@@ -17,10 +17,17 @@ use smithay::{
     },
     desktop::{PopupKind, PopupManager, WindowSurface, layer_map_for_output},
     input::{
+        SeatHandler,
         keyboard::{FilterResult, Keysym},
-        pointer::{AxisFrame, ButtonEvent, CursorIcon, MotionEvent, RelativeMotionEvent},
+        pointer::{
+            AxisFrame, ButtonEvent, CursorIcon, Focus as PointerFocusMode,
+            GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+            GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
+            MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+        },
     },
-    utils::{Point, Rectangle, SERIAL_COUNTER, Size},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
     wayland::{
         input_method::InputMethodSeat,
         shell::wlr_layer::Layer,
@@ -59,9 +66,219 @@ use crate::{
     },
 };
 
-const BTN_LEFT: u32 = 0x110;
+pub(crate) const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
+
+/// Silent compositor-owned pointer grab installed whenever an interactive window move or resize
+/// begins (Wayland `xdg_toplevel::move/resize`, XWayland `_NET_WM_MOVERESIZE`, or SSD drag/resize).
+///
+/// Replacing Smithay's implicit `ClickGrab` with `Focus::Clear` immediately:
+///   1. Sends `wl_pointer::leave` (+ `wl_pointer::frame`) to the client so GTK4/Qt/Electron clears
+///      its pressed-button modifier state (`GDK_BUTTON1_MASK`) and implicit widget grab cleanly.
+///   2. Prevents Smithay's `ClickGrab` from staying permanently locked to the pre-resize/pre-move
+///      surface origin when `handle_pointer_button` handles the matching button release.
+///   3. Drains the matching physical button release from `PointerInternal::pressed_buttons` without
+///      leaking an unpaired `wl_pointer::button(Released)` to any client, and unsets with
+///      `restore_focus = false` so the compositor immediately re-enters the fresh hit-tested surface.
+pub(crate) struct CompositorInteractiveGrab<D: SeatHandler + 'static = Aero7DwmState> {
+    pub(crate) start_data: PointerGrabStartData<D>,
+}
+
+impl<D: SeatHandler + 'static> PointerGrab<D> for CompositorInteractiveGrab<D> {
+    fn motion(
+        &mut self,
+        data: &mut D,
+        handle: &mut PointerInnerHandle<'_, D>,
+        _focus: Option<(<D as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+    }
+
+    fn relative_motion(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _focus: Option<(<D as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+        _event: &RelativeMotionEvent,
+    ) {
+    }
+
+    fn button(
+        &mut self,
+        data: &mut D,
+        handle: &mut PointerInnerHandle<'_, D>,
+        event: &ButtonEvent,
+    ) {
+        if event.state == ButtonState::Released
+            && (event.button == self.start_data.button || handle.current_pressed().is_empty())
+        {
+            handle.unset_grab(self, data, event.serial, event.time, false);
+        }
+    }
+
+    fn axis(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _details: AxisFrame,
+    ) {
+    }
+
+    fn frame(
+        &mut self,
+        data: &mut D,
+        handle: &mut PointerInnerHandle<'_, D>,
+    ) {
+        handle.frame(data);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GestureSwipeBeginEvent,
+    ) {
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GestureSwipeUpdateEvent,
+    ) {
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GestureSwipeEndEvent,
+    ) {
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GesturePinchBeginEvent,
+    ) {
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GesturePinchUpdateEvent,
+    ) {
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GesturePinchEndEvent,
+    ) {
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GestureHoldBeginEvent,
+    ) {
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        _data: &mut D,
+        _handle: &mut PointerInnerHandle<'_, D>,
+        _event: &GestureHoldEndEvent,
+    ) {
+    }
+
+    fn start_data(&self) -> &PointerGrabStartData<D> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, _data: &mut D) {}
+}
+
+impl Aero7DwmState {
+    /// Take compositor ownership of pointer input for an interactive move/resize operation.
+    /// Replaces any active `ClickGrab` and immediately sends `wl_pointer::leave` (+ `frame`)
+    /// so clients clear implicit button grabs cleanly.
+    pub fn capture_pointer_for_interactive_op(&mut self, button: u32, serial: Serial) {
+        if let Some(pointer) = self.seat.get_pointer() {
+            let start_data = PointerGrabStartData {
+                focus: None,
+                button,
+                location: self.pointer_location,
+            };
+            pointer.set_grab(
+                self,
+                CompositorInteractiveGrab { start_data },
+                serial,
+                PointerFocusMode::Clear,
+            );
+            pointer.frame(self);
+        }
+    }
+
+    /// Complete a pointer-driven interactive move/resize on physical button release:
+    /// drains `button` from Smithay's `pressed_buttons` and unsets `CompositorInteractiveGrab`
+    /// without restoring stale pre-resize `pending_focus`.
+    pub fn release_interactive_pointer_grab(&mut self, button: u32, serial: Serial, time_msec: u32) {
+        if let Some(pointer) = self.seat.get_pointer() {
+            let is_interactive = pointer
+                .with_grab(|_, g| g.is::<CompositorInteractiveGrab>())
+                .unwrap_or(false);
+            if is_interactive {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button,
+                        state: ButtonState::Released,
+                        serial,
+                        time: time_msec,
+                    },
+                );
+                pointer.frame(self);
+            }
+            // Safety net in case a secondary button was also held or an unexpected ClickGrab remained.
+            let still_interactive = pointer
+                .with_grab(|_, g| g.is::<CompositorInteractiveGrab>())
+                .unwrap_or(false);
+            if still_interactive {
+                pointer.unset_grab(self, serial, time_msec);
+            }
+        }
+    }
+
+    /// Unset `CompositorInteractiveGrab` if currently active (used on session lock or keyboard-driven
+    /// Move/Size completion when no physical pointer button is held).
+    pub fn unset_interactive_pointer_grab_if_active(&mut self, serial: Serial, time_msec: u32) {
+        if let Some(pointer) = self.seat.get_pointer() {
+            let is_interactive = pointer
+                .with_grab(|_, g| g.is::<CompositorInteractiveGrab>())
+                .unwrap_or(false);
+            if is_interactive {
+                pointer.unset_grab(self, serial, time_msec);
+                pointer.motion(
+                    self,
+                    None,
+                    &MotionEvent {
+                        location: self.pointer_location,
+                        serial,
+                        time: time_msec,
+                    },
+                );
+                pointer.frame(self);
+            }
+        }
+    }
+}
 
 /// Clear any stale client Wayland pointer focus whenever a compositor shell overlay opens or captures motion.
 fn clear_client_pointer_focus(state: &mut Aero7DwmState, time_msec: u32) {
@@ -607,6 +824,35 @@ fn update_pointer_focus_and_motion(
     }
 }
 
+/// Compute the screen-space origin of a window's root `wl_surface` buffer `(0, 0)`.
+/// Matches `render/mod.rs` (`local_loc - win.geometry().loc`) and Smithay's `Space::element_under`
+/// (`Element::render_location() = location - geometry().loc`), ensuring GTK4 CSD windows with
+/// non-zero `xdg_surface.set_window_geometry` shadow margins align pixel-for-pixel with pointer input.
+#[inline]
+pub(crate) fn window_surface_render_origin(
+    space_loc: Point<i32, smithay::utils::Logical>,
+    window_geo_loc: Point<i32, smithay::utils::Logical>,
+) -> Point<i32, smithay::utils::Logical> {
+    space_loc - window_geo_loc
+}
+
+/// Check whether `pt` falls inside an `xdg_popup`'s visible geometry rectangle
+/// (anchored at `win_loc + pop_offset` with size `pop_geo.size`, independent of CSD shadow inset `pop_geo.loc`).
+#[inline]
+pub(crate) fn point_in_popup_visible_geometry(
+    pt: Point<f64, smithay::utils::Logical>,
+    win_loc: Point<i32, smithay::utils::Logical>,
+    pop_offset: Point<i32, smithay::utils::Logical>,
+    pop_geo: Rectangle<i32, smithay::utils::Logical>,
+) -> bool {
+    let vis_origin = win_loc + pop_offset;
+    let rel = pt - vis_origin.to_f64();
+    rel.x >= 0.0
+        && rel.y >= 0.0
+        && rel.x <= pop_geo.size.w as f64
+        && rel.y <= pop_geo.size.h as f64
+}
+
 /// Find the topmost interactive client surface under `pt`, properly honoring:
 /// 1. `wlr-layer-shell` Overlay & Top surfaces,
 /// 2. Unclipped XDG popups rooted on visible windows (menus extending outside parent window bbox!),
@@ -649,7 +895,8 @@ fn client_surface_under(
         let Some(loc) = state.space.element_location(win) else {
             continue;
         };
-        let rel = pt - loc.to_f64();
+        let render_loc = window_surface_render_origin(loc, win.geometry().loc);
+        let rel = pt - render_loc.to_f64();
         if let Some(root_wl) = Aero7DwmState::window_wl_surface(win) {
             let popups: Vec<(PopupKind, Point<i32, smithay::utils::Logical>)> =
                 PopupManager::popups_for_surface(&root_wl).collect();
@@ -675,7 +922,7 @@ fn client_surface_under(
         if let Some((surf, surf_offset)) =
             win.surface_under(rel, smithay::desktop::WindowSurfaceType::ALL)
         {
-            return Some((surf, (loc + surf_offset).to_f64()));
+            return Some((surf, (render_loc + surf_offset).to_f64()));
         }
     }
 
@@ -732,14 +979,7 @@ fn pointer_hits_active_popup_grab(
             if !grabbed_surfaces.iter().any(|s| s == popup.wl_surface()) {
                 continue;
             }
-            let pop_origin = loc + pop_offset - popup.geometry().loc;
-            let pop_rel = pt - pop_origin.to_f64();
-            let geo = popup.geometry();
-            if pop_rel.x >= 0.0
-                && pop_rel.y >= 0.0
-                && pop_rel.x <= geo.size.w as f64
-                && pop_rel.y <= geo.size.h as f64
-            {
+            if point_in_popup_visible_geometry(pt, loc, pop_offset, popup.geometry()) {
                 return true;
             }
         }
@@ -815,7 +1055,14 @@ fn execute_context_menu_action(state: &mut Aero7DwmState, action: ContextMenuAct
             state.spawn_client_command(&[resolve_bin_command("aero7-control-panel"), "--page".into(), "personalize".into()]);
         }
         ContextMenuAction::OpenTerminal => {
-            state.spawn_client_command(&[resolve_bin_command("ptyxis"), "--standalone".into()]);
+            let home = crate::shell::settings::user_home_dir();
+            let desktop = home.join("Desktop");
+            let cwd = if desktop.is_dir() { desktop } else { home };
+            state.spawn_client_command(&[
+                resolve_bin_command("aero7-cmd"),
+                "--cwd".into(),
+                cwd.to_string_lossy().into_owned(),
+            ]);
         }
         ContextMenuAction::IconOpen => {
             for argv in state.shell.desktop.launch_selected_commands() {
@@ -999,6 +1246,8 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             state.active_drag = None;
             state.snap_preview = None;
             state.compositor_cursor_override = None;
+            state.unset_interactive_pointer_grab_if_active(serial, event.time_msec());
+            update_pointer_focus_and_motion(state, event.time_msec(), None);
             state.mark_dirty();
             return;
         }
@@ -1007,6 +1256,8 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 state.set_window_resizing(&res.window, false);
             }
             state.compositor_cursor_override = None;
+            state.unset_interactive_pointer_grab_if_active(serial, event.time_msec());
+            update_pointer_focus_and_motion(state, event.time_msec(), None);
             state.mark_dirty();
             return;
         }
@@ -1061,6 +1312,9 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
         if let Some(res) = state.active_resize.take() {
             state.set_window_resizing(&res.window, false);
             state.compositor_cursor_override = None;
+            state.release_interactive_pointer_grab(button, serial, event.time_msec());
+            update_pointer_focus_and_motion(state, event.time_msec(), None);
+            state.mark_dirty();
             return;
         }
         if let Some(drag) = state.active_drag.take() {
@@ -1069,6 +1323,9 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 let mon_geo = state.output_geometry_at(state.pointer_location);
                 state.snap_window_on_output(&drag.window, mon_geo, zone);
             }
+            state.release_interactive_pointer_grab(button, serial, event.time_msec());
+            update_pointer_focus_and_motion(state, event.time_msec(), None);
+            state.mark_dirty();
             return;
         }
         // Round 4: Inbound Wayland client DnD drop onto Desktop (accept BEFORE `DnDGrab` unsets!)
@@ -1618,6 +1875,7 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                         snapped,
                         false,
                     ));
+                    state.capture_pointer_for_interactive_op(BTN_LEFT, serial);
                     return;
                 }
                 SsdHitRegion::Titlebar => {
@@ -1638,11 +1896,14 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                         return;
                     }
                     state.last_titlebar_click = win_key.map(|k| (k, now));
-                    state.begin_window_drag(win);
+                    state.begin_window_drag_with_pointer_grab(win, BTN_LEFT, serial);
                     return;
                 }
                 SsdHitRegion::ClientArea | SsdHitRegion::Outside | SsdHitRegion::Resize(_) => {}
             }
+        } else if client_surface_under(state, state.pointer_location).is_some() {
+            // Pointer hits an unclipped XDG popup extending outside its parent window's bounds
+            // or an external wlr-layer-shell surface: forward the button press to the client!
         } else {
             // Clicking empty desktop shifts keyboard focus cleanly to desktop (enables desktop DefView shortcuts)
             state.unfocus_all_windows(serial);
@@ -1738,7 +1999,10 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 clear_client_pointer_focus(state, event.time_msec());
                 return;
             }
-        } else if !state.shell.start_menu.open && !state.flip3d.active {
+        } else if !state.shell.start_menu.open
+            && !state.flip3d.active
+            && client_surface_under(state, state.pointer_location).is_none()
+        {
             let wa = state.shell.superbar.work_area_rect(out, &state.shell.settings);
             state.shell.desktop.sync_work_area(wa);
             state.unfocus_all_windows(serial);
@@ -1774,8 +2038,15 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
     }
 
     if let Some(pointer) = state.seat.get_pointer() {
+        let was_interactive_grab = btn_state == ButtonState::Released
+            && pointer
+                .with_grab(|_, g| g.is::<CompositorInteractiveGrab>())
+                .unwrap_or(false);
         pointer.button(state, &ButtonEvent { button, state: btn_state, serial, time: event.time_msec() });
         pointer.frame(state);
+        if was_interactive_grab && !pointer.is_grabbed() {
+            update_pointer_focus_and_motion(state, event.time_msec(), None);
+        }
     }
 }
 
@@ -1830,7 +2101,8 @@ fn handle_pointer_axis<B: InputBackend>(state: &mut Aero7DwmState, event: B::Poi
         let over_empty_desktop = !other_overlay_open
             && !state.shell.start_menu.open
             && !state.flip3d.active
-            && state.window_under_with_ssd(state.pointer_location).is_none();
+            && state.window_under_with_ssd(state.pointer_location).is_none()
+            && client_surface_under(state, state.pointer_location).is_none();
 
         match classify_scroll_target(
             state.flip3d.active,
@@ -2291,7 +2563,7 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 return FilterResult::Intercept(CompositorAction::ToggleFullscreen);
             }
             if modifiers.logo && sym == Keysym::Return {
-                return FilterResult::Intercept(CompositorAction::SpawnBin("ptyxis", &["--standalone"]));
+                return FilterResult::Intercept(CompositorAction::SpawnBin("aero7-cmd", &[]));
             }
             // Win+1..9 Superbar slot activation
             if modifiers.logo {
@@ -2417,6 +2689,8 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                     state.set_window_resizing(&res.window, false);
                 }
                 state.compositor_cursor_override = None;
+                state.unset_interactive_pointer_grab_if_active(serial, time);
+                update_pointer_focus_and_motion(state, time, None);
             }
             CompositorAction::StepKeyboardMoveResize(dx, dy) => {
                 if let Some(ref mut drag) = state.active_drag {
@@ -2943,5 +3217,224 @@ mod tests {
         assert_eq!(r2.1, Point::from((2560.0, 0.0)));
         assert_eq!(ptr2.x - r2.1.x, 200.0);
         assert_eq!(ptr2.y - r2.1.y, 300.0);
+    }
+
+    #[test]
+    fn test_csd_window_surface_render_origin_and_popup_hit_align_with_shadow_geometry() {
+        // GTK4 CSD window (e.g. aero7-explorer / aero7-control-panel) with box-shadow inset (54, 42)
+        // placed at space_loc = (700, 260). Visible top-left is drawn at (700, 260), while the
+        // wl_surface buffer (0, 0) is drawn at render_loc = (646, 218).
+        let space_loc = Point::from((700, 260));
+        let geo_loc = Point::from((54, 42));
+        let render_loc = window_surface_render_origin(space_loc, geo_loc);
+        assert_eq!(render_loc, Point::from((646, 218)));
+
+        // Clicking visible window pixel (10, 12) => screen (710, 272) must deliver buffer-local
+        // coordinate (54 + 10, 42 + 12) = (64, 54) to GTK4, NOT (10, 12)!
+        let screen_pt = Point::from((710.0, 272.0));
+        let surface_local = screen_pt - render_loc.to_f64();
+        assert_eq!(surface_local, Point::from((64.0, 54.0)));
+
+        // Zero-shadow SSD/X11 window: render_loc == space_loc unchanged
+        assert_eq!(
+            window_surface_render_origin(space_loc, Point::from((0, 0))),
+            space_loc
+        );
+
+        // Shadowed GTK4 popup anchored at (100, 80) inside window with shadow inset (12, 10) and visible 200x160:
+        // Visible popup occupies screen [800..1000, 340..500].
+        let pop_geo = Rectangle::new(Point::from((12, 10)), Size::from((200, 160)));
+        assert!(point_in_popup_visible_geometry(
+            Point::from((805.0, 345.0)),
+            space_loc,
+            Point::from((100, 80)),
+            pop_geo,
+        ));
+        assert!(point_in_popup_visible_geometry(
+            Point::from((995.0, 495.0)),
+            space_loc,
+            Point::from((100, 80)),
+            pop_geo,
+        ));
+        assert!(!point_in_popup_visible_geometry(
+            Point::from((795.0, 345.0)),
+            space_loc,
+            Point::from((100, 80)),
+            pop_geo,
+        ));
+    }
+
+    #[test]
+    fn test_interactive_resize_pointer_grab_clears_click_grab_and_restores_hover_and_second_resize() {
+        use smithay::{
+            input::{
+                Seat, SeatState,
+                keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
+                pointer::{PointerTarget, RelativeMotionEvent},
+                touch::{
+                    DownEvent, MotionEvent as TouchMotionEvent, OrientationEvent, ShapeEvent,
+                    TouchTarget, UpEvent,
+                },
+            },
+            utils::{IsAlive, Serial},
+        };
+
+        #[derive(Debug, Clone, PartialEq)]
+        enum Ev {
+            Enter(i32, i32),
+            Motion(i32, i32),
+            Leave,
+            Button(u32, ButtonState),
+        }
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        struct MockTarget(u32);
+
+        impl IsAlive for MockTarget {
+            fn alive(&self) -> bool {
+                true
+            }
+        }
+
+        struct MockSeatData {
+            seat_state: SeatState<Self>,
+            events: Vec<Ev>,
+        }
+
+        impl SeatHandler for MockSeatData {
+            type KeyboardFocus = MockTarget;
+            type PointerFocus = MockTarget;
+            type TouchFocus = MockTarget;
+
+            fn seat_state(&mut self) -> &mut SeatState<Self> {
+                &mut self.seat_state
+            }
+        }
+
+        impl KeyboardTarget<MockSeatData> for MockTarget {
+            fn enter(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: Vec<KeysymHandle<'_>>, _: Serial) {}
+            fn leave(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: Serial) {}
+            fn key(
+                &self,
+                _: &Seat<MockSeatData>,
+                _: &mut MockSeatData,
+                _: KeysymHandle<'_>,
+                _: KeyState,
+                _: Serial,
+                _: u32,
+            ) {
+            }
+            fn modifiers(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: ModifiersState, _: Serial) {}
+        }
+
+        impl TouchTarget<MockSeatData> for MockTarget {
+            fn down(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &DownEvent, _: Serial) {}
+            fn up(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &UpEvent, _: Serial) {}
+            fn motion(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &TouchMotionEvent, _: Serial) {}
+            fn frame(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: Serial) {}
+            fn cancel(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: Serial) {}
+            fn shape(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &ShapeEvent, _: Serial) {}
+            fn orientation(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &OrientationEvent, _: Serial) {}
+        }
+
+        impl PointerTarget<MockSeatData> for MockTarget {
+            fn enter(&self, _: &Seat<MockSeatData>, data: &mut MockSeatData, event: &MotionEvent) {
+                data.events.push(Ev::Enter(event.location.x.round() as i32, event.location.y.round() as i32));
+            }
+            fn motion(&self, _: &Seat<MockSeatData>, data: &mut MockSeatData, event: &MotionEvent) {
+                data.events.push(Ev::Motion(event.location.x.round() as i32, event.location.y.round() as i32));
+            }
+            fn relative_motion(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &RelativeMotionEvent) {}
+            fn button(&self, _: &Seat<MockSeatData>, data: &mut MockSeatData, event: &ButtonEvent) {
+                data.events.push(Ev::Button(event.button, event.state));
+            }
+            fn axis(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: AxisFrame) {}
+            fn frame(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData) {}
+            fn gesture_swipe_begin(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GestureSwipeBeginEvent) {}
+            fn gesture_swipe_update(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GestureSwipeUpdateEvent) {}
+            fn gesture_swipe_end(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GestureSwipeEndEvent) {}
+            fn gesture_pinch_begin(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GesturePinchBeginEvent) {}
+            fn gesture_pinch_update(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GesturePinchUpdateEvent) {}
+            fn gesture_pinch_end(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GesturePinchEndEvent) {}
+            fn gesture_hold_begin(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GestureHoldBeginEvent) {}
+            fn gesture_hold_end(&self, _: &Seat<MockSeatData>, _: &mut MockSeatData, _: &GestureHoldEndEvent) {}
+            fn leave(&self, _: &Seat<MockSeatData>, data: &mut MockSeatData, _: Serial, _: u32) {
+                data.events.push(Ev::Leave);
+            }
+        }
+
+        let mut seat_state: SeatState<MockSeatData> = SeatState::new();
+        let mut seat = seat_state.new_seat("seat0");
+        let pointer = seat.add_pointer();
+        let mut data = MockSeatData {
+            seat_state,
+            events: Vec::new(),
+        };
+
+        let target = MockTarget(1);
+        let old_origin = Point::from((100.0, 100.0));
+        let edge_pt = Point::from((960.0, 300.0));
+
+        // 1. Pointer enters Control Panel CSD window near right edge.
+        let s1 = SERIAL_COUNTER.next_serial();
+        pointer.motion(&mut data, Some((target.clone(), old_origin)), &MotionEvent { location: edge_pt, serial: s1, time: 10 });
+        pointer.frame(&mut data);
+        assert_eq!(data.events, vec![Ev::Enter(860, 200)]);
+
+        // 2. Left press on edge: client gets Pressed, Smithay installs ClickGrab with `press_serial`.
+        let press_serial = SERIAL_COUNTER.next_serial();
+        pointer.button(&mut data, &ButtonEvent { button: BTN_LEFT, state: ButtonState::Pressed, serial: press_serial, time: 20 });
+        pointer.frame(&mut data);
+        assert!(pointer.has_grab(press_serial));
+        assert_eq!(data.events.last(), Some(&Ev::Button(BTN_LEFT, ButtonState::Pressed)));
+
+        // 3. Client sends xdg_toplevel::resize_request(press_serial) -> compositor installs CompositorInteractiveGrab(Focus::Clear).
+        pointer.set_grab(
+            &mut data,
+            CompositorInteractiveGrab {
+                start_data: PointerGrabStartData {
+                    focus: None,
+                    button: BTN_LEFT,
+                    location: edge_pt,
+                },
+            },
+            press_serial,
+            PointerFocusMode::Clear,
+        );
+        pointer.frame(&mut data);
+        // Client MUST receive Leave immediately so GTK4 clears GDK_BUTTON1_MASK / implicit grab!
+        assert_eq!(data.events.last(), Some(&Ev::Leave));
+        assert!(pointer.current_focus().is_none());
+
+        // 4. User releases BTN_LEFT after resizing width (+140px; suppose left edge moved to x=80 too).
+        let rel_serial = SERIAL_COUNTER.next_serial();
+        let ev_count_before_release = data.events.len();
+        pointer.button(&mut data, &ButtonEvent { button: BTN_LEFT, state: ButtonState::Released, serial: rel_serial, time: 60 });
+        pointer.frame(&mut data);
+        // CompositorInteractiveGrab MUST drain BTN_LEFT, unset itself, and emit ZERO stray Released to client!
+        assert!(!pointer.is_grabbed(), "CompositorInteractiveGrab must unset on BTN_LEFT release");
+        assert_eq!(data.events.len(), ev_count_before_release, "No stray Button(Released) should be sent after Leave");
+
+        // 5. Compositor immediately re-evaluates fresh surface focus at post-resize origin (80, 100).
+        let new_origin = Point::from((80.0, 100.0));
+        let hover_pt = Point::from((420.0, 260.0));
+        let s3 = SERIAL_COUNTER.next_serial();
+        pointer.motion(&mut data, Some((target.clone(), new_origin)), &MotionEvent { location: hover_pt, serial: s3, time: 70 });
+        pointer.frame(&mut data);
+        assert_eq!(data.events.last(), Some(&Ev::Enter(340, 160)));
+
+        // 6. Moving over Personalization UI elements delivers Motion at the NEW window origin (not stale ClickGrab origin!).
+        let s4 = SERIAL_COUNTER.next_serial();
+        pointer.motion(&mut data, Some((target.clone(), new_origin)), &MotionEvent { location: Point::from((520.0, 260.0)), serial: s4, time: 80 });
+        pointer.frame(&mut data);
+        assert_eq!(data.events.last(), Some(&Ev::Motion(440, 160)));
+
+        // 7. Second edge resize: left press acquires a fresh ClickGrab with `press_serial_2`, while old serial is rejected!
+        let press_serial_2 = SERIAL_COUNTER.next_serial();
+        pointer.button(&mut data, &ButtonEvent { button: BTN_LEFT, state: ButtonState::Pressed, serial: press_serial_2, time: 90 });
+        pointer.frame(&mut data);
+        assert!(pointer.has_grab(press_serial_2), "Second resize press must acquire a fresh ClickGrab");
+        assert!(!pointer.has_grab(press_serial), "Stale first press serial must never match");
+        assert_eq!(data.events.last(), Some(&Ev::Button(BTN_LEFT, ButtonState::Pressed)));
     }
 }

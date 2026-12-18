@@ -574,19 +574,40 @@ impl Aero7DwmState {
             let geo = SsdFrameGeometry::from_client_rect_ex(loc, size, self.is_window_maximized(win));
             let region = if self.window_uses_ssd(win) {
                 geo.hit_test(pt)
-            } else if geo
-                .client
-                .contains(Point::from((pt.x.floor() as i32, pt.y.floor() as i32)))
-            {
-                SsdHitRegion::ClientArea
             } else {
-                SsdHitRegion::Outside
+                let render_loc = crate::input::window_surface_render_origin(loc, bbox.loc);
+                let rel = pt - render_loc.to_f64();
+                let hits_surface = win
+                    .surface_under(rel, smithay::desktop::WindowSurfaceType::ALL)
+                    .is_some();
+                classify_csd_window_hit(geo.client, pt, hits_surface)
             };
             if region != SsdHitRegion::Outside {
                 return Some((win.clone(), geo, region));
             }
         }
         None
+    }
+}
+
+/// Pure CSD hit classifier ensuring pixel-exact parity with `client_surface_under`:
+/// GTK4/Qt/Electron CSD windows extend their Wayland `wl_surface` input region ~6-8px outside
+/// `xdg_surface.set_window_geometry` (`client_rect`) for invisible outer resize grips. Any point
+/// accepted by `win.surface_under(...)` (where the client already switched the cursor to a resize
+/// arrow!) MUST classify as `SsdHitRegion::ClientArea` so pointer clicks reach the client instead
+/// of falling through to the empty desktop!
+#[inline]
+pub(crate) fn classify_csd_window_hit(
+    client_rect: Rectangle<i32, Logical>,
+    pt: Point<f64, Logical>,
+    hits_surface_input_region: bool,
+) -> SsdHitRegion {
+    if hits_surface_input_region
+        || client_rect.contains(Point::from((pt.x.floor() as i32, pt.y.floor() as i32)))
+    {
+        SsdHitRegion::ClientArea
+    } else {
+        SsdHitRegion::Outside
     }
 }
 
@@ -702,5 +723,42 @@ mod tests {
         let (one_order, one_next) = compute_alt_esc_cycle(&[a.clone()], Some(&a), false);
         assert_eq!(one_order, vec![a]);
         assert_eq!(one_next, None);
+    }
+
+    #[test]
+    fn test_csd_outer_resize_halo_classifies_as_client_area_for_click_parity() {
+        let client_rect = Rectangle::new(Point::from((100, 80)), Size::from((1140, 792)));
+
+        // Inside visible window edge -> ClientArea
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((1238.0, 400.0)), true),
+            SsdHitRegion::ClientArea
+        );
+
+        // 5px OUTSIDE visible right border, inside GTK4's ~8px outer CSD resize grip (`input_region`)
+        // where GTK4 already displays the `ew-resize` cursor: MUST return ClientArea so BTN_LEFT reaches GTK4!
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((1245.0, 400.0)), true),
+            SsdHitRegion::ClientArea
+        );
+        // Same on left, top, bottom, and bottom-right corner outer resize halos
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((94.0, 400.0)), true),
+            SsdHitRegion::ClientArea
+        );
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((600.0, 878.0)), true),
+            SsdHitRegion::ClientArea
+        );
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((1246.0, 877.0)), true),
+            SsdHitRegion::ClientArea
+        );
+
+        // Farther out in transparent drop shadow (outside GTK4's `wl_surface` input_region) -> Outside (clicks reach desktop!)
+        assert_eq!(
+            classify_csd_window_hit(client_rect, Point::from((1265.0, 400.0)), false),
+            SsdHitRegion::Outside
+        );
     }
 }

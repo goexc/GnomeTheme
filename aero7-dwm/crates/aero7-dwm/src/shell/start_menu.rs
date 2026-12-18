@@ -18,11 +18,11 @@ use smithay::{
 };
 
 use crate::shell::{
-    atlas::{load_atlas_sprite, load_atlas_sprite_native},
     cairo_util::{
-        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_nine_slice,
-        draw_pango_aligned, draw_pango_text, load_scaled_argb32_image, path_rounded_rect,
-        render_to_memory_buffer,
+        ShellCairoFns, cleartype_dpi, draw_argb32_surface, draw_circle, draw_pango_aligned,
+        draw_pango_text, fill_linear_gradient, load_scaled_argb32_image, paint_radial_gradient,
+        path_rounded_rect, path_rounded_rect_corners, render_to_memory_buffer,
+        stroke_linear_gradient,
     },
     dbus_bridge::{JsonVal, json_escape, parse_json},
     i18n::{Lang, t},
@@ -32,10 +32,18 @@ use crate::shell::{
 
 pub const START_MENU_W: i32 = 446;
 pub const START_MENU_H: i32 = 560;
-/// Protrusion height (px) for the Win7 73x73 double-crystal user avatar above the top Start Menu glass rim (SM2-02).
+/// Protrusion height (px) for the Win7 72x72 double-crystal user avatar above the top Start Menu glass rim (SM2-02).
 pub const START_MENU_AVATAR_PROTRUDE_PX: i32 = 28;
-pub const SHUTDOWN_POPUP_W: i32 = 178;
-pub const SHUTDOWN_POPUP_ROW_H: i32 = 28;
+pub const SHUTDOWN_POPUP_W: i32 = 168;
+pub const SHUTDOWN_POPUP_ROW_H: i32 = 26;
+/// Transparent shadow ring rendered around the Win7 Start Menu power popup buffer.
+pub const POWER_POPUP_SHADOW_PAD: i32 = 8;
+/// Horizontal split-button geometry inside the Start Menu right pane (zero gap between main & chevron wings).
+pub const SHUTDOWN_BTN_X: i32 = 286;
+pub const SHUTDOWN_BTN_Y: i32 = 510;
+pub const SHUTDOWN_BTN_MAIN_W: i32 = 110;
+pub const SHUTDOWN_BTN_ARROW_W: i32 = 28;
+pub const SHUTDOWN_BTN_H: i32 = 30;
 /// Number of fixed top Pinned programs above the horizontal MFU separator.
 pub const START_MENU_PINNED_COUNT: usize = 3;
 /// Win7 Start Menu hover dwell (ms) before opening a row's inline Jump List over the Right Pane.
@@ -81,10 +89,10 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
     StartMenuItemSpec {
         label_key: "start.item.terminal",
         subtitle_key: "start.item.terminal_sub",
-        accent_rgb: (0.16, 0.22, 0.30),
+        accent_rgb: (0.14, 0.18, 0.24),
         icon_name: "utilities-terminal",
-        bin_name: "ptyxis",
-        extra_args: &["--standalone"],
+        bin_name: "aero7-cmd",
+        extra_args: &[],
     },
     StartMenuItemSpec {
         label_key: "start.item.notepad",
@@ -253,6 +261,23 @@ pub fn build_builtin_jumplist_tasks(app_key: &str, lang: Lang) -> Vec<JumpListTa
                 argv: vec![cp, "--page".into(), "display".into()],
             },
         ],
+        "aero7-cmd" => {
+            let cmd_bin = resolve_bin_command("aero7-cmd");
+            vec![
+                JumpListTask {
+                    label: t(lang, "start.jumplist.new_window").to_string(),
+                    argv: vec![cmd_bin.clone()],
+                },
+                JumpListTask {
+                    label: t(lang, "place.home").to_string(),
+                    argv: vec![
+                        cmd_bin,
+                        "--cwd".into(),
+                        home.to_string_lossy().into_owned(),
+                    ],
+                },
+            ]
+        }
         "ptyxis" => {
             let term = resolve_bin_command("ptyxis");
             vec![
@@ -663,10 +688,24 @@ impl StartMenuState {
         }
         if !self.avatar_checked {
             self.avatar_checked = true;
-            let candidates = [
-                user_home_dir().join(".face"),
-                user_home_dir().join(".local/share/aero7-glass/avatar.png"),
+            let home = user_home_dir();
+            let username = std::env::var("USER")
+                .or_else(|_| std::env::var("LOGNAME"))
+                .unwrap_or_else(|_| self.user_display_name.clone());
+            let mut candidates = vec![
+                home.join(".face"),
+                home.join(".face.icon"),
+                PathBuf::from(format!("/var/lib/AccountsService/icons/{username}")),
+                home.join(".local/share/aero7-glass/avatar.png"),
+                home.join(".local/share/gnome-shell/extensions/aero7-glass@aero7-theme/assets/user-avatar.png"),
+                PathBuf::from("/usr/share/aero7-glass/user-avatar.png"),
             ];
+            if !self.user_display_name.is_empty() && self.user_display_name != username {
+                candidates.insert(
+                    3,
+                    PathBuf::from(format!("/var/lib/AccountsService/icons/{}", self.user_display_name)),
+                );
+            }
             for path in &candidates {
                 if let Some(img) = load_scaled_argb32_image(path, 60, 60) {
                     self.avatar_cache = Some(img);
@@ -1652,23 +1691,36 @@ pub fn start_menu_rect(
     edge: TaskbarEdge,
 ) -> Rectangle<i32, Logical> {
     let (x, y) = match edge {
-        TaskbarEdge::Bottom => (2, (out_size.h - bar_h - START_MENU_H).max(START_MENU_AVATAR_PROTRUDE_PX + 8)),
-        TaskbarEdge::Top => (2, (bar_h + 2).min((out_size.h - START_MENU_H - 16).max(START_MENU_AVATAR_PROTRUDE_PX + 8))),
-        TaskbarEdge::Left => (bar_h + 2, (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
-        TaskbarEdge::Right => ((out_size.w - bar_h - START_MENU_W - 2).max(4), (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
+        TaskbarEdge::Bottom => (0, (out_size.h - bar_h - START_MENU_H).max(START_MENU_AVATAR_PROTRUDE_PX + 8)),
+        TaskbarEdge::Top => (0, (bar_h + 2).min((out_size.h - START_MENU_H - 16).max(START_MENU_AVATAR_PROTRUDE_PX + 8))),
+        TaskbarEdge::Left => (bar_h, (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
+        TaskbarEdge::Right => ((out_size.w - bar_h - START_MENU_W).max(0), (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
     };
     Rectangle::new(Point::from((x, y)), Size::from((START_MENU_W, START_MENU_H)))
 }
 
+/// Vertical Y origin of power popup row `idx` (accounting for 7px Win7 etched group separators after idx 1 and 3).
+pub const fn power_popup_item_y(idx: usize) -> i32 {
+    let sep_shift = if idx >= 4 {
+        14
+    } else if idx >= 2 {
+        7
+    } else {
+        0
+    };
+    5 + (idx as i32) * SHUTDOWN_POPUP_ROW_H + sep_shift
+}
+
+/// Total logical height (excluding transparent drop-shadow pad) of the Win7 Start Menu power popup.
+pub const fn power_popup_height() -> i32 {
+    10 + (POWER_MENU_ITEMS.len() as i32) * SHUTDOWN_POPUP_ROW_H + 14
+}
+
 pub fn shutdown_popup_rect(menu_rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-    let h = 12 + (POWER_MENU_ITEMS.len() as i32) * SHUTDOWN_POPUP_ROW_H;
-    Rectangle::new(
-        Point::from((
-            menu_rect.loc.x + menu_rect.size.w - 4,
-            menu_rect.loc.y + menu_rect.size.h - h - 10,
-        )),
-        Size::from((SHUTDOWN_POPUP_W, h)),
-    )
+    let h = power_popup_height();
+    let attach_x = menu_rect.loc.x + SHUTDOWN_BTN_X + SHUTDOWN_BTN_MAIN_W + SHUTDOWN_BTN_ARROW_W - 1;
+    let attach_y = menu_rect.loc.y + SHUTDOWN_BTN_Y + SHUTDOWN_BTN_H - h;
+    Rectangle::new(Point::from((attach_x, attach_y)), Size::from((SHUTDOWN_POPUP_W, h)))
 }
 
 /// Shared vertical row origin for the right-column Places list (including 7px/14px separator shifts),
@@ -1703,10 +1755,10 @@ pub fn hit_test_start_menu(
     if menu.shutdown_popup_open {
         let sp = shutdown_popup_rect(r);
         if sp.contains(p) {
-            let rel_y = p.y - sp.loc.y - 6;
-            if rel_y >= 0 {
-                let idx = (rel_y / SHUTDOWN_POPUP_ROW_H) as usize;
-                if let Some((act, _)) = POWER_MENU_ITEMS.get(idx) {
+            let rel_y = p.y - sp.loc.y;
+            for (idx, (act, _)) in POWER_MENU_ITEMS.iter().enumerate() {
+                let iy = power_popup_item_y(idx);
+                if rel_y >= iy && rel_y < iy + SHUTDOWN_POPUP_ROW_H {
                     return StartMenuHit::PowerSubAction(*act);
                 }
             }
@@ -1725,15 +1777,15 @@ pub fn hit_test_start_menu(
     let compact_rows = searching || menu.all_programs_mode;
     let layout = compute_left_row_layout(&rows, compact_rows, menu.left_scroll_offset);
 
-    // Left white list region: x=14..262, y=14..458
-    if (14..=262).contains(&lx) && (14..=458).contains(&ly) {
+    // Left white list region: x=10..270, y=12..458
+    if (10..=270).contains(&lx) && (12..=458).contains(&ly) {
         for item in &layout {
             if ly >= item.y && ly < item.y + item.h {
                 if let Some(row) = rows.get(item.idx) {
                     if !row.is_selectable() {
                         return StartMenuHit::InsideMenu;
                     }
-                    if !compact_rows && lx >= 228 && menu.row_has_jumplist(row) {
+                    if !compact_rows && lx >= 234 && menu.row_has_jumplist(row) {
                         return StartMenuHit::LeftJumpArrow(item.idx);
                     }
                     return StartMenuHit::LeftRow(item.idx);
@@ -1741,25 +1793,25 @@ pub fn hit_test_start_menu(
             }
         }
     }
-    // All Programs / Back toggle bar: x=14..262, y=460..492
-    if (14..=262).contains(&lx) && (460..=492).contains(&ly) {
+    // All Programs / Back toggle bar: x=10..270, y=460..496
+    if (10..=270).contains(&lx) && (460..=496).contains(&ly) {
         return StartMenuHit::ToggleAllPrograms;
     }
-    // Search input box: x=14..262, y=506..540
-    if (14..=262).contains(&lx) && (506..=540).contains(&ly) {
-        if !menu.search_query.is_empty() && lx >= 236 {
+    // Search input box inside integrated Win7 footer: x=16..264, y=506..542
+    if (14..=266).contains(&lx) && (506..=542).contains(&ly) {
+        if !menu.search_query.is_empty() && lx >= 238 {
             return StartMenuHit::ClearSearch;
         }
         return StartMenuHit::SearchBox;
     }
     // Right column: if Jump List overlay is active, hit-test its pinned/recent file rows and task (`y=302+k*28`) rows (SM2-07)
     if (menu.active_jumplist_row.is_some() || menu.active_jumplist_app.is_some())
-        && (272..=436).contains(&lx)
-        && (56..=484).contains(&ly)
+        && (274..=438).contains(&lx)
+        && (56..=492).contains(&ly)
     {
         for (jidx, ry, _, _) in menu.compute_jumplist_file_rows() {
             if ly >= ry && ly < ry + START_MENU_JUMPLIST_ROW_STEP {
-                if lx >= 404 {
+                if lx >= 406 {
                     return StartMenuHit::JumpListPinToggle(jidx);
                 }
                 return StartMenuHit::JumpListItem(jidx);
@@ -1774,7 +1826,7 @@ pub fn hit_test_start_menu(
         return StartMenuHit::InsideMenu;
     }
     // Right translucent Places column: exact match with `start_menu_place_row_y()` including 7px/14px separator shifts!
-    if (278..=434).contains(&lx) {
+    if (278..=436).contains(&lx) {
         for idx in 0..START_MENU_PLACES.len() {
             let py = start_menu_place_row_y(idx);
             if ly >= py - 5 && ly <= py + 27 {
@@ -1782,11 +1834,17 @@ pub fn hit_test_start_menu(
             }
         }
     }
-    // Split Shutdown button: primary [282..398], split chevron [399..434]
-    if (282..=398).contains(&lx) && (506..=540).contains(&ly) {
+    // Unified Win7 Split Shutdown button (zero gap between main and chevron wings)
+    let split_x = SHUTDOWN_BTN_X + SHUTDOWN_BTN_MAIN_W;
+    let btn_right = split_x + SHUTDOWN_BTN_ARROW_W;
+    if (SHUTDOWN_BTN_X..=split_x).contains(&lx)
+        && (SHUTDOWN_BTN_Y..=(SHUTDOWN_BTN_Y + SHUTDOWN_BTN_H)).contains(&ly)
+    {
         return StartMenuHit::ShutdownPrimary;
     }
-    if (399..=434).contains(&lx) && (506..=540).contains(&ly) {
+    if ((split_x + 1)..=btn_right).contains(&lx)
+        && (SHUTDOWN_BTN_Y..=(SHUTDOWN_BTN_Y + SHUTDOWN_BTN_H)).contains(&ly)
+    {
         return StartMenuHit::ShutdownArrow;
     }
     StartMenuHit::InsideMenu
@@ -1798,6 +1856,654 @@ pub struct StartMenuRenderer {
     menu_buf: Option<MemoryRenderBuffer>,
     last_power_sig: String,
     power_buf: Option<MemoryRenderBuffer>,
+}
+
+/// Draw crisp pure-white Win7 Start Menu right-pane text with delicate vertical drop shadow
+/// (clean contrast over the smoked slate-blue StartPanelPriv glass, without heavy dark outlines).
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_start_glass_text(
+    f: &ShellCairoFns,
+    cr: *mut std::ffi::c_void,
+    text: &str,
+    font_str: &str,
+    x: f64,
+    y: f64,
+    max_w_px: i32,
+    align: std::ffi::c_int,
+) {
+    draw_pango_aligned(f, cr, text, font_str, x, y + 1.0, max_w_px, align, (0.0, 0.03, 0.08, 0.48));
+    draw_pango_aligned(f, cr, text, font_str, x, y, max_w_px, align, (1.0, 1.0, 1.0, 0.99));
+}
+
+/// Draw a glossy Win7 sky-blue 2-stop menu item selection capsule (left program list, Jump List, power popup).
+unsafe fn paint_win7_light_row_hover(
+    f: &ShellCairoFns,
+    cr: *mut std::ffi::c_void,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+) {
+    path_rounded_rect(f, cr, x, y, w, h, radius);
+    fill_linear_gradient(
+        f,
+        cr,
+        0.0,
+        y,
+        0.0,
+        y + h,
+        &[
+            (0.00, 0.955, 0.982, 1.000, 0.96),
+            (0.48, 0.895, 0.955, 1.000, 0.96),
+            (0.52, 0.835, 0.925, 0.998, 0.96),
+            (1.00, 0.865, 0.942, 0.998, 0.96),
+        ],
+        false,
+    );
+    // Crisp 1px inner top/full white specular bevel
+    path_rounded_rect(f, cr, x + 1.0, y + 1.0, (w - 2.0).max(2.0), (h - 2.0).max(2.0), (radius - 0.8).max(1.0));
+    stroke_linear_gradient(
+        f,
+        cr,
+        0.0,
+        y + 1.0,
+        0.0,
+        y + h - 1.0,
+        1.0,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.92),
+            (1.00, 1.0, 1.0, 1.0, 0.52),
+        ],
+        false,
+    );
+    // Crisp 1px sky-blue outer border
+    path_rounded_rect(f, cr, x + 0.5, y + 0.5, (w - 1.0).max(2.0), (h - 1.0).max(2.0), radius);
+    (f.set_rgba)(cr, 0.62, 0.79, 0.97, 0.96);
+    (f.set_lw)(cr, 1.0);
+    (f.stroke)(cr);
+}
+
+/// Draw a pixel-exact Win7 Start Menu right-column Places hover glass capsule
+/// (neutral achromatic 2-tier 50% horizon split: misty bright upper glass + deep smoky lower glass
+/// + elliptical bottom glow + 1px inner bright bevel + 1px dark outer hairline + 1px outer white halo).
+unsafe fn paint_win7_place_hover_capsule(
+    f: &ShellCairoFns,
+    cr: *mut std::ffi::c_void,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    let bx = x + 1.5;
+    let by = y + 1.5;
+    let bw = (w - 3.0).max(8.0);
+    let bh = (h - 3.0).max(8.0);
+    let r_out = 3.0;
+    let split_y = (by + bh * 0.50).round();
+
+    // 1. Subtle 1px outer white etched-on-glass catchlight halo
+    (f.save)(cr);
+    path_rounded_rect(f, cr, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, r_out + 1.0);
+    stroke_linear_gradient(
+        f,
+        cr,
+        0.0,
+        by - 1.0,
+        0.0,
+        by + bh + 1.0,
+        1.0,
+        &[
+            (0.0, 1.0, 1.0, 1.0, 0.20),
+            (0.5, 1.0, 1.0, 1.0, 0.14),
+            (1.0, 1.0, 1.0, 1.0, 0.18),
+        ],
+        false,
+    );
+    (f.restore)(cr);
+
+    // 2. Clipped interior: exact 50% 2-tier Aero glass horizon
+    (f.save)(cr);
+    path_rounded_rect(f, cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, r_out - 0.5);
+    (f.clip)(cr);
+
+    let upper_h = (split_y - by).max(1.0);
+    let lower_h = ((by + bh) - split_y).max(1.0);
+
+    // Upper half: misty bright frosted-white specular sheen
+    (f.rect)(cr, bx, by, bw, upper_h);
+    fill_linear_gradient(
+        f,
+        cr,
+        0.0,
+        by,
+        0.0,
+        split_y,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.32),
+            (0.30, 1.0, 1.0, 1.0, 0.23),
+            (1.00, 1.0, 1.0, 1.0, 0.11),
+        ],
+        false,
+    );
+
+    // Lower half: crisp step-down into deep smoky dark glass + soft bottom bounce
+    (f.rect)(cr, bx, split_y, bw, lower_h);
+    fill_linear_gradient(
+        f,
+        cr,
+        0.0,
+        split_y,
+        0.0,
+        by + bh,
+        &[
+            (0.00, 0.0, 0.0, 0.0, 0.40),
+            (0.30, 0.0, 0.0, 0.0, 0.28),
+            (0.74, 0.0, 0.0, 0.0, 0.00),
+            (0.88, 1.0, 1.0, 1.0, 0.06),
+            (1.00, 1.0, 1.0, 1.0, 0.16),
+        ],
+        false,
+    );
+
+    // Subtle elliptical bottom-center glass illumination bloom inside lower chamber
+    (f.save)(cr);
+    (f.rect)(cr, bx, split_y, bw, lower_h);
+    (f.clip)(cr);
+    (f.translate)(cr, bx + bw * 0.5, by + bh);
+    (f.scale)(cr, bw * 0.54, lower_h * 1.15);
+    paint_radial_gradient(
+        f,
+        cr,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.20),
+            (0.55, 1.0, 1.0, 1.0, 0.07),
+            (1.00, 1.0, 1.0, 1.0, 0.00),
+        ],
+    );
+    (f.restore)(cr);
+    (f.restore)(cr);
+
+    // 3. Crisp 1px inner bright specular glass bevel
+    (f.save)(cr);
+    path_rounded_rect(f, cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, (r_out - 1.0).max(1.5));
+    stroke_linear_gradient(
+        f,
+        cr,
+        0.0,
+        by + 1.0,
+        0.0,
+        by + bh - 1.0,
+        1.0,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.44),
+            (0.48, 1.0, 1.0, 1.0, 0.34),
+            (0.52, 1.0, 1.0, 1.0, 0.26),
+            (1.00, 1.0, 1.0, 1.0, 0.38),
+        ],
+        false,
+    );
+    (f.restore)(cr);
+
+    // 4. Crisp 1px dark outer hairline border framing the glass capsule
+    (f.save)(cr);
+    path_rounded_rect(f, cr, bx, by, bw, bh, r_out);
+    stroke_linear_gradient(
+        f,
+        cr,
+        0.0,
+        by,
+        0.0,
+        by + bh,
+        1.0,
+        &[
+            (0.00, 0.0, 0.0, 0.0, 0.78),
+            (0.50, 0.0, 0.0, 0.0, 0.82),
+            (1.00, 0.0, 0.0, 0.0, 0.86),
+        ],
+        false,
+    );
+    (f.restore)(cr);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PowerChamberMode {
+    Normal,
+    Partner,
+    Hover,
+    Pressed,
+}
+
+/// Paint the unified seamless Win7 Aero Glass Shutdown Split Button (main + chevron wing, zero gap),
+/// complete with 4-stop optical glass horizon, bottom-center turquoise radial hover bloom,
+/// independent 1px inner crystal bevels (3px bright|dark|bright seam), and pixel-snapped `▸` glyph.
+#[allow(clippy::too_many_arguments)]
+unsafe fn paint_win7_power_split_button(
+    f: &ShellCairoFns,
+    cr: *mut std::ffi::c_void,
+    x: f64,
+    y: f64,
+    main_w: f64,
+    arrow_w: f64,
+    h: f64,
+    left_hover: bool,
+    right_hover: bool,
+    popup_open: bool,
+    label: &str,
+) {
+    let bx = x + 0.5;
+    let by = y + 0.5;
+    let bw = (main_w + arrow_w - 1.0).max(20.0);
+    let bh = (h - 1.0).max(16.0);
+    let r_out = 3.0;
+    let split_x = (x + main_w).floor() + 0.5;
+
+    let left_mode = if left_hover {
+        PowerChamberMode::Hover
+    } else if right_hover || popup_open {
+        PowerChamberMode::Partner
+    } else {
+        PowerChamberMode::Normal
+    };
+    let right_mode = if popup_open {
+        PowerChamberMode::Pressed
+    } else if right_hover {
+        PowerChamberMode::Hover
+    } else if left_hover {
+        PowerChamberMode::Partner
+    } else {
+        PowerChamberMode::Normal
+    };
+
+    // 1. Subtle 1px outer bottom/lower-side white etched-on-glass catchlight
+    (f.save)(cr);
+    path_rounded_rect(f, cr, bx - 0.5, by + 0.5, bw + 1.0, bh + 0.5, r_out + 0.5);
+    stroke_linear_gradient(
+        f,
+        cr,
+        0.0,
+        by,
+        0.0,
+        by + bh + 1.0,
+        1.0,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.00),
+            (0.55, 1.0, 1.0, 1.0, 0.12),
+            (1.00, 1.0, 1.0, 1.0, 0.30),
+        ],
+        false,
+    );
+    (f.restore)(cr);
+
+    // 2. Soft sky-cyan Aero outer aura strictly around the hovered segment
+    let paint_outer_glow = |clip_x: f64, clip_w: f64| {
+        (f.save)(cr);
+        (f.rect)(cr, clip_x, by - 3.0, clip_w, bh + 6.0);
+        (f.clip)(cr);
+        path_rounded_rect(f, cr, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, r_out + 1.0);
+        (f.set_rgba)(cr, 0.46, 0.86, 1.0, 0.28);
+        (f.set_lw)(cr, 1.8);
+        (f.stroke)(cr);
+        path_rounded_rect(f, cr, bx - 0.5, by - 0.5, bw + 1.0, bh + 1.0, r_out + 0.5);
+        (f.set_rgba)(cr, 0.64, 0.92, 1.0, 0.54);
+        (f.set_lw)(cr, 1.0);
+        (f.stroke)(cr);
+        (f.restore)(cr);
+    };
+    if left_mode == PowerChamberMode::Hover {
+        paint_outer_glow(bx - 3.0, (split_x - (bx - 3.0)).max(1.0));
+    }
+    if right_mode == PowerChamberMode::Hover {
+        paint_outer_glow(split_x, (bx + bw + 3.0 - split_x).max(1.0));
+    }
+
+    // 3. Optical 4-stop Aero glass horizon fill per chamber
+    let paint_chamber_fill = |seg_x: f64, seg_w: f64, mode: PowerChamberMode| {
+        (f.save)(cr);
+        path_rounded_rect(f, cr, bx, by, bw, bh, r_out);
+        (f.clip)(cr);
+        (f.rect)(cr, seg_x, by, seg_w, bh);
+        (f.clip)(cr);
+
+        let cx = seg_x + seg_w * 0.5;
+        let stops: [(f64, f64, f64, f64, f64); 5] = match mode {
+            PowerChamberMode::Pressed => [
+                (0.00, 0.06, 0.20, 0.38, 0.66),
+                (0.46, 0.12, 0.34, 0.58, 0.54),
+                (0.49, 0.03, 0.16, 0.35, 0.76),
+                (0.84, 0.10, 0.38, 0.64, 0.64),
+                (1.00, 0.38, 0.78, 0.98, 0.58),
+            ],
+            PowerChamberMode::Hover => [
+                (0.00, 0.92, 0.98, 1.00, 0.66),
+                (0.46, 0.56, 0.84, 1.00, 0.40),
+                (0.49, 0.07, 0.42, 0.76, 0.58),
+                (0.84, 0.15, 0.58, 0.88, 0.52),
+                (1.00, 0.54, 0.90, 1.00, 0.72),
+            ],
+            PowerChamberMode::Partner => [
+                (0.00, 0.94, 0.98, 1.00, 0.54),
+                (0.46, 0.68, 0.86, 0.98, 0.30),
+                (0.49, 0.14, 0.38, 0.62, 0.38),
+                (0.84, 0.24, 0.54, 0.78, 0.36),
+                (1.00, 0.68, 0.88, 1.00, 0.50),
+            ],
+            PowerChamberMode::Normal => [
+                (0.00, 0.92, 0.98, 1.00, 0.50),
+                (0.46, 0.66, 0.85, 0.98, 0.28),
+                (0.49, 0.14, 0.38, 0.62, 0.36),
+                (0.84, 0.24, 0.54, 0.78, 0.34),
+                (1.00, 0.68, 0.88, 1.00, 0.46),
+            ],
+        };
+        (f.rect)(cr, seg_x, by, seg_w, bh);
+        fill_linear_gradient(f, cr, 0.0, by, 0.0, by + bh, &stops, false);
+
+        match mode {
+            PowerChamberMode::Hover => {
+                let rad = (seg_w * 0.64).max(bh * 1.05);
+                paint_radial_gradient(
+                    f,
+                    cr,
+                    cx,
+                    by + bh * 1.06,
+                    1.0,
+                    cx,
+                    by + bh * 1.06,
+                    rad,
+                    &[
+                        (0.00, 0.70, 0.96, 1.00, 0.82),
+                        (0.46, 0.30, 0.78, 1.00, 0.40),
+                        (1.00, 0.20, 0.66, 1.00, 0.00),
+                    ],
+                );
+                (f.rect)(cr, seg_x, by, seg_w, bh * 0.47);
+                fill_linear_gradient(
+                    f,
+                    cr,
+                    0.0,
+                    by,
+                    0.0,
+                    by + bh * 0.47,
+                    &[(0.0, 1.0, 1.0, 1.0, 0.22), (1.0, 1.0, 1.0, 1.0, 0.03)],
+                    false,
+                );
+            }
+            PowerChamberMode::Pressed => {
+                (f.rect)(cr, seg_x, by, seg_w, 5.0);
+                fill_linear_gradient(
+                    f,
+                    cr,
+                    0.0,
+                    by,
+                    0.0,
+                    by + 5.0,
+                    &[(0.0, 0.0, 0.04, 0.10, 0.56), (1.0, 0.0, 0.04, 0.10, 0.0)],
+                    false,
+                );
+                (f.rect)(cr, seg_x, by, 3.5, bh);
+                fill_linear_gradient(
+                    f,
+                    cr,
+                    seg_x,
+                    0.0,
+                    seg_x + 3.5,
+                    0.0,
+                    &[(0.0, 0.0, 0.04, 0.10, 0.32), (1.0, 0.0, 0.04, 0.10, 0.0)],
+                    false,
+                );
+                let rad = (seg_w * 0.58).max(bh * 0.85);
+                paint_radial_gradient(
+                    f,
+                    cr,
+                    cx,
+                    by + bh * 1.04,
+                    1.0,
+                    cx,
+                    by + bh * 1.04,
+                    rad,
+                    &[(0.0, 0.48, 0.88, 1.00, 0.48), (1.0, 0.22, 0.64, 0.96, 0.0)],
+                );
+            }
+            PowerChamberMode::Partner | PowerChamberMode::Normal => {
+                let rad = (seg_w * 0.60).max(bh * 0.80);
+                let a = if mode == PowerChamberMode::Partner { 0.22 } else { 0.15 };
+                paint_radial_gradient(
+                    f,
+                    cr,
+                    cx,
+                    by + bh * 1.06,
+                    1.0,
+                    cx,
+                    by + bh * 1.06,
+                    rad,
+                    &[(0.0, 0.86, 0.96, 1.00, a), (1.0, 0.86, 0.96, 1.00, 0.0)],
+                );
+            }
+        }
+        (f.restore)(cr);
+    };
+    paint_chamber_fill(bx, split_x - bx, left_mode);
+    paint_chamber_fill(split_x, bx + bw - split_x, right_mode);
+
+    // 4. Independent crisp 1px inner crystal bevels (iconic 3px bright | dark | bright split seam)
+    let paint_inner_bevel = |rx: f64, ry: f64, rw: f64, rh: f64, rtl: f64, rtr: f64, rbr: f64, rbl: f64, mode: PowerChamberMode| {
+        if rw < 2.0 || rh < 2.0 {
+            return;
+        }
+        (f.save)(cr);
+        path_rounded_rect_corners(f, cr, rx, ry, rw, rh, rtl, rtr, rbr, rbl);
+        let stops: [(f64, f64, f64, f64, f64); 3] = match mode {
+            PowerChamberMode::Hover => [
+                (0.00, 1.00, 1.00, 1.00, 0.94),
+                (0.48, 0.80, 0.95, 1.00, 0.66),
+                (1.00, 0.86, 0.98, 1.00, 0.88),
+            ],
+            PowerChamberMode::Pressed => [
+                (0.00, 0.46, 0.72, 0.92, 0.24),
+                (0.50, 0.58, 0.82, 0.98, 0.36),
+                (1.00, 0.76, 0.93, 1.00, 0.62),
+            ],
+            PowerChamberMode::Partner => [
+                (0.00, 1.00, 1.00, 1.00, 0.78),
+                (0.48, 0.92, 0.97, 1.00, 0.38),
+                (1.00, 0.84, 0.95, 1.00, 0.52),
+            ],
+            PowerChamberMode::Normal => [
+                (0.00, 1.00, 1.00, 1.00, 0.80),
+                (0.48, 1.00, 1.00, 1.00, 0.34),
+                (1.00, 0.86, 0.96, 1.00, 0.52),
+            ],
+        };
+        stroke_linear_gradient(f, cr, 0.0, ry, 0.0, ry + rh, 1.0, &stops, false);
+        (f.restore)(cr);
+    };
+    paint_inner_bevel(bx + 1.0, by + 1.0, (split_x - bx) - 2.0, bh - 2.0, 2.0, 0.0, 0.0, 2.0, left_mode);
+    paint_inner_bevel(split_x + 1.0, by + 1.0, (bx + bw - split_x) - 2.0, bh - 2.0, 0.0, 2.0, 2.0, 0.0, right_mode);
+
+    // 5. Crisp 1px vertical etched split divider seam
+    let seam_active = matches!(left_mode, PowerChamberMode::Hover | PowerChamberMode::Pressed)
+        || matches!(right_mode, PowerChamberMode::Hover | PowerChamberMode::Pressed);
+    let seam_stops: [(f64, f64, f64, f64, f64); 3] = if seam_active {
+        [
+            (0.0, 0.04, 0.20, 0.38, 0.74),
+            (0.5, 0.02, 0.14, 0.28, 0.92),
+            (1.0, 0.04, 0.20, 0.38, 0.78),
+        ]
+    } else {
+        [
+            (0.0, 0.02, 0.08, 0.16, 0.64),
+            (0.5, 0.01, 0.05, 0.12, 0.86),
+            (1.0, 0.02, 0.08, 0.16, 0.70),
+        ]
+    };
+    (f.new_path)(cr);
+    (f.move_to)(cr, split_x, by + 0.5);
+    (f.line_to)(cr, split_x, by + bh - 0.5);
+    stroke_linear_gradient(f, cr, 0.0, by, 0.0, by + bh, 1.0, &seam_stops, false);
+
+    // 6. Unified 1px dark outer hairline (with per-half active tinting)
+    let paint_outer_stroke = |clip_x: f64, clip_w: f64, mode: PowerChamberMode| {
+        (f.save)(cr);
+        (f.rect)(cr, clip_x, by - 2.0, clip_w, bh + 4.0);
+        (f.clip)(cr);
+        path_rounded_rect(f, cr, bx, by, bw, bh, r_out);
+        let rim_stops: [(f64, f64, f64, f64, f64); 2] =
+            if matches!(mode, PowerChamberMode::Hover | PowerChamberMode::Pressed) {
+                [(0.0, 0.06, 0.26, 0.48, 0.86), (1.0, 0.04, 0.18, 0.36, 0.92)]
+            } else {
+                [(0.0, 0.02, 0.07, 0.14, 0.68), (1.0, 0.01, 0.05, 0.10, 0.82)]
+            };
+        stroke_linear_gradient(f, cr, 0.0, by, 0.0, by + bh, 1.0, &rim_stops, false);
+        (f.restore)(cr);
+    };
+    paint_outer_stroke(bx - 2.0, (split_x - (bx - 2.0)).max(1.0), left_mode);
+    paint_outer_stroke(split_x, (bx + bw + 2.0 - split_x).max(1.0), right_mode);
+
+    // 7. Crisp centered white label (`关机` / `Shut down`)
+    draw_start_glass_text(
+        f,
+        cr,
+        label,
+        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+        bx + 3.0,
+        by + 5.5,
+        (split_x - bx - 6.0).round() as i32,
+        1,
+    );
+
+    // 8. Pixel-snapped Win7 white right-pointing vector triangle arrow inside right wing
+    let right_inner_w = (bx + bw) - split_x;
+    let half_h = 4.0f64;
+    let tip_w = 4.4f64;
+    let ax = (split_x + (right_inner_w - tip_w) * 0.5).round() + 0.2;
+    let ay = (by + bh * 0.5).round() + if right_mode == PowerChamberMode::Pressed { 0.5 } else { 0.0 };
+
+    let trace_arrow = |dx: f64, dy: f64| {
+        (f.new_path)(cr);
+        (f.move_to)(cr, ax + dx, ay - half_h + dy);
+        (f.line_to)(cr, ax + tip_w + dx, ay + dy);
+        (f.line_to)(cr, ax + dx, ay + half_h + dy);
+        (f.close_path)(cr);
+    };
+    (f.save)(cr);
+    (f.set_line_join)(cr, 0); // CAIRO_LINE_JOIN_MITER
+    trace_arrow(0.0, 1.0);
+    (f.set_rgba)(cr, 0.0, 0.05, 0.12, 0.72);
+    (f.fill)(cr);
+
+    trace_arrow(0.0, 0.0);
+    (f.set_rgba)(cr, 0.0, 0.06, 0.14, 0.50);
+    (f.set_lw)(cr, 1.3);
+    (f.stroke_preserve)(cr);
+
+    let arrow_a = if matches!(right_mode, PowerChamberMode::Hover | PowerChamberMode::Pressed) {
+        1.0
+    } else {
+        0.96
+    };
+    (f.set_rgba)(cr, 1.0, 1.0, 1.0, arrow_a);
+    (f.fill)(cr);
+    (f.restore)(cr);
+}
+
+/// Paint authentic Win7 dual-layer protruding crystal glass avatar bezel natively in Cairo
+/// (soft drop shadow + upper-left specular reflection + recessed dark inner photo rim + EVEN_ODD crystal bezel).
+unsafe fn paint_win7_avatar_bezel(
+    f: &ShellCairoFns,
+    cr: *mut std::ffi::c_void,
+    fx: f64,
+    fy: f64,
+    sz: f64,
+    alpha: f64,
+) {
+    if alpha <= 0.01 {
+        return;
+    }
+    let inset = 6.0;
+    let inner = (sz - inset * 2.0).max(8.0);
+
+    // 1. Diagonal glass specular reflection across upper-left of portrait
+    (f.save)(cr);
+    path_rounded_rect(f, cr, fx + inset, fy + inset, inner, inner, 3.5);
+    (f.clip)(cr);
+    (f.rect)(cr, fx + inset, fy + inset, inner, inner);
+    fill_linear_gradient(
+        f,
+        cr,
+        fx + inset,
+        fy + inset,
+        fx + inset + inner * 0.78,
+        fy + inset + inner * 0.74,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.40 * alpha),
+            (0.42, 0.92, 0.98, 1.0, 0.14 * alpha),
+            (0.46, 1.0, 1.0, 1.0, 0.0),
+            (1.00, 1.0, 1.0, 1.0, 0.0),
+        ],
+        false,
+    );
+    // Recessed inner dark border around photo cutout
+    path_rounded_rect(f, cr, fx + inset + 0.5, fy + inset + 0.5, inner - 1.0, inner - 1.0, 3.0);
+    (f.set_rgba)(cr, 0.04, 0.12, 0.24, 0.66 * alpha);
+    (f.set_lw)(cr, 1.0);
+    (f.stroke)(cr);
+    (f.restore)(cr);
+
+    // 2. Win7 dual-layer crystal glass frame rim (cut out photo interior via CAIRO_FILL_RULE_EVEN_ODD = 1)
+    (f.save)(cr);
+    (f.set_fill_rule)(cr, 1);
+    (f.new_path)(cr);
+    path_rounded_rect(f, cr, fx + 1.0, fy + 1.0, sz - 2.0, sz - 2.0, 6.5);
+    path_rounded_rect(f, cr, fx + inset, fy + inset, inner, inner, 3.0);
+    fill_linear_gradient(
+        f,
+        cr,
+        0.0,
+        fy + 1.0,
+        0.0,
+        fy + sz - 1.0,
+        &[
+            (0.00, 0.98, 0.995, 1.0, 0.88 * alpha),
+            (0.44, 0.82, 0.93, 1.0, 0.58 * alpha),
+            (0.50, 0.52, 0.74, 0.92, 0.54 * alpha),
+            (1.00, 0.86, 0.95, 1.0, 0.78 * alpha),
+        ],
+        true,
+    );
+    fill_linear_gradient(
+        f,
+        cr,
+        fx,
+        fy,
+        fx + sz * 0.68,
+        fy + sz * 0.58,
+        &[
+            (0.00, 1.0, 1.0, 1.0, 0.44 * alpha),
+            (0.46, 1.0, 1.0, 1.0, 0.08 * alpha),
+            (0.52, 1.0, 1.0, 1.0, 0.0),
+            (1.00, 1.0, 1.0, 1.0, 0.0),
+        ],
+        false,
+    );
+    (f.restore)(cr);
+
+    // 3. Crisp 1px dark outer hairline + 1px luminous white inner specular bevel
+    path_rounded_rect(f, cr, fx + 0.5, fy + 0.5, sz - 1.0, sz - 1.0, 7.0);
+    (f.set_rgba)(cr, 0.03, 0.10, 0.20, 0.80 * alpha);
+    (f.set_lw)(cr, 1.0);
+    (f.stroke)(cr);
+
+    path_rounded_rect(f, cr, fx + 1.5, fy + 1.5, sz - 3.0, sz - 3.0, 6.0);
+    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.92 * alpha);
+    (f.set_lw)(cr, 1.0);
+    (f.stroke)(cr);
 }
 
 impl StartMenuRenderer {
@@ -1823,6 +2529,7 @@ impl StartMenuRenderer {
             StartMenuHit::ShutdownArrow => 2,
             _ => 0,
         };
+        let hov_all_prog = matches!(hovered_hit, StartMenuHit::ToggleAllPrograms);
         let hov_jl: Option<usize> = match hovered_hit {
             StartMenuHit::JumpListItem(idx) | StartMenuHit::JumpListPinToggle(idx) => Some(idx),
             _ => None,
@@ -1856,10 +2563,11 @@ impl StartMenuRenderer {
         };
         let eff_jl = hov_jl.or(kbd_jl);
         let sig = format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+            "{:?}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}",
             hovered_row,
             eff_place,
             eff_shutdown,
+            hov_all_prog as u8,
             eff_jl,
             hov_jl_pin,
             lang.code(),
@@ -1879,6 +2587,7 @@ impl StartMenuRenderer {
             menu.jumplist_recent_files.len(),
             menu.jumplist_tasks.len(),
             menu.mfu_counts.values().sum::<u64>(),
+            menu.avatar_cache.is_some() as u8,
             cleartype_dpi()
         );
         if sig == self.last_sig && self.menu_buf.is_some() {
@@ -1889,42 +2598,71 @@ impl StartMenuRenderer {
         let layout = compute_left_row_layout(&rows, compact, menu.left_scroll_offset);
         let oy = START_MENU_AVATAR_PROTRUDE_PX as f64;
         let total_h = START_MENU_H + START_MENU_AVATAR_PROTRUDE_PX;
-        let power_main_sp = load_atlas_sprite_native(if eff_shutdown == 1 {
-            "start-power-main-hover"
-        } else {
-            "start-power-main-normal"
-        });
-        let power_arrow_sp = load_atlas_sprite_native(if menu.shutdown_popup_open {
-            "start-power-arrow-pressed"
-        } else if eff_shutdown == 2 {
-            "start-power-arrow-hover"
-        } else {
-            "start-power-arrow-normal"
-        });
 
         self.menu_buf = render_to_memory_buffer(START_MENU_W, total_h, |f, cr| unsafe {
             // Translate all menu body coordinates down by `START_MENU_AVATAR_PROTRUDE_PX` (28px),
-            // leaving y=0..28 transparent above the glass rim so the 73x73 avatar frame protrudes!
+            // leaving y=0..28 transparent above the glass rim so the 72x72 crystal avatar protrudes cleanly!
             (f.save)(cr);
             (f.translate)(cr, 0.0, oy);
 
-            // 1. Left White Win7 Programs Card
-            path_rounded_rect(f, cr, 12.0, 12.0, 252.0, 482.0, 4.0);
-            (f.set_rgba)(cr, 0.985, 0.992, 1.0, 0.97);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.42, 0.56, 0.72, 0.78);
+            // =========================================================================
+            // 1. Unified Left Win7 White Programs Card + Integrated Ice-Blue Search Pane
+            //    (`x=8..272, y=8..551`, matching Win7 SP1 8px glass rim & integrated footer)
+            // =========================================================================
+            let card_x = 8.0;
+            let card_y = 8.0;
+            let card_w = 264.0;
+            let card_h = 543.0;
+            let footer_y = 499.0;
+
+            // Subtle 1px outer etched white catchlight halo around the left card
+            path_rounded_rect(f, cr, card_x - 0.5, card_y - 0.5, card_w + 1.0, card_h + 1.0, 4.5);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.24);
             (f.set_lw)(cr, 1.0);
             (f.stroke)(cr);
 
+            // Pure white upper programs interior clipped to card rounded corners
+            (f.save)(cr);
+            path_rounded_rect(f, cr, card_x, card_y, card_w, card_h, 4.0);
+            (f.clip)(cr);
+
+            (f.rect)(cr, card_x, card_y, card_w, footer_y - card_y);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.99);
+            (f.fill)(cr);
+
+            // Integrated Win7 Ice-Blue-Silver Search Footer (`#EBF3FD -> #DCE6F4`)
+            (f.rect)(cr, card_x, footer_y, card_w, card_y + card_h - footer_y);
+            fill_linear_gradient(
+                f,
+                cr,
+                0.0,
+                footer_y,
+                0.0,
+                card_y + card_h,
+                &[
+                    (0.0, 0.922, 0.953, 0.992, 0.99),
+                    (1.0, 0.863, 0.902, 0.957, 0.99),
+                ],
+                false,
+            );
+            // Crisp 1px top divider `#C5D6EA` + 1px inner white bevel
+            (f.rect)(cr, card_x, footer_y, card_w, 1.0);
+            (f.set_rgba)(cr, 0.773, 0.839, 0.918, 1.0);
+            (f.fill)(cr);
+            (f.rect)(cr, card_x, footer_y + 1.0, card_w, 1.0);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.82);
+            (f.fill)(cr);
+
+            // Program rows inside left white card
             if rows.is_empty() && !menu.search_query.trim().is_empty() {
                 draw_pango_text(
                     f,
                     cr,
                     t(lang, "start.no_results"),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9",
-                    24.0,
-                    30.0,
-                    224,
+                    20.0,
+                    28.0,
+                    236,
                     (0.36, 0.44, 0.54, 0.94),
                 );
             } else {
@@ -1939,19 +2677,27 @@ impl StartMenuRenderer {
                     let highlighted = row.is_selectable()
                         && (hovered_row == Some(idx) || (kbd_left_active && menu.selected_idx == idx));
                     if highlighted {
-                        path_rounded_rect(f, cr, 16.0, ry + 1.0, 244.0, row_h - 3.0, 3.0);
-                        (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.88);
-                        (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.96);
-                        (f.set_lw)(cr, 1.0);
-                        (f.stroke)(cr);
+                        paint_win7_light_row_hover(f, cr, 12.0, ry + 1.0, 256.0, row_h - 2.0, 3.0);
                     }
                     match row {
                         LeftListRow::Separator => {
                             let sy = ry + (row_h * 0.5).floor();
-                            (f.rect)(cr, 22.0, sy, 232.0, 1.0);
-                            (f.set_rgba)(cr, 0.80, 0.86, 0.93, 0.95);
-                            (f.fill)(cr);
+                            (f.rect)(cr, 16.0, sy, 248.0, 1.0);
+                            fill_linear_gradient(
+                                f,
+                                cr,
+                                16.0,
+                                0.0,
+                                264.0,
+                                0.0,
+                                &[
+                                    (0.00, 0.74, 0.81, 0.90, 0.0),
+                                    (0.12, 0.74, 0.81, 0.90, 0.92),
+                                    (0.88, 0.74, 0.81, 0.90, 0.92),
+                                    (1.00, 0.74, 0.81, 0.90, 0.0),
+                                ],
+                                false,
+                            );
                         }
                         LeftListRow::SearchHeader { title_key } => {
                             draw_pango_text(
@@ -1959,12 +2705,12 @@ impl StartMenuRenderer {
                                 cr,
                                 t(lang, title_key),
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
-                                22.0,
+                                18.0,
                                 ry + 3.0,
                                 150,
                                 (0.12, 0.34, 0.62, 0.96),
                             );
-                            (f.rect)(cr, 108.0, ry + 11.0, 146.0, 1.0);
+                            (f.rect)(cr, 108.0, ry + 11.0, 152.0, 1.0);
                             (f.set_rgba)(cr, 0.78, 0.85, 0.94, 0.90);
                             (f.fill)(cr);
                         }
@@ -1973,9 +2719,9 @@ impl StartMenuRenderer {
                             if let Some(ic) = load_theme_icon(item.icon_name, 32)
                                 .or_else(|| load_theme_icon(item.bin_name, 32))
                             {
-                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 22.0, ry + 7.0, 32.0, 32.0, 1.0);
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 18.0, ry + 7.0, 32.0, 32.0, 1.0);
                             } else {
-                                path_rounded_rect(f, cr, 22.0, ry + 7.0, 32.0, 32.0, 4.0);
+                                path_rounded_rect(f, cr, 18.0, ry + 7.0, 32.0, 32.0, 4.0);
                                 (f.set_rgba)(cr, item.accent_rgb.0, item.accent_rgb.1, item.accent_rgb.2, 0.95);
                                 (f.fill_preserve)(cr);
                                 (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.72);
@@ -1988,34 +2734,32 @@ impl StartMenuRenderer {
                                 cr,
                                 t(lang, item.label_key),
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
-                                62.0,
+                                58.0,
                                 ry + 14.0,
-                                if has_jl { 160 } else { 192 },
-                                (0.06, 0.10, 0.16, 0.98),
+                                if has_jl { 168 } else { 202 },
+                                (0.08, 0.11, 0.16, 0.98),
                             );
                             if has_jl {
                                 let jl_open = menu.active_jumplist_row == Some(idx)
                                     || menu.active_jumplist_app == Some(*pi);
                                 if highlighted || jl_open {
-                                    (f.rect)(cr, 228.0, ry + 4.0, 1.0, row_h - 9.0);
-                                    (f.set_rgba)(cr, 0.56, 0.76, 0.94, 0.85);
+                                    (f.rect)(cr, 234.0, ry + 4.0, 1.0, row_h - 8.0);
+                                    (f.set_rgba)(cr, 0.62, 0.79, 0.96, 0.90);
                                     (f.fill)(cr);
                                 }
-                                draw_pango_aligned(
-                                    f,
-                                    cr,
-                                    "▸",
-                                    "Segoe UI, Sans Bold 9",
-                                    230.0,
-                                    ry + 14.0,
-                                    26,
-                                    1,
-                                    if jl_open {
-                                        (0.06, 0.34, 0.74, 0.98)
-                                    } else {
-                                        (0.32, 0.42, 0.54, 0.82)
-                                    },
-                                );
+                                let ax = 248.0;
+                                let ay = ry + row_h * 0.5;
+                                (f.new_path)(cr);
+                                (f.move_to)(cr, ax, ay - 3.5);
+                                (f.line_to)(cr, ax + 4.0, ay);
+                                (f.line_to)(cr, ax, ay + 3.5);
+                                (f.close_path)(cr);
+                                if jl_open {
+                                    (f.set_rgba)(cr, 0.06, 0.34, 0.74, 0.98);
+                                } else {
+                                    (f.set_rgba)(cr, 0.18, 0.24, 0.30, 0.88);
+                                }
+                                (f.fill)(cr);
                             }
                         }
                         LeftListRow::MfuApp {
@@ -2028,9 +2772,9 @@ impl StartMenuRenderer {
                             if let Some(ic) = load_theme_icon(icon_name, 32)
                                 .or_else(|| load_theme_icon(app_key, 32))
                             {
-                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 22.0, ry + 7.0, 32.0, 32.0, 1.0);
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 18.0, ry + 7.0, 32.0, 32.0, 1.0);
                             } else {
-                                path_rounded_rect(f, cr, 22.0, ry + 7.0, 32.0, 32.0, 4.0);
+                                path_rounded_rect(f, cr, 18.0, ry + 7.0, 32.0, 32.0, 4.0);
                                 (f.set_rgba)(cr, accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95);
                                 (f.fill_preserve)(cr);
                                 (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.72);
@@ -2043,33 +2787,31 @@ impl StartMenuRenderer {
                                 cr,
                                 label,
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
-                                62.0,
+                                58.0,
                                 ry + 14.0,
-                                if has_jl { 160 } else { 192 },
-                                (0.06, 0.10, 0.16, 0.98),
+                                if has_jl { 168 } else { 202 },
+                                (0.08, 0.11, 0.16, 0.98),
                             );
                             if has_jl {
                                 let jl_open = menu.active_jumplist_row == Some(idx);
                                 if highlighted || jl_open {
-                                    (f.rect)(cr, 228.0, ry + 4.0, 1.0, row_h - 9.0);
-                                    (f.set_rgba)(cr, 0.56, 0.76, 0.94, 0.85);
+                                    (f.rect)(cr, 234.0, ry + 4.0, 1.0, row_h - 8.0);
+                                    (f.set_rgba)(cr, 0.62, 0.79, 0.96, 0.90);
                                     (f.fill)(cr);
                                 }
-                                draw_pango_aligned(
-                                    f,
-                                    cr,
-                                    "▸",
-                                    "Segoe UI, Sans Bold 9",
-                                    230.0,
-                                    ry + 14.0,
-                                    26,
-                                    1,
-                                    if jl_open {
-                                        (0.06, 0.34, 0.74, 0.98)
-                                    } else {
-                                        (0.32, 0.42, 0.54, 0.82)
-                                    },
-                                );
+                                let ax = 248.0;
+                                let ay = ry + row_h * 0.5;
+                                (f.new_path)(cr);
+                                (f.move_to)(cr, ax, ay - 3.5);
+                                (f.line_to)(cr, ax + 4.0, ay);
+                                (f.line_to)(cr, ax, ay + 3.5);
+                                (f.close_path)(cr);
+                                if jl_open {
+                                    (f.set_rgba)(cr, 0.06, 0.34, 0.74, 0.98);
+                                } else {
+                                    (f.set_rgba)(cr, 0.18, 0.24, 0.30, 0.88);
+                                }
+                                (f.fill)(cr);
                             }
                         }
                         LeftListRow::SearchResult {
@@ -2080,9 +2822,9 @@ impl StartMenuRenderer {
                             ..
                         } => {
                             if let Some(ic) = load_theme_icon(icon_name, 24) {
-                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 21.0, ry + 5.0, 24.0, 24.0, 1.0);
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 18.0, ry + 5.0, 24.0, 24.0, 1.0);
                             } else {
-                                path_rounded_rect(f, cr, 22.0, ry + 6.0, 22.0, 22.0, 3.0);
+                                path_rounded_rect(f, cr, 19.0, ry + 6.0, 22.0, 22.0, 3.0);
                                 (f.set_rgba)(cr, accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95);
                                 (f.fill)(cr);
                             }
@@ -2091,9 +2833,9 @@ impl StartMenuRenderer {
                                 cr,
                                 label,
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9",
-                                50.0,
+                                48.0,
                                 ry + 2.0,
-                                204,
+                                212,
                                 (0.06, 0.12, 0.20, 0.98),
                             );
                             draw_pango_text(
@@ -2101,9 +2843,9 @@ impl StartMenuRenderer {
                                 cr,
                                 subtitle,
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 7.8",
-                                50.0,
+                                48.0,
                                 ry + 18.0,
-                                204,
+                                212,
                                 (0.36, 0.44, 0.54, 0.90),
                             );
                         }
@@ -2118,9 +2860,9 @@ impl StartMenuRenderer {
                             if let Some(ic) = load_theme_icon(fld_name, 20)
                                 .or_else(|| load_theme_icon("folder", 20))
                             {
-                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 21.0, ry + 7.0, 20.0, 20.0, 1.0);
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 18.0, ry + 7.0, 20.0, 20.0, 1.0);
                             } else {
-                                path_rounded_rect(f, cr, 22.0, ry + 8.0, 18.0, 18.0, 3.0);
+                                path_rounded_rect(f, cr, 19.0, ry + 8.0, 18.0, 18.0, 3.0);
                                 (f.set_rgba)(cr, 0.94, 0.76, 0.22, 0.96);
                                 (f.fill)(cr);
                             }
@@ -2129,9 +2871,9 @@ impl StartMenuRenderer {
                                 cr,
                                 &txt,
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9",
-                                46.0,
+                                44.0,
                                 ry + 7.0,
-                                208,
+                                216,
                                 (0.08, 0.20, 0.36, 0.98),
                             );
                         }
@@ -2142,18 +2884,18 @@ impl StartMenuRenderer {
                             ..
                         } => {
                             if let Some(ic) = load_theme_icon(icon_name, 20) {
-                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 28.0, ry + 7.0, 20.0, 20.0, 1.0);
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 26.0, ry + 7.0, 20.0, 20.0, 1.0);
                             } else {
-                                draw_circle(f, cr, 38.0, ry + 17.0, 6.0, (accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95));
+                                draw_circle(f, cr, 36.0, ry + 17.0, 6.0, (accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95));
                             }
                             draw_pango_text(
                                 f,
                                 cr,
                                 label,
                                 "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
-                                54.0,
+                                52.0,
                                 ry + 7.0,
-                                200,
+                                208,
                                 (0.10, 0.14, 0.20, 0.96),
                             );
                         }
@@ -2161,52 +2903,114 @@ impl StartMenuRenderer {
                 }
             }
 
-            // All Programs / Back separator bar inside bottom of white card
-            (f.rect)(cr, 20.0, 459.0, 236.0, 1.0);
-            (f.set_rgba)(cr, 0.80, 0.86, 0.92, 0.95);
-            (f.fill)(cr);
-            let ap_label = if menu.all_programs_mode {
-                format!("◂  {}", t(lang, "start.back"))
+            // Win7 tapered fading horizontal hairline above "All Programs" / "Back"
+            (f.rect)(cr, 16.0, 460.0, 248.0, 1.0);
+            fill_linear_gradient(
+                f,
+                cr,
+                16.0,
+                0.0,
+                264.0,
+                0.0,
+                &[
+                    (0.00, 0.72, 0.80, 0.89, 0.0),
+                    (0.14, 0.72, 0.80, 0.89, 0.85),
+                    (0.86, 0.72, 0.80, 0.89, 0.85),
+                    (1.00, 0.72, 0.80, 0.89, 0.0),
+                ],
+                false,
+            );
+            if hov_all_prog {
+                paint_win7_light_row_hover(f, cr, 12.0, 464.0, 256.0, 31.0, 3.0);
+            }
+            // Crisp pixel-snapped solid black Win7 triangle glyph (`▸` or `◂`)
+            (f.new_path)(cr);
+            if menu.all_programs_mode {
+                (f.move_to)(cr, 27.0, 474.5);
+                (f.line_to)(cr, 21.0, 479.5);
+                (f.line_to)(cr, 27.0, 484.5);
             } else {
-                format!("▸  {}", t(lang, "start.all_programs"))
+                (f.move_to)(cr, 22.0, 474.5);
+                (f.line_to)(cr, 28.0, 479.5);
+                (f.line_to)(cr, 22.0, 484.5);
+            }
+            (f.close_path)(cr);
+            (f.set_rgba)(cr, 0.08, 0.11, 0.16, 0.95);
+            (f.fill)(cr);
+
+            let ap_text = if menu.all_programs_mode {
+                t(lang, "start.back")
+            } else {
+                t(lang, "start.all_programs")
             };
             draw_pango_text(
                 f,
                 cr,
-                &ap_label,
-                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.2",
-                26.0,
-                466.0,
-                224,
-                (0.08, 0.24, 0.44, 0.98),
+                ap_text,
+                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                38.0,
+                470.5,
+                220,
+                (0.08, 0.11, 0.16, 0.98),
             );
 
-            // Bottom Win7 Search Box with live query text + clear button `x`
-            path_rounded_rect(f, cr, 12.0, 506.0, 252.0, 34.0, 3.0);
-            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.97);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.32, 0.52, 0.76, 0.92);
-            (f.set_lw)(cr, 1.2);
-            (f.stroke)(cr);
+            // Recessed Win7 Search Input Box inside the integrated ice-blue footer (`x=16..264, y=509..541`)
+            let sx = 16.0;
+            let sy = 509.0;
+            let sw = 248.0;
+            let sh = 32.0;
+            path_rounded_rect(f, cr, sx, sy, sw, sh, 2.0);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 1.0);
+            (f.fill)(cr);
+            // Subtle top inner recessed shadow
+            (f.rect)(cr, sx + 1.0, sy + 1.0, sw - 2.0, 2.5);
+            fill_linear_gradient(
+                f,
+                cr,
+                0.0,
+                sy + 1.0,
+                0.0,
+                sy + 3.5,
+                &[(0.0, 0.08, 0.19, 0.32, 0.16), (1.0, 0.08, 0.19, 0.32, 0.0)],
+                false,
+            );
+            // Crisp Win7 input border (`#5D7C9C` top -> `#7F9DB9` bottom)
+            path_rounded_rect(f, cr, sx + 0.5, sy + 0.5, sw - 1.0, sh - 1.0, 2.0);
+            stroke_linear_gradient(
+                f,
+                cr,
+                0.0,
+                sy,
+                0.0,
+                sy + sh,
+                1.0,
+                &[
+                    (0.0, 0.365, 0.486, 0.612, 0.95),
+                    (0.25, 0.498, 0.616, 0.725, 0.92),
+                    (1.0, 0.655, 0.745, 0.835, 0.92),
+                ],
+                false,
+            );
+
             if menu.search_query.is_empty() {
                 draw_pango_text(
                     f,
                     cr,
                     t(lang, "start.search_placeholder"),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9.4",
-                    22.0,
-                    514.0,
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9",
+                    24.0,
+                    516.5,
                     210,
-                    (0.42, 0.48, 0.56, 0.92),
+                    (0.404, 0.478, 0.557, 0.96),
                 );
-                // Magnifying glass glyph on right
-                (f.set_rgba)(cr, 0.25, 0.48, 0.76, 0.90);
-                (f.set_lw)(cr, 1.6);
+                // Crisp Win7 tilted blue-gray magnifying glass glyph on right
+                (f.set_rgba)(cr, 0.231, 0.424, 0.627, 0.94);
+                (f.set_lw)(cr, 1.5);
                 (f.new_sub_path)(cr);
-                (f.arc)(cr, 246.0, 521.0, 5.5, 0.0, 2.0 * std::f64::consts::PI);
+                (f.arc)(cr, 250.5, 523.0, 5.2, 0.0, 2.0 * std::f64::consts::PI);
                 (f.stroke)(cr);
-                (f.move_to)(cr, 250.0, 525.0);
-                (f.line_to)(cr, 255.0, 530.0);
+                (f.move_to)(cr, 246.8, 526.8);
+                (f.line_to)(cr, 242.5, 531.2);
                 (f.stroke)(cr);
             } else {
                 let display_q = format!("{}|", menu.search_query);
@@ -2214,28 +3018,37 @@ impl StartMenuRenderer {
                     f,
                     cr,
                     &display_q,
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.5",
-                    22.0,
-                    514.0,
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                    24.0,
+                    516.5,
                     206,
-                    (0.06, 0.10, 0.16, 0.98),
+                    (0.08, 0.11, 0.16, 0.98),
                 );
                 // Clear `x` glyph
-                (f.set_rgba)(cr, 0.52, 0.20, 0.20, 0.92);
-                (f.set_lw)(cr, 1.8);
-                (f.move_to)(cr, 243.0, 517.0);
-                (f.line_to)(cr, 253.0, 527.0);
-                (f.move_to)(cr, 253.0, 517.0);
-                (f.line_to)(cr, 243.0, 527.0);
+                (f.set_rgba)(cr, 0.42, 0.48, 0.56, 0.94);
+                (f.set_lw)(cr, 1.6);
+                (f.move_to)(cr, 245.0, 520.0);
+                (f.line_to)(cr, 254.0, 529.0);
+                (f.move_to)(cr, 254.0, 520.0);
+                (f.line_to)(cr, 245.0, 529.0);
                 (f.stroke)(cr);
             }
+            (f.restore)(cr); // end left card clip
 
-            // 2. Right Column: Either active Jump List flyout (SM2-07) OR Places column with double-etched separators!
+            // Crisp 1px dark navy outer hairline framing the entire unified left white card
+            path_rounded_rect(f, cr, card_x + 0.5, card_y + 0.5, card_w - 1.0, card_h - 1.0, 4.0);
+            (f.set_rgba)(cr, 0.141, 0.243, 0.306, 0.78);
+            (f.set_lw)(cr, 1.0);
+            (f.stroke)(cr);
+
+            // =========================================================================
+            // 2. Right Column: Jump List Flyout (SM2-07) OR Win7 Places Column
+            // =========================================================================
             if menu.active_jumplist_row.is_some() || menu.active_jumplist_app.is_some() {
-                path_rounded_rect(f, cr, 272.0, 56.0, 162.0, 438.0, 4.0);
-                (f.set_rgba)(cr, 0.95, 0.975, 1.0, 0.96);
+                path_rounded_rect(f, cr, 274.0, 56.0, 164.0, 440.0, 4.0);
+                (f.set_rgba)(cr, 0.975, 0.985, 1.0, 0.98);
                 (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 0.48, 0.64, 0.80, 0.85);
+                (f.set_rgba)(cr, 0.32, 0.48, 0.64, 0.85);
                 (f.set_lw)(cr, 1.0);
                 (f.stroke)(cr);
 
@@ -2252,7 +3065,7 @@ impl StartMenuRenderer {
                         },
                     ),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
-                    282.0,
+                    284.0,
                     64.0,
                     144,
                     (0.14, 0.34, 0.60, 0.96),
@@ -2262,7 +3075,7 @@ impl StartMenuRenderer {
                     if !*is_pinned && !drew_recent_subhdr {
                         drew_recent_subhdr = true;
                         let hdr_y = (*ry_i - 22) as f64;
-                        (f.rect)(cr, 282.0, hdr_y - 3.0, 142.0, 1.0);
+                        (f.rect)(cr, 284.0, hdr_y - 3.0, 144.0, 1.0);
                         (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.90);
                         (f.fill)(cr);
                         draw_pango_text(
@@ -2270,7 +3083,7 @@ impl StartMenuRenderer {
                             cr,
                             t(lang, "start.jumplist.recent"),
                             "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
-                            282.0,
+                            284.0,
                             hdr_y,
                             144,
                             (0.14, 0.34, 0.60, 0.96),
@@ -2280,12 +3093,7 @@ impl StartMenuRenderer {
                     let row_hov = eff_jl == Some(*jidx);
                     let pin_hov = hov_jl_pin == Some(*jidx);
                     if row_hov {
-                        path_rounded_rect(f, cr, 278.0, jy - 3.0, 150.0, 24.0, 3.0);
-                        (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
-                        (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.95);
-                        (f.set_lw)(cr, 1.0);
-                        (f.stroke)(cr);
+                        paint_win7_light_row_hover(f, cr, 280.0, jy - 3.0, 152.0, 24.0, 3.0);
                     }
                     let title = Path::new(raw_path)
                         .file_name()
@@ -2296,21 +3104,16 @@ impl StartMenuRenderer {
                         cr,
                         &title,
                         "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
-                        284.0,
+                        286.0,
                         jy,
                         118,
                         (0.10, 0.16, 0.24, 0.96),
                     );
                     if *is_pinned || row_hov {
                         if pin_hov {
-                            path_rounded_rect(f, cr, 405.0, jy - 2.0, 21.0, 22.0, 3.0);
-                            (f.set_rgba)(cr, 0.62, 0.82, 0.98, 0.90);
-                            (f.fill_preserve)(cr);
-                            (f.set_rgba)(cr, 0.24, 0.56, 0.88, 0.96);
-                            (f.set_lw)(cr, 1.0);
-                            (f.stroke)(cr);
+                            paint_win7_light_row_hover(f, cr, 407.0, jy - 2.0, 21.0, 22.0, 2.5);
                         }
-                        let pcx = 415.5;
+                        let pcx = 417.5;
                         let pcy = jy + 9.0;
                         if *is_pinned {
                             (f.set_rgba)(cr, 0.10, 0.42, 0.78, 0.96);
@@ -2335,7 +3138,7 @@ impl StartMenuRenderer {
                         }
                     }
                 }
-                (f.rect)(cr, 282.0, 266.0, 142.0, 1.0);
+                (f.rect)(cr, 284.0, 266.0, 144.0, 1.0);
                 (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
                 (f.fill)(cr);
                 draw_pango_text(
@@ -2343,7 +3146,7 @@ impl StartMenuRenderer {
                     cr,
                     t(lang, "start.jumplist.tasks"),
                     "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
-                    282.0,
+                    284.0,
                     276.0,
                     144,
                     (0.14, 0.34, 0.60, 0.96),
@@ -2352,19 +3155,14 @@ impl StartMenuRenderer {
                     let ty = (START_MENU_JUMPLIST_TASK0_Y
                         + (tidx as i32) * START_MENU_JUMPLIST_ROW_STEP) as f64;
                     if eff_jl == Some(6 + tidx) {
-                        path_rounded_rect(f, cr, 278.0, ty - 3.0, 150.0, 24.0, 3.0);
-                        (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
-                        (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.95);
-                        (f.set_lw)(cr, 1.0);
-                        (f.stroke)(cr);
+                        paint_win7_light_row_hover(f, cr, 280.0, ty - 3.0, 152.0, 24.0, 3.0);
                     }
                     draw_pango_text(
                         f,
                         cr,
                         &task.label,
                         "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
-                        284.0,
+                        286.0,
                         ty,
                         140,
                         (0.08, 0.14, 0.22, 0.98),
@@ -2373,129 +3171,160 @@ impl StartMenuRenderer {
             } else {
                 for (i, place_key) in START_MENU_PLACES.iter().enumerate() {
                     let py = start_menu_place_row_y(i) as f64;
-                    // Win7 dark + light double-etched horizontal separators before Computer & Control Panel
+                    // Delicate Win7 tapered dual-line etched glass dividers before Computer & Control Panel
                     if i == 4 || i == 5 {
                         let sy = py - 9.0;
                         (f.rect)(cr, 282.0, sy, 148.0, 1.0);
-                        (f.set_rgba)(cr, 0.04, 0.10, 0.18, 0.44);
-                        (f.fill)(cr);
+                        fill_linear_gradient(
+                            f,
+                            cr,
+                            282.0,
+                            0.0,
+                            430.0,
+                            0.0,
+                            &[
+                                (0.00, 0.0, 0.04, 0.09, 0.0),
+                                (0.14, 0.0, 0.04, 0.09, 0.34),
+                                (0.86, 0.0, 0.04, 0.09, 0.34),
+                                (1.00, 0.0, 0.04, 0.09, 0.0),
+                            ],
+                            false,
+                        );
                         (f.rect)(cr, 282.0, sy + 1.0, 148.0, 1.0);
-                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.34);
-                        (f.fill)(cr);
+                        fill_linear_gradient(
+                            f,
+                            cr,
+                            282.0,
+                            0.0,
+                            430.0,
+                            0.0,
+                            &[
+                                (0.00, 1.0, 1.0, 1.0, 0.0),
+                                (0.14, 1.0, 1.0, 1.0, 0.22),
+                                (0.86, 1.0, 1.0, 1.0, 0.22),
+                                (1.00, 1.0, 1.0, 1.0, 0.0),
+                            ],
+                            false,
+                        );
                     }
+                    // Authentic Win7 PlacesList 2-tier neutral dark-glass hover capsule!
                     if eff_place == Some(i) {
-                        path_rounded_rect(f, cr, 278.0, py - 5.0, 156.0, 32.0, 4.0);
-                        (f.set_rgba)(cr, 0.72, 0.88, 1.0, 0.34);
-                        (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.72);
-                        (f.set_lw)(cr, 1.0);
-                        (f.stroke)(cr);
+                        paint_win7_place_hover_capsule(f, cr, 278.0, py - 5.0, 158.0, 31.0);
                     }
                     let txt = if i == 0 {
                         menu.user_display_name.as_str()
                     } else {
                         t(lang, place_key)
                     };
-                    draw_glass_text(
+                    draw_start_glass_text(
                         f,
                         cr,
                         txt,
                         "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
-                        286.0,
-                        py,
-                        144,
+                        288.0,
+                        py + 1.0,
+                        140,
                         0,
                     );
                 }
             }
 
-            // 3. Bottom-right Split Glossy Win7 Shutdown Button + Split Arrow `▸` (9-slice `start-power-*.png`)
-            if let Some(ref sp) = power_main_sp {
-                draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, 282.0, 506.0, 116.0, 34.0, [2, 2, 10, 10], 0.98);
-            } else {
-                path_rounded_rect(f, cr, 282.0, 506.0, 116.0, 34.0, 4.0);
-                (f.set_rgba)(cr, 0.16, 0.34, 0.56, if eff_shutdown == 1 { 0.94 } else { 0.82 });
-                (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
-                (f.set_lw)(cr, 1.1);
-                (f.stroke)(cr);
-            }
-            draw_glass_text(
+            // =========================================================================
+            // 3. Unified Seamless Win7 Crystal Split Shutdown Button (zero gap!)
+            // =========================================================================
+            paint_win7_power_split_button(
                 f,
                 cr,
+                SHUTDOWN_BTN_X as f64,
+                SHUTDOWN_BTN_Y as f64,
+                SHUTDOWN_BTN_MAIN_W as f64,
+                SHUTDOWN_BTN_ARROW_W as f64,
+                SHUTDOWN_BTN_H as f64,
+                eff_shutdown == 1,
+                eff_shutdown == 2,
+                menu.shutdown_popup_open,
                 t(lang, "start.shutdown"),
-                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
-                286.0,
-                514.0,
-                108,
-                1,
             );
-
-            if let Some(ref sp) = power_arrow_sp {
-                draw_nine_slice(f, cr, sp.w, sp.h, &sp.argb, 400.0, 506.0, 34.0, 34.0, [2, 2, 10, 10], 0.98);
-            } else {
-                path_rounded_rect(f, cr, 400.0, 506.0, 34.0, 34.0, 4.0);
-                (f.set_rgba)(
-                    cr,
-                    0.16,
-                    0.34,
-                    0.56,
-                    if menu.shutdown_popup_open || eff_shutdown == 2 { 0.96 } else { 0.82 },
-                );
-                (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.86);
-                (f.set_lw)(cr, 1.1);
-                (f.stroke)(cr);
-            }
-            draw_pango_aligned(f, cr, "▸", "Segoe UI, Sans Bold 10.5", 400.0, 513.0, 34, 1, (1.0, 1.0, 1.0, 0.98));
 
             (f.restore)(cr);
 
-            // 4. SM2-02 + SM2-03: 73x73 Protruding Double-Crystal Avatar Frame (protruding 28px above top glass edge!)
-            //    Smoothly cross-fades (150ms) between User Avatar and hovered right-column 60x60 3D Place icon!
-            let frame_x = 318.0;
+            // =========================================================================
+            // 4. SM2-02 + SM2-03: Protruding 72x72 Win7 Crystal Glass User Avatar Frame
+            //    Centered cleanly above the right glass column (`cx=357`), smoothly cross-fading
+            //    into floating 60x60 3D Place icons when hovering right-column items!
+            // =========================================================================
+            let frame_sz = 72.0;
+            let frame_x = 321.0;
             let frame_y = 2.0;
-            let inner_x = frame_x + 6.5;
-            let inner_y = frame_y + 6.5;
+            let inner_x = frame_x + 6.0;
+            let inner_y = frame_y + 6.0;
+            let inner_sz = frame_sz - 12.0;
             let m_alpha = menu.morph_alpha.clamp(0.0, 1.0) as f64;
             let user_alpha = (1.0 - m_alpha).clamp(0.0, 1.0);
 
             if user_alpha > 0.02 {
-                if let Some((aw, ah, ref argb)) = menu.avatar_cache {
-                    (f.save)(cr);
-                    path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
-                    (f.clip)(cr);
-                    draw_argb32_surface(f, cr, aw, ah, argb, inner_x, inner_y, 60.0, 60.0, user_alpha);
-                    (f.restore)(cr);
-                } else {
-                    path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
-                    (f.set_rgba)(cr, 0.16, 0.48, 0.82, 0.92 * user_alpha);
-                    (f.fill)(cr);
-                    draw_circle(f, cr, inner_x + 30.0, inner_y + 21.5, 10.5, (0.96, 0.99, 1.0, 0.96 * user_alpha));
-                    (f.new_sub_path)(cr);
-                    (f.arc)(cr, inner_x + 30.0, inner_y + 54.5, 19.0, std::f64::consts::PI, 2.0 * std::f64::consts::PI);
-                    (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.95 * user_alpha);
+                // Soft layered drop shadow behind the protruding Win7 crystal frame
+                for &(spread, dy, sa) in &[(3.0, 3.0, 0.14), (1.5, 2.0, 0.22)] {
+                    path_rounded_rect(
+                        f,
+                        cr,
+                        frame_x - spread * 0.5,
+                        frame_y + dy,
+                        frame_sz + spread,
+                        frame_sz + spread * 0.5,
+                        7.5,
+                    );
+                    (f.set_rgba)(cr, 0.0, 0.04, 0.10, sa * user_alpha);
                     (f.fill)(cr);
                 }
+
+                if let Some((aw, ah, ref argb)) = menu.avatar_cache {
+                    (f.save)(cr);
+                    path_rounded_rect(f, cr, inner_x, inner_y, inner_sz, inner_sz, 3.5);
+                    (f.clip)(cr);
+                    draw_argb32_surface(f, cr, aw, ah, argb, inner_x, inner_y, inner_sz, inner_sz, user_alpha);
+                    (f.restore)(cr);
+                } else {
+                    path_rounded_rect(f, cr, inner_x, inner_y, inner_sz, inner_sz, 3.5);
+                    fill_linear_gradient(
+                        f,
+                        cr,
+                        0.0,
+                        inner_y,
+                        0.0,
+                        inner_y + inner_sz,
+                        &[
+                            (0.0, 0.24, 0.58, 0.88, 0.96 * user_alpha),
+                            (1.0, 0.12, 0.36, 0.68, 0.96 * user_alpha),
+                        ],
+                        false,
+                    );
+                    draw_circle(f, cr, inner_x + 30.0, inner_y + 21.5, 10.5, (0.96, 0.99, 1.0, 0.95 * user_alpha));
+                    (f.new_sub_path)(cr);
+                    (f.arc)(cr, inner_x + 30.0, inner_y + 54.5, 19.0, std::f64::consts::PI, 2.0 * std::f64::consts::PI);
+                    (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.94 * user_alpha);
+                    (f.fill)(cr);
+                }
+                paint_win7_avatar_bezel(f, cr, frame_x, frame_y, frame_sz, user_alpha);
             }
             if m_alpha > 0.02 {
                 if let Some(icon_name) = menu.morph_icon_name {
                     if let Some(ic) = load_theme_icon(icon_name, 60) {
-                        (f.save)(cr);
-                        path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
-                        (f.clip)(cr);
-                        draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, inner_x, inner_y, 60.0, 60.0, m_alpha);
-                        (f.restore)(cr);
+                        // Authentic Win7: hovered right-column 3D Place icons float freely without a flat white box
+                        draw_argb32_surface(
+                            f,
+                            cr,
+                            ic.w,
+                            ic.h,
+                            &ic.argb,
+                            inner_x,
+                            inner_y,
+                            inner_sz,
+                            inner_sz,
+                            m_alpha,
+                        );
                     }
                 }
-            }
-            if let Some(frame_sp) = load_atlas_sprite("start-avatar-frame", 73, 73) {
-                draw_argb32_surface(f, cr, frame_sp.w, frame_sp.h, &frame_sp.argb, frame_x, frame_y, 73.0, 73.0, 1.0);
-            } else {
-                path_rounded_rect(f, cr, frame_x, frame_y, 73.0, 73.0, 6.0);
-                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.88);
-                (f.set_lw)(cr, 1.8);
-                (f.stroke)(cr);
             }
         });
         self.last_sig = sig;
@@ -2507,38 +3336,96 @@ impl StartMenuRenderer {
         hovered: Option<PowerMenuAction>,
         lang: Lang,
     ) -> Option<&MemoryRenderBuffer> {
-        let sig = format!("{:?}|{}", hovered, lang.code());
+        let sig = format!("{:?}|{}|{}", hovered, lang.code(), cleartype_dpi());
         if sig == self.last_power_sig && self.power_buf.is_some() {
             return self.power_buf.as_ref();
         }
-        let w = SHUTDOWN_POPUP_W;
-        let h = 12 + (POWER_MENU_ITEMS.len() as i32) * SHUTDOWN_POPUP_ROW_H;
-        self.power_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
-            (f.rect)(cr, 0.5, 0.5, w as f64 - 1.0, h as f64 - 1.0);
-            (f.set_rgba)(cr, 0.96, 0.965, 0.975, 0.98);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.50, 0.58, 0.68, 0.95);
+        let pad = POWER_POPUP_SHADOW_PAD as f64;
+        let w = SHUTDOWN_POPUP_W as f64;
+        let h = power_popup_height() as f64;
+        let buf_w = SHUTDOWN_POPUP_W + POWER_POPUP_SHADOW_PAD * 2;
+        let buf_h = power_popup_height() + POWER_POPUP_SHADOW_PAD * 2;
+
+        self.power_buf = render_to_memory_buffer(buf_w, buf_h, |f, cr| unsafe {
+            // 1. Soft multi-layer Win7 popup drop shadow (right + bottom bias)
+            for &(spread, dx, dy, sa) in &[
+                (5.0, 2.0, 3.0, 0.08),
+                (3.0, 1.5, 2.0, 0.14),
+                (1.2, 1.0, 1.0, 0.22),
+            ] {
+                path_rounded_rect(
+                    f,
+                    cr,
+                    pad + dx - spread * 0.4,
+                    pad + dy - spread * 0.3,
+                    w + spread * 0.8,
+                    h + spread * 0.8,
+                    3.0,
+                );
+                (f.set_rgba)(cr, 0.0, 0.04, 0.10, sa);
+                (f.fill)(cr);
+            }
+
+            // 2. Classic Win7 Aero Context Menu panel (`#F0F0F0` fill + `#F5F5F5` left gutter + `#979797` outer border)
+            (f.rect)(cr, pad, pad, w, h);
+            (f.set_rgba)(cr, 0.941, 0.941, 0.941, 0.99);
+            (f.fill)(cr);
+
+            // Subtle bright left icon gutter + 2px Win7 etched vertical gutter seam (`#E2E3E3` | `#FFFFFF`)
+            let gutter_x = pad + 26.0;
+            (f.rect)(cr, pad + 2.0, pad + 2.0, 24.0, h - 4.0);
+            (f.set_rgba)(cr, 0.955, 0.955, 0.960, 1.0);
+            (f.fill)(cr);
+            (f.rect)(cr, gutter_x, pad + 2.0, 1.0, h - 4.0);
+            (f.set_rgba)(cr, 0.886, 0.890, 0.894, 1.0);
+            (f.fill)(cr);
+            (f.rect)(cr, gutter_x + 1.0, pad + 2.0, 1.0, h - 4.0);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 1.0);
+            (f.fill)(cr);
+
+            // Crisp 1px inner white bevel + 1px `#979797` outer hairline
+            (f.rect)(cr, pad + 1.5, pad + 1.5, w - 3.0, h - 3.0);
+            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
             (f.set_lw)(cr, 1.0);
             (f.stroke)(cr);
+
+            (f.rect)(cr, pad + 0.5, pad + 0.5, w - 1.0, h - 1.0);
+            (f.set_rgba)(cr, 0.592, 0.592, 0.592, 0.98);
+            (f.set_lw)(cr, 1.0);
+            (f.stroke)(cr);
+
+            // 3. Menu rows + Win7 etched group separators (after index 1 & 3) + glossy sky-blue hover
             for (i, (act, key)) in POWER_MENU_ITEMS.iter().enumerate() {
-                let ry = (6 + (i as i32) * SHUTDOWN_POPUP_ROW_H) as f64;
+                let ry = pad + power_popup_item_y(i) as f64;
+                if i == 2 || i == 4 {
+                    let sy = ry - 4.0;
+                    (f.rect)(cr, gutter_x + 3.0, sy, w - 32.0, 1.0);
+                    (f.set_rgba)(cr, 0.843, 0.843, 0.843, 1.0);
+                    (f.fill)(cr);
+                    (f.rect)(cr, gutter_x + 3.0, sy + 1.0, w - 32.0, 1.0);
+                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
+                    (f.fill)(cr);
+                }
                 if hovered == Some(*act) {
-                    path_rounded_rect(f, cr, 4.0, ry + 1.0, w as f64 - 8.0, SHUTDOWN_POPUP_ROW_H as f64 - 2.0, 3.0);
-                    (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.92);
-                    (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.96);
-                    (f.set_lw)(cr, 1.0);
-                    (f.stroke)(cr);
+                    paint_win7_light_row_hover(
+                        f,
+                        cr,
+                        pad + 3.0,
+                        ry,
+                        w - 6.0,
+                        SHUTDOWN_POPUP_ROW_H as f64,
+                        2.5,
+                    );
                 }
                 draw_pango_text(
                     f,
                     cr,
                     t(lang, key),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.1",
-                    14.0,
-                    ry + 5.0,
-                    w - 24,
-                    (0.08, 0.12, 0.18, 0.98),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                    gutter_x + 8.0,
+                    ry + 4.5,
+                    (w - 38.0).round() as i32,
+                    (0.086, 0.094, 0.110, 0.98),
                 );
             }
         });
@@ -2876,8 +3763,11 @@ Keywords=browser;internet;
     fn test_start_menu_hit_test_alignment_search_places_and_jumplist() {
         let out = Size::from((2560, 1440));
         let mr = start_menu_rect(out, 50, TaskbarEdge::Bottom);
-        // Verify aero7-dwm-demo is removed from default pinned items
+        // Verify aero7-dwm-demo is removed and aero7-cmd replaces ptyxis in default pinned items
         assert!(!START_MENU_ITEMS.iter().any(|it| it.bin_name == "aero7-dwm-demo"));
+        assert!(START_MENU_ITEMS.iter().any(|it| it.bin_name == "aero7-cmd"));
+        assert!(!START_MENU_ITEMS.iter().any(|it| it.bin_name == "ptyxis"));
+        assert!(!build_builtin_jumplist_tasks("aero7-cmd", Lang::ZhCn).is_empty());
 
         // 1. Categorized search hit-test aligns with `SearchHeader` (y=14..36) + results starting at y=36
         let mut sm = StartMenuState::new();
@@ -3144,5 +4034,50 @@ Keywords=browser;internet;
         );
         let target = sm.jumplist_pin_target(0).unwrap();
         assert_eq!(target.1, "/home/d/alpha.txt");
+    }
+
+    #[test]
+    fn test_start_menu_win7_docking_seamless_split_and_power_popup_rows() {
+        let out = Size::from((2560, 1440));
+        let mr = start_menu_rect(out, 50, TaskbarEdge::Bottom);
+        // Bottom-docked Win7 Start Menu sits flush against left screen edge & top of Superbar
+        assert_eq!(mr.loc.x, 0);
+        assert_eq!(mr.loc.y + mr.size.h, out.h - 50);
+
+        let mut sm = StartMenuState::new();
+        sm.open = true;
+        sm.shutdown_popup_open = true;
+
+        // Zero gap between Shutdown primary wing and split chevron wing
+        let split_x = SHUTDOWN_BTN_X + SHUTDOWN_BTN_MAIN_W;
+        let btn_cy = (mr.loc.y + SHUTDOWN_BTN_Y + SHUTDOWN_BTN_H / 2) as f64;
+        assert_eq!(
+            hit_test_start_menu(Point::from(((mr.loc.x + split_x) as f64, btn_cy)), out, 50, TaskbarEdge::Bottom, &sm, Lang::En),
+            StartMenuHit::ShutdownPrimary
+        );
+        assert_eq!(
+            hit_test_start_menu(Point::from(((mr.loc.x + split_x + 1) as f64, btn_cy)), out, 50, TaskbarEdge::Bottom, &sm, Lang::En),
+            StartMenuHit::ShutdownArrow
+        );
+
+        // Power popup attaches flush to split-arrow right edge & aligns bottom with Shutdown button
+        let sp = shutdown_popup_rect(mr);
+        assert_eq!(sp.loc.x, mr.loc.x + split_x + SHUTDOWN_BTN_ARROW_W - 1);
+        assert_eq!(sp.loc.y + sp.size.h, mr.loc.y + SHUTDOWN_BTN_Y + SHUTDOWN_BTN_H);
+        for (idx, (expected_act, _)) in POWER_MENU_ITEMS.iter().enumerate() {
+            let iy = power_popup_item_y(idx);
+            assert_eq!(
+                hit_test_start_menu(
+                    Point::from(((sp.loc.x + 60) as f64, (sp.loc.y + iy + 10) as f64)),
+                    out,
+                    50,
+                    TaskbarEdge::Bottom,
+                    &sm,
+                    Lang::En,
+                ),
+                StartMenuHit::PowerSubAction(*expected_act),
+                "power popup row {idx} misaligned"
+            );
+        }
     }
 }

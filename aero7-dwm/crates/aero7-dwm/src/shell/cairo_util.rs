@@ -73,6 +73,9 @@ pub struct ShellCairoFns {
     pub set_source_surface: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double),
     pub paint_with_alpha: unsafe extern "C" fn(*mut c_void, c_double),
     pub set_lw: unsafe extern "C" fn(*mut c_void, c_double),
+    pub set_line_join: unsafe extern "C" fn(*mut c_void, c_int),
+    pub set_fill_rule: unsafe extern "C" fn(*mut c_void, c_int),
+    pub new_path: unsafe extern "C" fn(*mut c_void),
     pub new_sub_path: unsafe extern "C" fn(*mut c_void),
     pub close_path: unsafe extern "C" fn(*mut c_void),
     pub rect: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
@@ -80,8 +83,17 @@ pub struct ShellCairoFns {
     pub fill: unsafe extern "C" fn(*mut c_void),
     pub fill_preserve: unsafe extern "C" fn(*mut c_void),
     pub stroke: unsafe extern "C" fn(*mut c_void),
+    pub stroke_preserve: unsafe extern "C" fn(*mut c_void),
+    pub paint: unsafe extern "C" fn(*mut c_void),
     pub move_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     pub line_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    pub pattern_create_linear: unsafe extern "C" fn(c_double, c_double, c_double, c_double) -> *mut c_void,
+    pub pattern_create_radial:
+        unsafe extern "C" fn(c_double, c_double, c_double, c_double, c_double, c_double) -> *mut c_void,
+    pub pattern_add_color_stop_rgba:
+        unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double, c_double),
+    pub set_source: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    pub pattern_destroy: unsafe extern "C" fn(*mut c_void),
     // ClearType-grade RGB subpixel + hintfull + 120 DPI Pango/Cairo font options (ADR-0003 L12)
     pub font_options_create: unsafe extern "C" fn() -> *mut c_void,
     pub font_options_destroy: unsafe extern "C" fn(*mut c_void),
@@ -136,6 +148,9 @@ pub fn cairo_fns() -> Option<&'static ShellCairoFns> {
                 set_source_surface: *c.get(b"cairo_set_source_surface\0").ok()?,
                 paint_with_alpha: *c.get(b"cairo_paint_with_alpha\0").ok()?,
                 set_lw: *c.get(b"cairo_set_line_width\0").ok()?,
+                set_line_join: *c.get(b"cairo_set_line_join\0").ok()?,
+                set_fill_rule: *c.get(b"cairo_set_fill_rule\0").ok()?,
+                new_path: *c.get(b"cairo_new_path\0").ok()?,
                 new_sub_path: *c.get(b"cairo_new_sub_path\0").ok()?,
                 close_path: *c.get(b"cairo_close_path\0").ok()?,
                 rect: *c.get(b"cairo_rectangle\0").ok()?,
@@ -143,8 +158,15 @@ pub fn cairo_fns() -> Option<&'static ShellCairoFns> {
                 fill: *c.get(b"cairo_fill\0").ok()?,
                 fill_preserve: *c.get(b"cairo_fill_preserve\0").ok()?,
                 stroke: *c.get(b"cairo_stroke\0").ok()?,
+                stroke_preserve: *c.get(b"cairo_stroke_preserve\0").ok()?,
+                paint: *c.get(b"cairo_paint\0").ok()?,
                 move_to: *c.get(b"cairo_move_to\0").ok()?,
                 line_to: *c.get(b"cairo_line_to\0").ok()?,
+                pattern_create_linear: *c.get(b"cairo_pattern_create_linear\0").ok()?,
+                pattern_create_radial: *c.get(b"cairo_pattern_create_radial\0").ok()?,
+                pattern_add_color_stop_rgba: *c.get(b"cairo_pattern_add_color_stop_rgba\0").ok()?,
+                set_source: *c.get(b"cairo_set_source\0").ok()?,
+                pattern_destroy: *c.get(b"cairo_pattern_destroy\0").ok()?,
                 font_options_create: *c.get(b"cairo_font_options_create\0").ok()?,
                 font_options_destroy: *c.get(b"cairo_font_options_destroy\0").ok()?,
                 font_options_set_antialias: *c.get(b"cairo_font_options_set_antialias\0").ok()?,
@@ -176,6 +198,55 @@ pub fn cairo_fns() -> Option<&'static ShellCairoFns> {
         .as_ref()
 }
 
+/// Draw a clean rounded rectangle path with independent per-corner radii `(r_tl, r_tr, r_br, r_bl)`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn path_rounded_rect_corners(
+    f: &ShellCairoFns,
+    cr: *mut c_void,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r_tl: f64,
+    r_tr: f64,
+    r_br: f64,
+    r_bl: f64,
+) {
+    let max_r = (w * 0.5).min(h * 0.5).max(0.0);
+    let rtl = r_tl.clamp(0.0, max_r);
+    let rtr = r_tr.clamp(0.0, max_r);
+    let rbr = r_br.clamp(0.0, max_r);
+    let rbl = r_bl.clamp(0.0, max_r);
+    let pi = std::f64::consts::PI;
+    (f.new_sub_path)(cr);
+    if rtl < 0.25 && rtr < 0.25 && rbr < 0.25 && rbl < 0.25 {
+        (f.rect)(cr, x, y, w, h);
+        return;
+    }
+    (f.move_to)(cr, x + rtl, y);
+    if rtr >= 0.25 {
+        (f.arc)(cr, x + w - rtr, y + rtr, rtr, -pi * 0.5, 0.0);
+    } else {
+        (f.line_to)(cr, x + w, y);
+    }
+    if rbr >= 0.25 {
+        (f.arc)(cr, x + w - rbr, y + h - rbr, rbr, 0.0, pi * 0.5);
+    } else {
+        (f.line_to)(cr, x + w, y + h);
+    }
+    if rbl >= 0.25 {
+        (f.arc)(cr, x + rbl, y + h - rbl, rbl, pi * 0.5, pi);
+    } else {
+        (f.line_to)(cr, x, y + h);
+    }
+    if rtl >= 0.25 {
+        (f.arc)(cr, x + rtl, y + rtl, rtl, pi, pi * 1.5);
+    } else {
+        (f.line_to)(cr, x, y);
+    }
+    (f.close_path)(cr);
+}
+
 /// Draw a clean rounded rectangle path (uses `new_sub_path` so zero stray lines ever appear).
 pub unsafe fn path_rounded_rect(
     f: &ShellCairoFns,
@@ -186,18 +257,90 @@ pub unsafe fn path_rounded_rect(
     h: f64,
     radius: f64,
 ) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    let pi = std::f64::consts::PI;
-    (f.new_sub_path)(cr);
-    if r < 0.5 {
-        (f.rect)(cr, x, y, w, h);
+    path_rounded_rect_corners(f, cr, x, y, w, h, radius, radius, radius, radius);
+}
+
+/// Fill the current Cairo path using a multi-stop linear RGBA gradient (leak-free pattern cleanup).
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn fill_linear_gradient(
+    f: &ShellCairoFns,
+    cr: *mut c_void,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    stops: &[(f64, f64, f64, f64, f64)],
+    preserve: bool,
+) {
+    let pat = (f.pattern_create_linear)(x0, y0, x1, y1);
+    if pat.is_null() {
         return;
     }
-    (f.arc)(cr, x + w - r, y + r, r, -pi * 0.5, 0.0);
-    (f.arc)(cr, x + w - r, y + h - r, r, 0.0, pi * 0.5);
-    (f.arc)(cr, x + r, y + h - r, r, pi * 0.5, pi);
-    (f.arc)(cr, x + r, y + r, r, pi, pi * 1.5);
-    (f.close_path)(cr);
+    for &(off, r, g, b, a) in stops {
+        (f.pattern_add_color_stop_rgba)(pat, off, r, g, b, a);
+    }
+    (f.set_source)(cr, pat);
+    if preserve {
+        (f.fill_preserve)(cr);
+    } else {
+        (f.fill)(cr);
+    }
+    (f.pattern_destroy)(pat);
+}
+
+/// Stroke the current Cairo path using a multi-stop linear RGBA gradient (leak-free pattern cleanup).
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn stroke_linear_gradient(
+    f: &ShellCairoFns,
+    cr: *mut c_void,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    line_width: f64,
+    stops: &[(f64, f64, f64, f64, f64)],
+    preserve: bool,
+) {
+    let pat = (f.pattern_create_linear)(x0, y0, x1, y1);
+    if pat.is_null() {
+        return;
+    }
+    for &(off, r, g, b, a) in stops {
+        (f.pattern_add_color_stop_rgba)(pat, off, r, g, b, a);
+    }
+    (f.set_source)(cr, pat);
+    (f.set_lw)(cr, line_width);
+    if preserve {
+        (f.stroke_preserve)(cr);
+    } else {
+        (f.stroke)(cr);
+    }
+    (f.pattern_destroy)(pat);
+}
+
+/// Paint the current clipped Cairo region using a multi-stop radial RGBA gradient (leak-free cleanup).
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn paint_radial_gradient(
+    f: &ShellCairoFns,
+    cr: *mut c_void,
+    cx0: f64,
+    cy0: f64,
+    r0: f64,
+    cx1: f64,
+    cy1: f64,
+    r1: f64,
+    stops: &[(f64, f64, f64, f64, f64)],
+) {
+    let pat = (f.pattern_create_radial)(cx0, cy0, r0, cx1, cy1, r1);
+    if pat.is_null() {
+        return;
+    }
+    for &(off, r, g, b, a) in stops {
+        (f.pattern_add_color_stop_rgba)(pat, off, r, g, b, a);
+    }
+    (f.set_source)(cr, pat);
+    (f.paint)(cr);
+    (f.pattern_destroy)(pat);
 }
 
 /// Safe filled circle wrapper that guarantees `cairo_new_sub_path` before `cairo_arc`.

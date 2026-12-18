@@ -5,7 +5,7 @@ use smithay::{
     desktop::{PopupKind, Window, WindowSurface, find_popup_root_surface, get_popup_toplevel_coords},
     output::Output,
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::shell::xdg::{PopupSurface, PositionerState},
 };
 use tracing::info;
@@ -349,6 +349,9 @@ impl Aero7DwmState {
                     meta.anim = None;
                 }
             }
+            if drag.keyboard_driven {
+                self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
+            }
             self.mark_dirty();
             return true;
         }
@@ -365,6 +368,9 @@ impl Aero7DwmState {
                 if let Some(meta) = self.window_meta.get_mut(&key) {
                     meta.anim = None;
                 }
+            }
+            if res.keyboard_driven {
+                self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
             }
             self.mark_dirty();
             return true;

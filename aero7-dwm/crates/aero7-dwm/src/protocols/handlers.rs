@@ -303,12 +303,23 @@ impl XdgShellHandler for Aero7DwmState {
         self.remove_from_tracking(&key);
         if let Some(drag) = &self.active_drag {
             if Self::window_key(&drag.window).as_ref() == Some(&key) {
+                let kbd = drag.keyboard_driven;
                 self.active_drag = None;
+                self.snap_preview = None;
+                self.compositor_cursor_override = None;
+                if kbd {
+                    self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
+                }
             }
         }
         if let Some(res) = &self.active_resize {
             if Self::window_key(&res.window).as_ref() == Some(&key) {
+                let kbd = res.keyboard_driven;
                 self.active_resize = None;
+                self.compositor_cursor_override = None;
+                if kbd {
+                    self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
+                }
             }
         }
         let serial = SERIAL_COUNTER.next_serial();
@@ -354,10 +365,21 @@ impl XdgShellHandler for Aero7DwmState {
         self.mark_dirty();
     }
 
-    fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        if !pointer.has_grab(serial) {
+            debug!(?serial, "Ignoring stale xdg_toplevel::move_request without matching pointer grab");
+            return;
+        }
+        let button = pointer
+            .grab_start_data()
+            .map(|d| d.button)
+            .unwrap_or(crate::input::BTN_LEFT);
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
         if let Some(win) = self.find_window_by_key(&key) {
-            self.begin_window_drag(win);
+            self.begin_window_drag_with_pointer_grab(win, button, serial);
         }
     }
 
@@ -365,13 +387,24 @@ impl XdgShellHandler for Aero7DwmState {
         &mut self,
         surface: ToplevelSurface,
         _seat: wl_seat::WlSeat,
-        _serial: Serial,
+        serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
         let resize_edges = xdg_resize_edge_to_edges(edges);
         if !resize_edges.any() {
             return;
         }
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        if !pointer.has_grab(serial) {
+            debug!(?serial, "Ignoring stale xdg_toplevel::resize_request without matching pointer grab");
+            return;
+        }
+        let button = pointer
+            .grab_start_data()
+            .map(|d| d.button)
+            .unwrap_or(crate::input::BTN_LEFT);
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
         if let Some(win) = self.find_window_by_key(&key) {
             if self.is_window_fixed_size(&win) {
@@ -397,6 +430,7 @@ impl XdgShellHandler for Aero7DwmState {
                 orig_snap,
                 false,
             ));
+            self.capture_pointer_for_interactive_op(button, serial);
             self.mark_dirty();
         }
     }
@@ -414,7 +448,10 @@ impl XdgShellHandler for Aero7DwmState {
                 .space
                 .element_location(&win)
                 .unwrap_or_else(|| Point::from((120, 96)));
-            self.open_window_system_menu(&win, win_loc + location);
+            // `xdg_toplevel::show_window_menu` coordinates are surface-local (relative to buffer origin
+            // `win_loc - win.geometry().loc`), so subtract `win.geometry().loc` before adding `location`.
+            let render_loc = win_loc - win.geometry().loc;
+            self.open_window_system_menu(&win, render_loc + location);
         }
     }
 
@@ -611,6 +648,8 @@ impl SessionLockHandler for Aero7DwmState {
         self.flip3d.close();
         self.active_drag = None;
         self.active_resize = None;
+        self.compositor_cursor_override = None;
+        self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
         if let Some(kbd) = self.seat.get_keyboard() {
             kbd.set_focus(self, None, SERIAL_COUNTER.next_serial());
         }

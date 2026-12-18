@@ -74,6 +74,7 @@ impl PinnedApp {
 pub struct LiveWindowInfo {
     pub key: AeroWindowKey,
     pub app_id: String,
+    pub custom_icon_name: Option<String>,
     pub title: String,
     pub active: bool,
     pub minimized: bool,
@@ -89,6 +90,7 @@ pub struct LiveWindowInfo {
 pub struct TaskbarGroupButton {
     pub group_id: String,
     pub app_id: String,
+    pub custom_icon_name: Option<String>,
     pub label: String,
     pub windows: Vec<AeroWindowKey>,
     pub window_titles: Vec<String>,
@@ -1134,6 +1136,7 @@ impl SuperbarState {
             groups.push(TaskbarGroupButton {
                 group_id: pin.app_id.clone(),
                 app_id: pin.app_id.clone(),
+                custom_icon_name: None,
                 label: pin.label.clone(),
                 windows: Vec::new(),
                 window_titles: Vec::new(),
@@ -1163,6 +1166,9 @@ impl SuperbarState {
                     existing.demands_attention |= win.demands_attention;
                     existing.flash_intensity = existing.flash_intensity.max(win.flash_intensity);
                     existing.overlay_badge_count = existing.overlay_badge_count.saturating_add(win.overlay_badge_count);
+                    if existing.custom_icon_name.is_none() && win.custom_icon_name.is_some() {
+                        existing.custom_icon_name = win.custom_icon_name.clone();
+                    }
                     if existing.overlay_icon_name.is_none() {
                         existing.overlay_icon_name = win.overlay_icon_name.clone();
                     }
@@ -1184,6 +1190,9 @@ impl SuperbarState {
                 pin_slot.progress = win.progress;
                 pin_slot.overlay_badge_count = win.overlay_badge_count;
                 pin_slot.overlay_icon_name = win.overlay_icon_name.clone();
+                if pin_slot.custom_icon_name.is_none() && win.custom_icon_name.is_some() {
+                    pin_slot.custom_icon_name = win.custom_icon_name.clone();
+                }
                 continue;
             }
 
@@ -1195,6 +1204,7 @@ impl SuperbarState {
             groups.push(TaskbarGroupButton {
                 group_id: gid,
                 app_id: norm_id.clone(),
+                custom_icon_name: win.custom_icon_name.clone(),
                 label: win.title.clone(),
                 windows: vec![win.key.clone()],
                 window_titles: vec![win.title.clone()],
@@ -1378,11 +1388,11 @@ pub fn default_pinned_apps() -> Vec<PinnedApp> {
             accent_rgb: (0.18, 0.56, 0.86),
         },
         PinnedApp {
-            app_id: "ptyxis".into(),
-            label: "Terminal".into(),
-            bin_name: "ptyxis".into(),
-            extra_args: vec!["--standalone".into()],
-            accent_rgb: (0.18, 0.26, 0.36),
+            app_id: "aero7-cmd".into(),
+            label: "Command Prompt".into(),
+            bin_name: "aero7-cmd".into(),
+            extra_args: vec![],
+            accent_rgb: (0.14, 0.18, 0.24),
         },
         PinnedApp {
             app_id: "aero7-notepad".into(),
@@ -1417,6 +1427,11 @@ pub fn normalize_app_id(raw: &str) -> String {
         | "aero7-controlpanel"
         | "org.aero7.controlpanel"
         | "org.aero7.control-panel" => "aero7-control-panel".into(),
+        "aero7-cmd"
+        | "aero7_cmd"
+        | "org.aero7.commandprompt"
+        | "org.aero7.cmd"
+        | "commandprompt" => "aero7-cmd".into(),
         "ptyxis" | "org.gnome.ptyxis" | "aero7-terminal" => "ptyxis".into(),
         "aero7-notepad" | "aero7_notepad" | "org.aero7.notepad" | "notepad" => {
             "aero7-notepad".into()
@@ -1441,6 +1456,7 @@ pub fn normalize_app_id(raw: &str) -> String {
                 match last_seg {
                     "explorer" => return "aero7-explorer".into(),
                     "controlpanel" | "control-panel" => return "aero7-control-panel".into(),
+                    "commandprompt" | "cmd" => return "aero7-cmd".into(),
                     "notepad" => return "aero7-notepad".into(),
                     "taskmgr" | "taskmanager" => return "aero7-taskmgr".into(),
                     "calc" | "calculator" => return "aero7-calc".into(),
@@ -1456,6 +1472,7 @@ pub fn app_id_to_bin(app_id: &str) -> &str {
     match app_id {
         "aero7-explorer" => "aero7-explorer",
         "aero7-control-panel" => "aero7-control-panel",
+        "aero7-cmd" => "aero7-cmd",
         "ptyxis" => "ptyxis",
         "aero7-notepad" => "aero7-notepad",
         "potplayer-linux" => "potplayer-linux",
@@ -1469,6 +1486,7 @@ pub fn accent_for_app_id(app_id: &str) -> (f64, f64, f64) {
     match app_id {
         "aero7-explorer" => (0.94, 0.74, 0.22),
         "aero7-control-panel" => (0.18, 0.56, 0.86),
+        "aero7-cmd" => (0.14, 0.18, 0.24),
         "ptyxis" => (0.18, 0.26, 0.36),
         "aero7-notepad" => (0.28, 0.68, 0.90),
         "potplayer-linux" => (0.96, 0.72, 0.16),
@@ -1592,6 +1610,7 @@ mod tests {
             LiveWindowInfo {
                 key: AeroWindowKey::X11(101),
                 app_id: "org.aero7.Explorer".into(),
+                custom_icon_name: None,
                 title: "Documents".into(),
                 active: true,
                 minimized: false,
@@ -1607,6 +1626,7 @@ mod tests {
             LiveWindowInfo {
                 key: AeroWindowKey::X11(102),
                 app_id: "org.aero7.Explorer".into(),
+                custom_icon_name: None,
                 title: "Pictures".into(),
                 active: false,
                 minimized: false,
@@ -1619,6 +1639,7 @@ mod tests {
             LiveWindowInfo {
                 key: AeroWindowKey::X11(201),
                 app_id: "glxgears".into(),
+                custom_icon_name: None,
                 title: "glxgears".into(),
                 active: false,
                 minimized: false,
@@ -1800,6 +1821,10 @@ mod tests {
     fn test_combine_when_full_threshold_and_app_id_normalization() {
         assert_eq!(normalize_app_id("org.aero7.Explorer"), "aero7-explorer");
         assert_eq!(normalize_app_id("org.aero7.ControlPanel"), "aero7-control-panel");
+        assert_eq!(normalize_app_id("org.aero7.CommandPrompt"), "aero7-cmd");
+        assert_eq!(normalize_app_id("aero7-cmd"), "aero7-cmd");
+        assert_eq!(app_id_to_bin("aero7-cmd"), "aero7-cmd");
+        assert!(default_pinned_apps().iter().any(|p| p.app_id == "aero7-cmd" && p.bin_name == "aero7-cmd"));
         assert_eq!(normalize_app_id("org.gnome.Ptyxis"), "ptyxis");
         assert_eq!(normalize_app_id("PotPlayer-Linux"), "potplayer-linux");
         assert_eq!(normalize_app_id(""), "aero7-window");
@@ -1849,6 +1874,7 @@ mod tests {
             .map(|i| LiveWindowInfo {
                 key: AeroWindowKey::X11(100 + i),
                 app_id: "aero7-explorer".into(),
+                custom_icon_name: None,
                 title: format!("Folder {i}"),
                 active: i == 1,
                 minimized: false,
@@ -2003,6 +2029,7 @@ mod tests {
         let wins = vec![LiveWindowInfo {
             key: k1.clone(),
             app_id: "aero7-notepad".into(),
+            custom_icon_name: None,
             title: "Doc.txt".into(),
             active: true,
             minimized: false,
@@ -2035,5 +2062,31 @@ mod tests {
         // Moving off clears immediately
         assert!(sb.step_peek_card_dwell(None, t0 + Duration::from_millis(420)));
         assert!(sb.peek_wireframe_window.is_none());
+    }
+
+    #[test]
+    fn test_custom_icon_name_never_splits_pinned_aero7_cmd_slot() {
+        let sb = SuperbarState::new();
+        let out = Size::from((2560, 1440));
+        let s = AeroSettings::default();
+        let wins = vec![LiveWindowInfo {
+            key: AeroWindowKey::X11(701),
+            app_id: "org.aero7.CommandPrompt".into(),
+            custom_icon_name: Some("utilities-terminal".into()),
+            title: "命令提示符 - d@gallery:~".into(),
+            active: true,
+            minimized: false,
+            progress: TaskbarProgress::default(),
+            demands_attention: false,
+            flash_intensity: 0.0,
+            overlay_badge_count: 0,
+            overlay_icon_name: None,
+        }];
+        let groups = sb.compute_groups(out, &s, &wins, Point::from((0.0, 0.0)));
+        assert_eq!(groups.len(), sb.pinned_apps.len(), "running aero7-cmd must merge into pinned slot");
+        let cmd_grp = groups.iter().find(|g| g.app_id == "aero7-cmd").unwrap();
+        assert!(cmd_grp.is_running());
+        assert!(cmd_grp.active);
+        assert_eq!(cmd_grp.custom_icon_name.as_deref(), Some("utilities-terminal"));
     }
 }

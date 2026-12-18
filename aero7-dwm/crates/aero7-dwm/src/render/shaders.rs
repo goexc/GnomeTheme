@@ -727,37 +727,37 @@ void main() {
     float blurBal = u_glass_balances.x;
     float afterBal = u_glass_balances.y;
     float colorBal = u_glass_balances.z;
-    float reflInt = u_glass_balances.w;
 
-    // Crystal translucent Win7 Superbar (shows blurred wallpaper aurora curves cleanly!)
-    vec3 rgb = blurredBg * (blurBal * 1.02)
-             + (luma * u_tint_rgb) * (afterBal * 0.85)
-             + u_tint_rgb * (colorBal * 1.15)
-             + vec3(0.020, 0.030, 0.045);
+    // Authentic Win7 SP1 `TaskBar2Composited::TaskBar` (IMAGE/845, 1x3) submerged underwater glass:
+    //   1. Energy-normalized 4-parameter DWM glass base (`sumBal -> ~1.017`, exact match to Win7 SP1 2K oracle)
+    //   2. Uniform 58/255 (22.75%) dark-smoked glass body — ZERO diagonal specular streaks,
+    //      ZERO bright upper-half white spotlight sheen!
+    //   3. Crisp 1px desktop-facing outer dark edge (rgba(0,0,0, 153/255 = 0.600)) +
+    //      1px inner translucent white hairline (rgba(255,255,255, 102/255 = 0.400)) composited
+    //      directly over the pre-smoked `dwmGlass` layer.
+    float sumBal = max(0.001, blurBal + afterBal + colorBal);
+    float normGain = min(1.12, 1.017 / sumBal);
+    vec3 dwmGlass = (blurredBg * blurBal
+                   + (luma * u_tint_rgb) * afterBal
+                   + u_tint_rgb * colorBal) * normGain;
+
+    vec3 rgb = dwmGlass * (1.0 - 0.2275);
 
     if (u_maximized > 0.5) {
-        vec3 maxBar = blurredBg * (blurBal * 0.45)
-                    + (luma * u_tint_rgb) * (afterBal * 0.35)
-                    + u_tint_rgb * (colorBal * 1.2 + 0.10)
-                    + vec3(0.012, 0.025, 0.055);
-        rgb = mix(rgb, maxBar, 0.68);
+        // Win7 maximized-window dark smoked Superbar transition (still calm & glare-free)
+        vec3 maxGlass = (blurredBg * (blurBal * 0.34)
+                       + (luma * u_tint_rgb) * (afterBal * 0.28)
+                       + u_tint_rgb * (colorBal * 0.85 + 0.05)) * normGain;
+        rgb = mix(rgb, maxGlass * 0.54, 0.78);
     }
 
-    // Authentic Win7 desktop-facing half glass highlight + outer edge settle + `\` 60-deg diagonal sheen
-    float topSheen = pow(max(0.0001, 1.0 - crossUv), 2.1) * 0.19;
-    float upperBand = smoothstep(0.52, 0.46, crossUv) * 0.05;
-    float lowerSettle = smoothstep(0.50, 1.0, crossUv) * 0.10;
-    float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
-    float streaks = (smoothstep(0.06, 0.16, s) * (1.0 - smoothstep(0.24, 0.36, s)) * 0.11
-                   + smoothstep(0.56, 0.64, s) * (1.0 - smoothstep(0.70, 0.80, s)) * 0.06) * reflInt;
-
-    rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks);
-
-    // Crisp calibrated 1px dark outer + 1px translucent white inner specular rim on desktop-facing edge
-    float outerDark = 1.0 - smoothstep(0.65, 1.25, edgeDist);
-    float innerWhite = smoothstep(0.80, 1.18, edgeDist) * (1.0 - smoothstep(1.85, 2.35, edgeDist));
-    rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.66);
-    rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerDark * 0.86);
+    // Exact 1px outer dark border (px=0.5: 60% black) + 1px inner translucent white rim (px=1.5: 40% white)
+    float outerDark = 1.0 - smoothstep(0.75, 1.05, edgeDist);
+    float innerWhite = smoothstep(0.95, 1.25, edgeDist) * (1.0 - smoothstep(1.75, 2.05, edgeDist));
+    vec3 outerCol = dwmGlass * (1.0 - 0.600);
+    vec3 innerCol = mix(dwmGlass, vec3(1.0), 0.400);
+    rgb = mix(rgb, innerCol, innerWhite);
+    rgb = mix(rgb, outerCol, outerDark);
 
     // Procedural Start Orb ONLY when external Start Orb texture is unavailable
     if (u_draw_proc_orb > 0.5) {
@@ -780,17 +780,15 @@ void main() {
             orbCol = mix(orbCol, vec3(0.90, 0.97, 1.0), rim * 0.74);
             rgb = mix(rgb, orbCol, orbMask);
         }
-    }
-
-    // Far-end Win7 Show Desktop glass strip (15px wide on horizontal edges, 15px tall at bottom on vertical edges)
-    float alongPx = isVert ? px.y : px.x;
-    float alongSpan = isVert ? u_bar_size.y : u_bar_size.x;
-    if (alongPx >= alongSpan - 16.0) {
-        float darkLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 15.5)));
-        float whiteLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 14.5)));
-        rgb += vec3(0.06, 0.09, 0.12);
-        rgb = mix(rgb, vec3(0.04, 0.08, 0.14), darkLine * 0.65);
-        rgb = mix(rgb, vec3(0.92, 0.97, 1.0), whiteLine * 0.56);
+        // Procedural Show Desktop glass strip fallback ONLY when BYOA show-desktop sprite is absent
+        float alongPx = isVert ? px.y : px.x;
+        float alongSpan = isVert ? u_bar_size.y : u_bar_size.x;
+        if (alongPx >= alongSpan - 16.0) {
+            float darkLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 15.5)));
+            float whiteLine = 1.0 - smoothstep(0.0, 0.9, abs(alongPx - (alongSpan - 14.5)));
+            rgb = mix(rgb, rgb * 0.45, darkLine * 0.65);
+            rgb = mix(rgb, vec3(0.92, 0.97, 1.0), whiteLine * 0.36);
+        }
     }
 
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);
@@ -1000,24 +998,26 @@ void main() {
             ? (1.0 - uv.y)
             : ((u_edge < 2.5) ? (1.0 - uv.x) : uv.x));
 
-    vec3 base = mix(vec3(0.10, 0.16, 0.26), u_tint_rgb * 0.58 + vec3(0.06, 0.08, 0.12), clamp(u_glass_balances.z + 0.25, 0.30, 0.92));
+    vec3 base = mix(vec3(0.09, 0.17, 0.27), u_tint_rgb * 0.52 + vec3(0.04, 0.07, 0.11), clamp(u_glass_balances.z + 0.22, 0.28, 0.88));
     if (u_maximized > 0.5) {
-        base = base * 0.55 + vec3(0.02, 0.04, 0.07);
+        base = base * 0.52 + vec3(0.015, 0.03, 0.055);
     }
-    vec3 rgb = base * (1.0 - smoothstep(0.45, 1.0, crossUv) * 0.16)
-             + vec3(0.90, 0.96, 1.0) * (pow(max(0.0001, 1.0 - crossUv), 1.8) * 0.20);
-    float outerDark = 1.0 - smoothstep(0.65, 1.25, edgeDist);
-    float innerWhite = smoothstep(0.80, 1.18, edgeDist) * (1.0 - smoothstep(1.85, 2.35, edgeDist));
-    rgb = mix(rgb, vec3(0.94, 0.985, 1.0), innerWhite * 0.58);
-    rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerDark * 0.86);
+    // Calm submerged smoked taskbar without bright white top spotlight glare
+    vec3 rgb = base * (1.0 - 0.18);
+    float outerDark = 1.0 - smoothstep(0.75, 1.05, edgeDist);
+    float innerWhite = smoothstep(0.95, 1.25, edgeDist) * (1.0 - smoothstep(1.75, 2.05, edgeDist));
+    rgb = mix(rgb, mix(base, vec3(1.0), 0.40), innerWhite);
+    rgb = mix(rgb, base * 0.40, outerDark);
 
-    float alongPx = isVert ? px.y : px.x;
-    float alongSpan = isVert ? size.y : size.x;
-    if (alongPx >= alongSpan - 15.0) {
-        float sep = 1.0 - smoothstep(0.0, 1.4, abs(alongPx - (alongSpan - 15.0)));
-        rgb = mix(rgb + vec3(0.08, 0.12, 0.16), vec3(0.90, 0.96, 1.0), sep * 0.56);
+    if (u_draw_proc_orb > 0.5) {
+        float alongPx = isVert ? px.y : px.x;
+        float alongSpan = isVert ? size.y : size.x;
+        if (alongPx >= alongSpan - 15.0) {
+            float sep = 1.0 - smoothstep(0.0, 1.4, abs(alongPx - (alongSpan - 15.0)));
+            rgb = mix(rgb, vec3(0.90, 0.96, 1.0), sep * 0.36);
+        }
     }
-    float baseAlpha = (u_opaque > 0.5) ? 1.0 : clamp(0.94 + innerWhite * 0.04 + outerDark * 0.04, 0.0, 1.0);
+    float baseAlpha = (u_opaque > 0.5) ? 1.0 : clamp(0.86 + innerWhite * 0.06 + outerDark * 0.08, 0.0, 1.0);
     float outAlpha = baseAlpha * alpha;
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
@@ -1112,7 +1112,8 @@ uniform vec2 u_total_size;
 uniform vec2 u_origin;
 uniform float u_shadow_pad;
 uniform float u_radius;
-uniform float u_is_snap;
+uniform vec4 u_corner_radii;    // (rTL, rTR, rBR, rBL) — supports Win7 Start Menu square bottom seated on Superbar!
+uniform float u_is_snap;        // 0.0 = generic panel, 1.0 = Aero Snap preview, 2.0 = Win7 Start Menu StartPanelPriv
 uniform vec3 u_tint_rgb;
 uniform vec4 u_glass_balances;
 
@@ -1120,9 +1121,11 @@ uniform vec4 u_glass_balances;
 uniform float tint;
 #endif
 
-float sdRoundRect(vec2 p, vec2 b, float r) {
-    vec2 q = abs(p) - b + vec2(r);
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+float sdRoundRect4(vec2 p, vec2 b, vec4 r4) {
+    // r4 = (rTL, rTR, rBR, rBL) in screen-space (+Y downward)
+    float rx = (p.x > 0.0) ? ((p.y > 0.0) ? r4.z : r4.y) : ((p.y > 0.0) ? r4.w : r4.x);
+    vec2 q = abs(p) - b + vec2(rx);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rx;
 }
 
 void main() {
@@ -1130,13 +1133,20 @@ void main() {
     vec2 elemPx = localUv * u_total_size;
     vec2 panelSize = max(u_total_size - vec2(u_shadow_pad * 2.0), vec2(1.0));
     vec2 px = elemPx - vec2(u_shadow_pad);
+    vec2 panelUv = clamp(px / panelSize, vec2(0.0), vec2(1.0));
     vec2 centered = px - panelSize * 0.5;
-    float dist = sdRoundRect(centered, panelSize * 0.5 - vec2(0.5), u_radius);
+    vec4 r4 = (u_corner_radii.x + u_corner_radii.y + u_corner_radii.z + u_corner_radii.w > 0.01)
+        ? u_corner_radii
+        : vec4(u_radius);
+    float dist = sdRoundRect4(centered, panelSize * 0.5 - vec2(0.5), r4);
 
     if (dist > 0.55) {
         if (u_shadow_pad <= 0.5) discard;
-        float sDist = sdRoundRect(centered - vec2(0.0, 3.0), panelSize * 0.5 - vec2(0.5), u_radius + 1.0);
-        float shAlpha = exp(-max(sDist, 0.0) * (2.4 / max(u_shadow_pad, 1.0))) * 0.46 * alpha;
+        // Clip downward drop shadow cleanly where a bottom-docked Start Menu meets the Superbar
+        if (u_is_snap > 1.5 && r4.z < 0.5 && r4.w < 0.5 && px.y > panelSize.y + 0.5) discard;
+        if (u_is_snap > 1.5 && r4.x < 0.5 && r4.y < 0.5 && px.y < -0.5) discard;
+        float sDist = sdRoundRect4(centered - vec2(1.0, 2.0), panelSize * 0.5 - vec2(0.5), r4 + vec4(1.0));
+        float shAlpha = exp(-max(sDist, 0.0) * (2.6 / max(u_shadow_pad, 1.0))) * ((u_is_snap > 1.5) ? 0.36 : 0.46) * alpha;
         if (shAlpha < 0.003) discard;
         gl_FragColor = vec4(vec3(0.008, 0.02, 0.05) * shAlpha, shAlpha);
         return;
@@ -1147,7 +1157,32 @@ void main() {
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
 
     vec3 rgb;
-    if (u_is_snap > 0.5) {
+    if (u_is_snap > 1.5) {
+        // Authentic Win7 SP1 `StartMenuComposited::StartPanelPriv` smoked slate-blue underwater glass:
+        // Energy-normalized 4-param DWM glass + Win7's signature vertical U-shaped smoked-slate belly
+        // (deep calm smoked slate around v=0.47 for razor-crisp white Places text, gently opening at top & bottom)
+        // with ZERO milky top spotlight washout or harsh diagonal streaks!
+        float blurBal = u_glass_balances.x;
+        float afterBal = u_glass_balances.y;
+        float colorBal = u_glass_balances.z;
+        float sumBal = max(0.001, blurBal + afterBal + colorBal);
+        float normGain = min(1.12, 1.017 / sumBal);
+        vec3 dwmGlass = (blurredBg * blurBal
+                       + (luma * u_tint_rgb) * afterBal
+                       + u_tint_rgb * colorBal) * normGain;
+        float dv = (panelUv.y - 0.47) / 0.38;
+        float smoke = clamp(mix(0.11, 0.03, panelUv.y) + 0.565 * exp(-(dv * dv)), 0.04, 0.72);
+        rgb = dwmGlass * (1.0 - smoke) + vec3(0.015, 0.022, 0.028) * smoke;
+
+        // Win7 Start Menu crisp 1px dark navy outer edge + 1px refined translucent white inner bevel
+        float outerDark = smoothstep(-1.35, -0.30, dist) * (1.0 - smoothstep(-0.05, 0.55, dist));
+        float innerWhite = smoothstep(-2.45, -1.50, dist) * (1.0 - smoothstep(-1.10, -0.45, dist));
+        rgb = mix(rgb, vec3(0.92, 0.97, 1.0), innerWhite * 0.54);
+        rgb = mix(rgb, vec3(0.04, 0.13, 0.21), outerDark * 0.84);
+        float outAlpha = shapeAlpha * alpha;
+        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
+        return;
+    } else if (u_is_snap > 0.5) {
         // Crystal translucent Aero Snap / Aero Peek glass sheet
         rgb = mix(blurredBg, vec3(0.68, 0.86, 1.0), 0.28);
     } else {
@@ -1160,13 +1195,13 @@ void main() {
             + vec3(0.028, 0.036, 0.048);
     }
 
-    // Screen-space 60-deg top-left-to-bottom-right (\) glass reflection sheen
+    // Screen-space 60-deg top-left-to-bottom-right (\) glass reflection sheen (generic non-Start panels)
     vec2 screenPx = u_origin + elemPx;
     float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
     float sheen = (smoothstep(0.05, 0.15, s) * (1.0 - smoothstep(0.23, 0.35, s)) * 0.13
                  + smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s)) * 0.07)
                  * u_glass_balances.w;
-    rgb += vec3(0.94, 0.985, 1.0) * (sheen + pow(max(0.0001, 1.0 - localUv.y), 2.3) * 0.12);
+    rgb += vec3(0.94, 0.985, 1.0) * (sheen + pow(max(0.0001, 1.0 - panelUv.y), 2.3) * 0.12);
 
     float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.08, 0.55, dist));
     float innerWhite = smoothstep(-2.55, -1.55, dist) * (1.0 - smoothstep(-1.15, -0.45, dist));
@@ -1324,3 +1359,171 @@ void main() {
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;
+
+/// Pure CPU mirror of `AERO_TASKBAR_TEX_SHADER` (`TaskBar2Composited::TaskBar` IMAGE/845 optics)
+/// used for mathematical verification against the real Windows 7 SP1 2K oracle.
+#[allow(dead_code)]
+pub fn eval_win7_taskbar_glass_rgb(
+    blurred_bg: [f32; 3],
+    tint_rgb: [f32; 3],
+    balances: [f32; 4],
+    edge_dist: f32,
+    maximized: bool,
+) -> [f32; 3] {
+    fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    let luma = 0.299 * blurred_bg[0] + 0.587 * blurred_bg[1] + 0.114 * blurred_bg[2];
+    let (blur_bal, after_bal, color_bal) = (balances[0], balances[1], balances[2]);
+    let sum_bal = (blur_bal + after_bal + color_bal).max(0.001);
+    let norm_gain = (1.017 / sum_bal).min(1.12);
+    let mut dwm_glass = [0.0f32; 3];
+    for c in 0..3 {
+        dwm_glass[c] = (blurred_bg[c] * blur_bal
+            + (luma * tint_rgb[c]) * after_bal
+            + tint_rgb[c] * color_bal)
+            * norm_gain;
+    }
+    let mut rgb = [
+        dwm_glass[0] * (1.0 - 0.2275),
+        dwm_glass[1] * (1.0 - 0.2275),
+        dwm_glass[2] * (1.0 - 0.2275),
+    ];
+    if maximized {
+        for c in 0..3 {
+            let max_g = (blurred_bg[c] * (blur_bal * 0.34)
+                + (luma * tint_rgb[c]) * (after_bal * 0.28)
+                + tint_rgb[c] * (color_bal * 0.85 + 0.05))
+                * norm_gain;
+            rgb[c] = rgb[c] * (1.0 - 0.78) + (max_g * 0.54) * 0.78;
+        }
+    }
+    let outer_dark = 1.0 - smoothstep(0.75, 1.05, edge_dist);
+    let inner_white =
+        smoothstep(0.95, 1.25, edge_dist) * (1.0 - smoothstep(1.75, 2.05, edge_dist));
+    for c in 0..3 {
+        let outer_col = dwm_glass[c] * (1.0 - 0.600);
+        let inner_col = dwm_glass[c] * (1.0 - 0.400) + 0.400;
+        rgb[c] = rgb[c] * (1.0 - inner_white) + inner_col * inner_white;
+        rgb[c] = rgb[c] * (1.0 - outer_dark) + outer_col * outer_dark;
+        rgb[c] = rgb[c].clamp(0.0, 1.0);
+    }
+    rgb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_win7_taskbar_submerged_glass_matches_sp1_oracle_without_specular_glare() {
+        // Real Win7 SP1 Harmony wallpaper sample behind taskbar (x=1200..2000, y=1395..1438):
+        // bg RGB ≈ (24.0, 151.9, 243.1)/255, Sky Glass tint = (116, 184, 252)/255, default t=0.30 balances.
+        let bg = [24.0 / 255.0, 151.9 / 255.0, 243.1 / 255.0];
+        let tint = [116.0 / 255.0, 184.0 / 255.0, 252.0 / 255.0];
+        let bal = [0.440, 0.418, 0.075, 0.50];
+
+        let luma255 = |rgb: [f32; 3]| (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * 255.0;
+
+        // 1. Top 1px outer dark edge (y=0, edge_dist=0.5): real Win7 L=44.5
+        let rim_dark = eval_win7_taskbar_glass_rgb(bg, tint, bal, 0.5, false);
+        assert!(
+            (luma255(rim_dark) - 44.5).abs() <= 2.5,
+            "Outer dark edge mismatch: L={:.1} vs Win7 44.5",
+            luma255(rim_dark)
+        );
+
+        // 2. Second row inner translucent white hairline (y=1, edge_dist=1.5): real Win7 L=168.7
+        let rim_light = eval_win7_taskbar_glass_rgb(bg, tint, bal, 1.5, false);
+        assert!(
+            (luma255(rim_light) - 168.7).abs() <= 3.0,
+            "Inner white hairline mismatch: L={:.1} vs Win7 168.7",
+            luma255(rim_light)
+        );
+
+        // 3. Submerged underwater body (y=5..48): real Win7 L=82.5..85.8 with ZERO top glare gradient!
+        let top_body = eval_win7_taskbar_glass_rgb(bg, tint, bal, 5.5, false);
+        let mid_body = eval_win7_taskbar_glass_rgb(bg, tint, bal, 25.5, false);
+        let bot_body = eval_win7_taskbar_glass_rgb(bg, tint, bal, 48.5, false);
+        assert!(
+            (luma255(top_body) - 85.8).abs() <= 3.0,
+            "Top body too bright/glary: L={:.1} vs Win7 85.8",
+            luma255(top_body)
+        );
+        // Zero vertical spotlight glare over uniform background!
+        assert!((luma255(top_body) - luma255(mid_body)).abs() < 1e-4);
+        assert!((luma255(mid_body) - luma255(bot_body)).abs() < 1e-4);
+
+        // 4. Maximized dark-smoked shift stays darker & calm
+        let max_body = eval_win7_taskbar_glass_rgb(bg, tint, bal, 25.5, true);
+        assert!(
+            luma255(max_body) < luma255(mid_body) - 20.0,
+            "Maximized taskbar should smoke darker: max={:.1} normal={:.1}",
+            luma255(max_body),
+            luma255(mid_body)
+        );
+
+        // 5. Shader source must NOT declare repeating diagonal glare streaks or milky topSheen
+        assert!(!AERO_TASKBAR_TEX_SHADER.contains("float topSheen"));
+        assert!(!AERO_TASKBAR_TEX_SHADER.contains("float streaks"));
+    }
+
+    #[test]
+    fn test_win7_startmenu_glass_matches_sp1_smoked_slate_oracle() {
+        // Real Win7 SP1 2K Start Menu right-column glass optical oracle over Harmony wallpaper:
+        // top v=0.03 L~139, mid belly v=0.47 L~75 (deep calm smoked slate so white text pops!),
+        // bottom v=0.91 L~145 (translucent bottom glow behind Shutdown split button).
+        let tint = [0.455f32, 0.722, 0.988];
+        let bal = [0.58f32, 0.28, 0.14, 0.34];
+        let lum = |c: [f32; 3]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * 255.0;
+
+        let top_bg = [120.8 / 255.0, 227.0 / 255.0, 246.0 / 255.0];
+        let mid_bg = [173.0 / 255.0, 239.0 / 255.0, 249.5 / 255.0];
+        let bot_bg = [119.2 / 255.0, 220.9 / 255.0, 241.9 / 255.0];
+
+        let top_l = lum(eval_win7_startmenu_glass_rgb(top_bg, tint, bal, 0.03));
+        let mid_l = lum(eval_win7_startmenu_glass_rgb(mid_bg, tint, bal, 0.47));
+        let bot_l = lum(eval_win7_startmenu_glass_rgb(bot_bg, tint, bal, 0.91));
+
+        assert!((top_l - 139.0).abs() < 8.0, "Start Menu top L={top_l:.1} drifted from Win7 139.0");
+        assert!((mid_l - 75.0).abs() < 6.0, "Start Menu mid belly L={mid_l:.1} drifted from Win7 75.0");
+        assert!((bot_l - 145.0).abs() < 8.0, "Start Menu bottom L={bot_l:.1} drifted from Win7 145.0");
+        assert!(
+            mid_l + 40.0 < top_l && mid_l + 40.0 < bot_l,
+            "Start Menu must preserve Win7 U-shaped smoked-slate belly"
+        );
+        assert!(AERO_GLASS_PANEL_TEX_SHADER.contains("sdRoundRect4"));
+    }
+}
+
+/// Pure CPU mirror of `AERO_GLASS_PANEL_TEX_SHADER` Start Menu (`u_is_snap > 1.5`) smoked slate-blue glass.
+#[allow(dead_code)]
+pub fn eval_win7_startmenu_glass_rgb(
+    blurred_bg: [f32; 3],
+    tint_rgb: [f32; 3],
+    balances: [f32; 4],
+    panel_v: f32,
+) -> [f32; 3] {
+    let luma = 0.299 * blurred_bg[0] + 0.587 * blurred_bg[1] + 0.114 * blurred_bg[2];
+    let (blur_bal, after_bal, color_bal) = (balances[0], balances[1], balances[2]);
+    let sum_bal = (blur_bal + after_bal + color_bal).max(0.001);
+    let norm_gain = (1.017 / sum_bal).min(1.12);
+    let mut dwm_glass = [0.0f32; 3];
+    for c in 0..3 {
+        dwm_glass[c] = (blurred_bg[c] * blur_bal
+            + (luma * tint_rgb[c]) * after_bal
+            + tint_rgb[c] * color_bal)
+            * norm_gain;
+    }
+    let v = panel_v.clamp(0.0, 1.0);
+    let dv = (v - 0.47) / 0.38;
+    let base_mix = 0.11 * (1.0 - v) + 0.03 * v;
+    let smoke = (base_mix + 0.565 * (-dv * dv).exp()).clamp(0.04, 0.72);
+    let ambient = [0.015f32, 0.022, 0.028];
+    [
+        (dwm_glass[0] * (1.0 - smoke) + ambient[0] * smoke).clamp(0.0, 1.0),
+        (dwm_glass[1] * (1.0 - smoke) + ambient[1] * smoke).clamp(0.0, 1.0),
+        (dwm_glass[2] * (1.0 - smoke) + ambient[2] * smoke).clamp(0.0, 1.0),
+    ]
+}

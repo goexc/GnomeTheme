@@ -30,7 +30,7 @@ use crate::{
     render::{
         AeroRenderElements, AeroShaders,
         blur::{AeroBlurPipeline, PreparedGlassBlurs, compute_thumbnail_uv_crop},
-        push_blurred_glass_panel,
+        push_blurred_glass_panel, push_blurred_glass_panel_ex,
         skin::AeroSkinCache,
         thumbnail::{
             LIVE_THUMB_CTX_ALTTAB, LIVE_THUMB_CTX_PEEK, LiveThumbnailIdCache, ThumbnailContext,
@@ -40,8 +40,8 @@ use crate::{
     shell::{
         flyouts::{FlyoutRenderer, toast_rect},
         start_menu::{
-            START_MENU_AVATAR_PROTRUDE_PX, StartMenuHit, StartMenuRenderer, hit_test_start_menu,
-            shutdown_popup_rect, start_menu_rect,
+            POWER_POPUP_SHADOW_PAD, START_MENU_AVATAR_PROTRUDE_PX, StartMenuHit, StartMenuRenderer,
+            hit_test_start_menu, shutdown_popup_rect, start_menu_rect,
         },
         superbar::ShellUiCache,
         switchers::{AltTabEntry, SwitcherRenderer},
@@ -436,7 +436,11 @@ pub fn push_beta_shell_overlays(
                 _ => kbd_pwr,
             };
             if let Some(pbuf) = caches.start_menu.render_power_popup(hov_pwr, lang) {
-                push_mem_buf(elements, renderer, pbuf, sp_rect.loc, scale);
+                let popup_loc = Point::from((
+                    sp_rect.loc.x - POWER_POPUP_SHADOW_PAD,
+                    sp_rect.loc.y - POWER_POPUP_SHADOW_PAD,
+                ));
+                push_mem_buf(elements, renderer, pbuf, popup_loc, scale);
             }
         }
         let (hov_row, hov_place) = match hit {
@@ -448,7 +452,34 @@ pub fn push_beta_shell_overlays(
             let overlay_loc = Point::from((mrect.loc.x, mrect.loc.y - START_MENU_AVATAR_PROTRUDE_PX));
             push_mem_buf(elements, renderer, mbuf, overlay_loc, scale);
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 16, 8.0, glass_chroma, glass_balances, scale);
+        // Authentic Win7 Start Menu outer frame: top corners 9px rounded, taskbar-docked edge 0px square,
+        // calibrated `StartMenuComposited::StartPanelPriv` smoked slate-blue glass!
+        let sm_radii = match edge {
+            crate::shell::settings::TaskbarEdge::Bottom => [9.0f32, 9.0, 0.0, 0.0],
+            crate::shell::settings::TaskbarEdge::Top => [0.0f32, 0.0, 9.0, 9.0],
+            crate::shell::settings::TaskbarEdge::Left => [0.0f32, 9.0, 9.0, 0.0],
+            crate::shell::settings::TaskbarEdge::Right => [9.0f32, 0.0, 0.0, 9.0],
+        };
+        if let Some(blurs) = prepared_blurs {
+            push_blurred_glass_panel_ex(
+                elements,
+                renderer,
+                shaders,
+                &blurs.taskbar_blur,
+                blurs.blur_tex_size,
+                out_size,
+                mrect,
+                14,
+                sm_radii,
+                2.0,
+                1.0,
+                glass_chroma,
+                glass_balances,
+                scale,
+            );
+        } else {
+            push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 14, 9.0, glass_chroma, glass_balances, scale);
+        }
     }
 
     // 9. Multi-Window Aero Peek Hover Thumbnail Bar (True Zero-Copy 75Hz Live `CThumbnailVisual` + MPRIS controls)

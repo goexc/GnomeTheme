@@ -673,7 +673,23 @@ impl XwmHandler for Aero7DwmState {
         let key = AeroWindowKey::X11(xid);
         if let Some(drag) = &self.active_drag {
             if Self::window_key(&drag.window).as_ref() == Some(&key) {
+                let kbd = drag.keyboard_driven;
                 self.active_drag = None;
+                self.snap_preview = None;
+                self.compositor_cursor_override = None;
+                if kbd {
+                    self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
+                }
+            }
+        }
+        if let Some(res) = &self.active_resize {
+            if Self::window_key(&res.window).as_ref() == Some(&key) {
+                let kbd = res.keyboard_driven;
+                self.active_resize = None;
+                self.compositor_cursor_override = None;
+                if kbd {
+                    self.unset_interactive_pointer_grab_if_active(SERIAL_COUNTER.next_serial(), 0);
+                }
             }
         }
         let win = self
@@ -908,6 +924,10 @@ impl XwmHandler for Aero7DwmState {
                 orig_snap,
                 false,
             ));
+            self.capture_pointer_for_interactive_op(
+                crate::input::BTN_LEFT,
+                SERIAL_COUNTER.next_serial(),
+            );
             self.mark_dirty();
         }
     }

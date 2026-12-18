@@ -154,6 +154,8 @@ pub fn canonical_icon_aliases(query: &str) -> Vec<String> {
         &["system-run", "aero7-run"]
     } else if base.contains("shutdown") {
         &["system-shutdown", "aero7-shutdown"]
+    } else if base.contains("aero7-cmd") || base.contains("aero7_cmd") || base.contains("commandprompt") {
+        &["utilities-terminal", "aero7-cmd", "terminal"]
     } else if base.contains("ptyxis") || base.contains("terminal") || base.contains("konsole") || base.contains("alacritty") {
         &["utilities-terminal", "org.gnome.Ptyxis", "terminal"]
     } else if base.contains("potplayer") {
@@ -402,6 +404,10 @@ mod tests {
         assert!(tm.iter().any(|s| s == "utilities-system-monitor"));
         let term = canonical_icon_aliases("org.gnome.Ptyxis");
         assert!(term.iter().any(|s| s == "utilities-terminal"));
+        let cmd_app = canonical_icon_aliases("org.aero7.CommandPrompt");
+        assert!(cmd_app.iter().any(|s| s == "utilities-terminal"));
+        let cmd_bin = canonical_icon_aliases("aero7-cmd");
+        assert!(cmd_bin.iter().any(|s| s == "utilities-terminal"));
     }
 
     #[test]

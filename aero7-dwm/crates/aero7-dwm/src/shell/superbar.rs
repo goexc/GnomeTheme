@@ -18,7 +18,7 @@ use crate::shell::{
     cairo_util::{
         cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_nine_slice,
         draw_nine_slice_subrect, draw_pango_aligned, draw_pango_text, path_rounded_rect,
-        render_to_memory_buffer,
+        render_to_memory_buffer, stroke_linear_gradient,
     },
     desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DesktopContextMenu, DesktopIconSize},
     i18n::{Lang, t},
@@ -303,7 +303,11 @@ impl ShellUiCache {
                 // Resolve real Aero7-Glass / BYOA icon once (cached in LRU) & sample live dominant RGB
                 let icon_sz_i = if small { 20 } else { 32 };
                 let icon_sz = icon_sz_i as f64;
-                let cached_icon = load_theme_icon(&g.app_id, icon_sz_i)
+                let cached_icon = g
+                    .custom_icon_name
+                    .as_deref()
+                    .and_then(|ic| load_theme_icon(ic, icon_sz_i))
+                    .or_else(|| load_theme_icon(&g.app_id, icon_sz_i))
                     .or_else(|| load_theme_icon(&g.label, icon_sz_i));
                 let eff_accent = cached_icon
                     .as_ref()
@@ -485,8 +489,12 @@ impl ShellUiCache {
                         }
                     }
                 } else {
-                    // M17.3 + TB2-05/06/07: Pinned Unrunning Tile — cursor-following dominant-color Hot-Track + subtle vertical etched side lines (zero 4-sided box!)
-                    if ha > 0.01 {
+                    // Authentic Win7 Superbar Pinned Unrunning Tile:
+                    // ZERO left/right borders when unhovered (pure floating icon on taskbar glass).
+                    // Cursor-following dominant-color Hot-Track glow + soft tapered vertical side borders
+                    // fade in smoothly ONLY on hover (`ha > 0.01`, starting cleanly at 0.0)!
+                    let side_alpha = pinned_tile_side_border_alpha(ha as f32) as f64;
+                    if side_alpha > 0.0 {
                         let hx = (pointer.x - bar_x as f64).clamp(bx + 8.0, bx + bw - 8.0);
                         let hy = by + bh * 0.76;
                         (f.save)(cr);
@@ -496,21 +504,18 @@ impl ShellUiCache {
                             draw_circle(f, cr, hx, hy, rad, (eff_accent.0, eff_accent.1, eff_accent.2, strength * ha));
                         }
                         (f.restore)(cr);
-                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.14 + ha * 0.38);
-                        (f.set_lw)(cr, 1.5);
-                        (f.move_to)(cr, bx + 0.8, by + 4.0);
-                        (f.line_to)(cr, bx + 0.8, by + bh - 4.0);
-                        (f.move_to)(cr, bx + bw - 0.8, by + 4.0);
-                        (f.line_to)(cr, bx + bw - 0.8, by + bh - 4.0);
-                        (f.stroke)(cr);
-                    } else {
-                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.14);
-                        (f.set_lw)(cr, 1.0);
-                        (f.move_to)(cr, bx + 0.5, by + 5.0);
-                        (f.line_to)(cr, bx + 0.5, by + bh - 5.0);
-                        (f.move_to)(cr, bx + bw - 0.5, by + 5.0);
-                        (f.line_to)(cr, bx + bw - 0.5, by + bh - 5.0);
-                        (f.stroke)(cr);
+                        let edge_stops = [
+                            (0.00, 0.94, 0.98, 1.0, 0.0),
+                            (0.18, 0.94, 0.98, 1.0, side_alpha),
+                            (0.82, 0.94, 0.98, 1.0, side_alpha),
+                            (1.00, 0.94, 0.98, 1.0, 0.0),
+                        ];
+                        (f.new_path)(cr);
+                        (f.move_to)(cr, bx + 0.5, by + 2.0);
+                        (f.line_to)(cr, bx + 0.5, by + bh - 2.0);
+                        (f.move_to)(cr, bx + bw - 0.5, by + 2.0);
+                        (f.line_to)(cr, bx + bw - 0.5, by + bh - 2.0);
+                        stroke_linear_gradient(f, cr, 0.0, by + 2.0, 0.0, by + bh - 2.0, 1.0, &edge_stops, false);
                     }
                 }
 
@@ -1138,9 +1143,28 @@ impl ShellUiCache {
     }
 }
 
+/// Authentic Win7 Superbar hover-only side-border opacity for unrunning pinned shortcuts:
+/// strictly `0.0` at rest (`hover_alpha <= 0.01`), scaling smoothly to `0.50` at full hover.
+#[inline]
+pub fn pinned_tile_side_border_alpha(hover_alpha: f32) -> f32 {
+    let h = hover_alpha.clamp(0.0, 1.0);
+    if h <= 0.01 { 0.0 } else { h * 0.50 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pinned_unrunning_tile_hides_side_borders_until_hovered() {
+        assert_eq!(pinned_tile_side_border_alpha(0.0), 0.0);
+        assert_eq!(pinned_tile_side_border_alpha(0.005), 0.0);
+        assert_eq!(pinned_tile_side_border_alpha(-0.2), 0.0);
+        let mid = pinned_tile_side_border_alpha(0.5);
+        let full = pinned_tile_side_border_alpha(1.0);
+        assert!(mid > 0.20 && mid < 0.30, "mid hover alpha={mid}");
+        assert!((full - 0.50).abs() < 1e-5, "full hover alpha={full}");
+    }
 
     #[test]
     fn test_clock_format_and_calendar_parts_valid() {

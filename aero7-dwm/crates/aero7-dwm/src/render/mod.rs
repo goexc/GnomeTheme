@@ -222,6 +222,7 @@ impl AeroShaders {
                 UniformName::new("u_origin", UniformType::_2f),
                 UniformName::new("u_shadow_pad", UniformType::_1f),
                 UniformName::new("u_radius", UniformType::_1f),
+                UniformName::new("u_corner_radii", UniformType::_4f),
                 UniformName::new("u_is_snap", UniformType::_1f),
                 UniformName::new("u_tint_rgb", UniformType::_3f),
                 UniformName::new("u_glass_balances", UniformType::_4f),
@@ -280,6 +281,41 @@ pub(crate) fn push_blurred_glass_panel(
     glass_balances: [f32; 4],
     scale: f64,
 ) {
+    push_blurred_glass_panel_ex(
+        elements,
+        renderer,
+        shaders,
+        blur_tex,
+        blur_tex_size,
+        out_size,
+        panel_rect,
+        shadow_pad,
+        [radius; 4],
+        if is_snap { 1.0 } else { 0.0 },
+        alpha,
+        glass_chroma,
+        glass_balances,
+        scale,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_blurred_glass_panel_ex(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    blur_tex: &GlesTexture,
+    blur_tex_size: Size<i32, smithay::utils::Buffer>,
+    out_size: Size<i32, smithay::utils::Logical>,
+    panel_rect: Rectangle<i32, smithay::utils::Logical>,
+    shadow_pad: i32,
+    corner_radii: [f32; 4],
+    panel_mode: f32,
+    alpha: f32,
+    glass_chroma: [f32; 3],
+    glass_balances: [f32; 4],
+    scale: f64,
+) {
     let elem_rect = Rectangle::new(
         Point::from((panel_rect.loc.x - shadow_pad, panel_rect.loc.y - shadow_pad)),
         Size::from((
@@ -311,6 +347,7 @@ pub(crate) fn push_blurred_glass_panel(
         Some(elem_rect.size),
         Kind::Unspecified,
     );
+    let max_r = corner_radii.iter().copied().fold(0.0f32, f32::max);
     elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
         tex_el,
         shaders.aero_glass_panel.clone(),
@@ -323,8 +360,9 @@ pub(crate) fn push_blurred_glass_panel(
             ),
             Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
             Uniform::new("u_shadow_pad", shadow_pad as f32),
-            Uniform::new("u_radius", radius),
-            Uniform::new("u_is_snap", if is_snap { 1.0f32 } else { 0.0f32 }),
+            Uniform::new("u_radius", max_r),
+            Uniform::new("u_corner_radii", corner_radii),
+            Uniform::new("u_is_snap", panel_mode),
             Uniform::new("u_tint_rgb", glass_chroma),
             Uniform::new("u_glass_balances", glass_balances),
         ],

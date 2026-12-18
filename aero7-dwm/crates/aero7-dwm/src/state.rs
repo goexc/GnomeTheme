@@ -1290,9 +1290,8 @@ impl Aero7DwmState {
                 let minimized = self.is_window_minimized(w);
                 Some(LiveWindowInfo {
                     active: focused.as_ref() == Some(&k) && !minimized,
-                    app_id: meta
-                        .and_then(|m| m.custom_icon_name.clone())
-                        .unwrap_or_else(|| self.window_app_id(w)),
+                    app_id: self.window_app_id(w),
+                    custom_icon_name: meta.and_then(|m| m.custom_icon_name.clone()),
                     title: self.window_title(w),
                     minimized,
                     progress: meta.map(|m| m.taskbar_progress).unwrap_or_default(),

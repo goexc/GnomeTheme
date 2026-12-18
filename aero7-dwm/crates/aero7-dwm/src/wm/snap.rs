@@ -20,7 +20,25 @@ impl Aero7DwmState {
     /// M-99-4 DWM2-20/22: Begin an interactive window drag capturing pre-drag geometry & state,
     /// horizontal cursor grab ratio (`cursor_ratio_x`), and live Aero Shake detector.
     pub fn begin_window_drag(&mut self, window: smithay::desktop::Window) {
+        self.begin_window_drag_with_pointer_grab(
+            window,
+            crate::input::BTN_LEFT,
+            SERIAL_COUNTER.next_serial(),
+        );
+    }
+
+    /// Begin a pointer-driven interactive window drag and replace any active client `ClickGrab`
+    /// with `CompositorInteractiveGrab` (`Focus::Clear`) so the client releases its button state cleanly.
+    pub fn begin_window_drag_with_pointer_grab(
+        &mut self,
+        window: smithay::desktop::Window,
+        button: u32,
+        serial: Serial,
+    ) {
         self.begin_window_drag_ex(window, false);
+        if self.active_drag.is_some() {
+            self.capture_pointer_for_interactive_op(button, serial);
+        }
     }
 
     pub fn begin_window_drag_ex(&mut self, window: smithay::desktop::Window, keyboard_driven: bool) {
