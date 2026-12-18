@@ -20,7 +20,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet(
         "status", "deploy", "sync", "logs", "gsettings", "smoke", "verify", "rollback",
-        "capture", "ui", "visual-loop",
+        "capture", "ui", "visual-loop", "optical-audit",
         "win7-uxtheme", "win7-inspect", "win7-scene", "win7-motion", "win7-calibrate", "alma-motion"
     )]
     [string]$Action,
@@ -367,7 +367,9 @@ function Invoke-IncrementalSync {
             $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-taskmgr' && cp -r /tmp/aero7-sync/taskmgr '$homeDir/.local/share/aero7-taskmgr' && chmod +x '$homeDir/.local/share/aero7-taskmgr/aero7_taskmgr.py' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-taskmgr'"
         }
         if ($targets -contains "apps") {
-            $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-apps' && cp -r /tmp/aero7-sync/apps '$homeDir/.local/share/aero7-apps' && chmod +x '$homeDir/.local/share/aero7-apps'/*/*.py && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-apps'"
+            $wrapperContent = "#!/usr/bin/env bash`nexport PYTHONPATH=`"$homeDir/.local/share/aero7-apps/common`${PYTHONPATH:+:`${PYTHONPATH}}`"`nexec python3 `"$homeDir/.local/share/aero7-apps/cmd/aero7_cmd.py`" `"`$@`"`n"
+            $wrapperB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($wrapperContent))
+            $steps += "mkdir -p '$homeDir/.local/share' '$homeDir/.local/bin' '$homeDir/.local/share/applications' && rm -rf '$homeDir/.local/share/aero7-apps' && cp -r /tmp/aero7-sync/apps '$homeDir/.local/share/aero7-apps' && chmod +x '$homeDir/.local/share/aero7-apps'/*/*.py && echo '$wrapperB64' | base64 -d > '$homeDir/.local/bin/aero7-cmd' && chmod +x '$homeDir/.local/bin/aero7-cmd' && if [ -f '$homeDir/.local/share/aero7-apps/cmd/org.aero7.CommandPrompt.desktop.tmpl' ]; then sed 's|{{BIN_PATH}}|$homeDir/.local/bin/aero7-cmd|g' '$homeDir/.local/share/aero7-apps/cmd/org.aero7.CommandPrompt.desktop.tmpl' > '$homeDir/.local/share/applications/org.aero7.CommandPrompt.desktop'; rm -f '$homeDir/.local/share/aero7-apps/cmd/org.aero7.CommandPrompt.desktop.tmpl'; fi && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-apps' '$homeDir/.local/bin/aero7-cmd' '$homeDir/.local/share/applications/org.aero7.CommandPrompt.desktop'"
         }
         $steps += "echo '[Aero7-Glass] Incremental sync done: $($targets -join ', ')'"
         Invoke-RemoteSsh -Cfg $Cfg -RemoteCmd ($steps -join " && ")
@@ -1423,6 +1425,7 @@ optional_css = [
     home / ".local" / "share" / "aero7-apps" / "snipping" / "snipping.css",
     home / ".local" / "share" / "aero7-apps" / "gadgets" / "gadgets.css",
     home / ".local" / "share" / "aero7-apps" / "shutdown" / "shutdown.css",
+    home / ".local" / "share" / "aero7-apps" / "cmd" / "cmd.css",
 ]
 css_targets = [str(p) for p in required_css] + [str(p) for p in optional_css if p.is_file()]
 css_checker = (
@@ -1494,6 +1497,7 @@ app_modules = [
     ("snipping", home / ".local/share/aero7-apps/snipping", "aero7_snipping"),
     ("gadgets", home / ".local/share/aero7-apps/gadgets", "aero7_gadgets"),
     ("shutdown", home / ".local/share/aero7-apps/shutdown", "aero7_shutdown"),
+    ("cmd", home / ".local/share/aero7-apps/cmd", "aero7_cmd"),
 ]
 apps_root = str(home / ".local/share/aero7-apps")
 common_root = str(home / ".local/share/aero7-apps/common")
@@ -1835,6 +1839,53 @@ sys.exit(0 if fails == 0 else 1)
             Write-Host "[Win7-Oracle] DWM glass optical calibration complete -> $destDir"
         } finally {
             if (Test-Path -LiteralPath $localTar) { Remove-Item -Force -LiteralPath $localTar -ErrorAction SilentlyContinue }
+        }
+    }
+
+    "optical-audit" {
+        $auditDir = if ($OutPath) {
+            if ([System.IO.Path]::IsPathRooted($OutPath)) { $OutPath } else { Join-Path $RepoRoot $OutPath }
+        } else {
+            Join-Path $RepoRoot "build\captures\audit_5scenes"
+        }
+        $verifier = Join-Path $PSScriptRoot "verify_5scenes_optical.py"
+        if (-not (Test-Path -LiteralPath $verifier)) {
+            throw "Missing 5-scene optical guardrail script: $verifier"
+        }
+        $pick = {
+            param([string[]]$names)
+            foreach ($n in $names) {
+                $p = Join-Path $auditDir $n
+                if (Test-Path -LiteralPath $p) { return $p }
+            }
+            return $null
+        }
+        $pDesk = & $pick @("b2_01_desktop.png", "alma_01_desktop.png", "desktop.png")
+        $pStart = & $pick @("b2_02_startmenu.png", "alma_02_startmenu.png", "startmenu.png")
+        $pWin = & $pick @("b2_03_both_windows.png", "b2_03_explorer_cp.png", "alma_03_explorer_cp.png", "windows.png")
+        $pLock = & $pick @("b2_04_lockscreen.png", "alma_04_lockscreen.png", "lockscreen.png")
+        $pGdm = & $pick @("b2_05_gdm.png", "alma_05_gdm.png", "gdm.png")
+        if (-not ($pDesk -and $pStart -and $pWin -and $pLock -and $pGdm)) {
+            throw "Missing one or more 5-scene PNGs in '$auditDir' (expected desktop/startmenu/windows/lockscreen/gdm)."
+        }
+        $pyArgs = @(
+            $verifier,
+            "--desktop", $pDesk,
+            "--startmenu", $pStart,
+            "--windows", $pWin,
+            "--lockscreen", $pLock,
+            "--gdm", $pGdm,
+            "--scorecard",
+            "--session", "gnome49",
+            "--json-out", (Join-Path $auditDir "optical_audit_report.json")
+        )
+        $w7Desk = & $pick @("win7_01_desktop.png")
+        $w7Start = & $pick @("win7_02_startmenu.png")
+        if ($w7Desk) { $pyArgs += @("--win7-desktop", $w7Desk) }
+        if ($w7Start) { $pyArgs += @("--win7-startmenu", $w7Start) }
+        & python @pyArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "5-scene optical audit FAILED (exit=$LASTEXITCODE). Inspect '$auditDir\optical_audit_report.json'."
         }
     }
 

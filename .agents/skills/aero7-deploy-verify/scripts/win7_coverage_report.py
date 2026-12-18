@@ -75,6 +75,10 @@ def validate_matrix(data: dict[str, Any]) -> list[str]:
         score = float(it.get("score", -1.0))
         if not (0.0 <= score <= 1.0):
             errors.append(f"{iid}: score must be in [0.0, 1.0], got {score}")
+        if "reality_score" in it and it["reality_score"] is not None:
+            r_score = float(it["reality_score"])
+            if not (0.0 <= r_score <= 1.0):
+                errors.append(f"{iid}: reality_score must be in [0.0, 1.0], got {r_score}")
         if status == "implemented" and score < 0.9:
             errors.append(f"{iid}: implemented item has low score {score}")
         if status in ("missing", "out_of_scope") and score != 0.0:
@@ -212,6 +216,25 @@ def compute_summary(data: dict[str, Any]) -> dict[str, Any]:
     in_scope_all = [x for x in items if x["status"] != "out_of_scope"]
     oos_all = [x for x in items if x["status"] == "out_of_scope"]
 
+    # Dual-dimension accounting (docs/EVALUATION_STANDARD.md):
+    # Traditional matrix `score` tracks Mechanism (M); optional `reality_score` tracks real-device verification (R).
+    reality_verified_items = [x for x in in_scope_all if x.get("reality_score") is not None]
+    if reality_verified_items:
+        r_total_pct = 0.0
+        for d in domains:
+            did = d["id"]
+            d_w = float(d["weight_pct"])
+            in_sc = [x for x in by_domain[did] if x["status"] != "out_of_scope"]
+            eff_w = sum(float(x["weight"]) for x in in_sc)
+            if eff_w > 0:
+                r_earned = sum(float(x["weight"]) * float(x.get("reality_score") or 0.0) for x in in_sc)
+                r_total_pct += d_w * (r_earned / eff_w)
+        reality_cov_pct: float | None = round(r_total_pct, 2)
+        effective_dual_pct: float | None = round(min(effective_total_pct, r_total_pct), 2)
+    else:
+        reality_cov_pct = None
+        effective_dual_pct = None
+
     return {
         "baseline_version": data["baseline_version"],
         "target_coverage_pct": float(data["target_coverage_pct"]),
@@ -225,6 +248,18 @@ def compute_summary(data: dict[str, Any]) -> dict[str, Any]:
         "effective_coverage_pct": round(effective_total_pct, 2),
         "inclusive_coverage_pct": round(inclusive_total_pct, 2),
         "gap_to_target_pct": round(max(0.0, float(data["target_coverage_pct"]) - effective_total_pct), 2),
+        "dual_dimension": {
+            "standard": "docs/EVALUATION_STANDARD.md",
+            "mechanism_coverage_pct": round(effective_total_pct, 2),
+            "reality_verified_items": len(reality_verified_items),
+            "reality_coverage_pct": reality_cov_pct,
+            "effective_dual_pct": effective_dual_pct,
+            "warning": (
+                None
+                if len(reality_verified_items) == len(in_scope_all)
+                else "Matrix `score` measures Mechanism (M) only; pair with bare-metal optical-audit Reality (R) per session."
+            ),
+        },
         "domains": domain_stats,
         "milestones": projections,
         "top_gaps": item_lift_rows[:15],
@@ -246,6 +281,17 @@ def print_text_report(summary: dict[str, Any]) -> None:
         f"Status breakdown           : implemented={c['implemented']}, "
         f"partial={c['partial']}, missing={c['missing']}, out_of_scope={c['out_of_scope']}"
     )
+    dd = summary.get("dual_dimension") or {}
+    if dd:
+        r_str = (
+            f"{dd['reality_coverage_pct']:.2f}% (Effective min(M,R)={dd['effective_dual_pct']:.2f}%)"
+            if dd.get("reality_coverage_pct") is not None
+            else "UNVERIFIED in matrix -> pair with bare-metal optical-audit"
+        )
+        print(
+            f"Dual-Dimension (M x R)     : Mechanism M={dd.get('mechanism_coverage_pct', summary['effective_coverage_pct']):.2f}% "
+            f"| Reality R={r_str}"
+        )
     print("\n--- Domain Breakdown ---")
     for d in summary["domains"]:
         dc = d["counts"]

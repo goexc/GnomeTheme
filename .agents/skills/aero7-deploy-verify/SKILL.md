@@ -50,6 +50,8 @@ Encapsulates Windows PowerShell 5.1 -> Git OpenSSH (`SSH_ASKPASS_REQUIRE=force`)
    python .agents/skills/aero7-deploy-verify/scripts/visual_diff.py filmstrip-compare --win7-manifest build/oracle/win7_motion_start-menu/motion_manifest.json --alma-manifest build/oracle/alma_motion_start-menu/motion_manifest.json --out build/oracle/dual_start-menu
    # Validate & score the Win7 Aero Glass 90% coverage matrix
    python .agents/skills/aero7-deploy-verify/scripts/win7_coverage_report.py --strict
+   # Run 5-scene GNOME 49 optical regression guardrail (Desktop, Start Menu, Windows, Lock Screen, GDM vs Win7 2K)
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action optical-audit -OutPath build/captures/audit_5scenes
    ```
 5. **Consult remote quirks & rollback procedures when needed**:
    - Wayland reload semantics, DBus session rules, VMware capture config, GDM rollback, troubleshooting: [remote-ops.md](./references/remote-ops.md)
@@ -60,3 +62,4 @@ Encapsulates Windows PowerShell 5.1 -> Git OpenSSH (`SSH_ASKPASS_REQUIRE=force`)
 - **PowerShell 5.1 Syntax**: Never use `&&` or `||` in local commands; use `;` and check `$LASTEXITCODE`.
 - **DBus User Execution**: Always run remote user-session `gsettings`/`gnome-extensions` via `runuser -u <user> -- env XDG_RUNTIME_DIR=/run/user/<uid> DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus ...` (avoid `su -` triggering login scripts).
 - **Safe Rollback**: Use `-Action rollback` (add `-RestoreGdm` if GDM was patched) — never delete `.aero7-backup` files manually.
+- **Dual-Dimension Evaluation & 5-Scene Optical Gate (`docs/EVALUATION_STANDARD.md`)**: Every GNOME 49 or `aero7-dwm` delivery must report independent `(M, R, Effective = min(M, R), Veto, Grade)` scorecards (never average `M` & `R`, never substitute `aero7-dwm` captures for GNOME 49, and zero P0 Vetoes `V1–V6`). Any edit to `src/extension/`, `src/logon/`, `src/themes/`, or GTK4 window chrome MUST pass live 5-scene 2K capture + `-Action optical-audit`.

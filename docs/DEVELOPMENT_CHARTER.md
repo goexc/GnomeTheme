@@ -2,7 +2,7 @@
 
 > **生效日期**：2026-12-12（最近修订：2026-12-17，正式批准 **[ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)（L17–L18：放弃原 L3 强制程序化 UI 净室红线，全面复用本地 gitignored 原版 Windows 7 UI 原件，并升级三重 Git 零泄漏强隔离）**；同步保留 ADR-0001 L1/L2/L4/L5、ADR-0002 L7–L9、ADR-0003 L10–L12 与 ADR-0004 L13–L16）  
 > **适用范围**：本仓库内所有开发者与多会话并行开发的 AI Agent。  
-> **配套文档**：[ROADMAP.md](../ROADMAP.md)（总开发路线图）、[aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md)（精简 2A 四阶段执行路线图）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)、[ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)、[ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)。
+> **配套文档**：[ROADMAP.md](../ROADMAP.md)（总开发路线图）、[aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md)（精简 2A 四阶段执行路线图）、[EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)（机制 × 现实双维度评判标准与 P0 一票否决门禁）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)、[ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)、[ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)。
 
 ---
 
@@ -108,9 +108,10 @@
 1. **预检与语法静态完整**：运行 `python .agents/skills/aero7-deploy-verify/scripts/preflight.py`（建议加 `--strict-i18n`）零报错通过，覆盖 Python/JS 语法、Token 与模板、CSS 括号、`windowGlass` APP_ID 及 5 语言对齐。
 2. **全量构建通过**：运行 `python src/scripts/build.py`（及按需 `python src/tools/byoa_local_override.py`）生成 `dist/` 无报错，全部文本产物为 LF。
 3. **跨模式与对称检查**：确认本地原版资产模式（默认 `build.py` 合入 `local-assets/`）与 CI 轻量骨架模式（`build.py --no-byoa`）均构建零报错且运行时不崩溃；确认 `git ls-files` 零原版素材泄漏，且 `install.sh` 与 `uninstall.sh` 保持 100% 对称。
-4. **局域网物理机实测验证与性能指标留痕（涉及 Shell / 主题 / 应用 UI、性能优化或安装流时）**：
-   - 通过 `aero7-deploy-verify` Skill 的 `remote_ops.ps1`（高频微调优先 `-Action sync`，集成验收走全量部署，视觉对比经物理机 `kmsgrab` 无损抓图与 Win7 参考虚拟机对照）直接在 **AlmaLinux 10.3 / GNOME 49 局域网裸金属物理机**（连接配置仅保存于 gitignored `deploy.local.json`，严禁写入 Git 仓库；原 AlmaLinux 测试虚拟机已弃用）完成功能、日志（`journalctl` 无新增扩展报错）与视觉回归验收；
-   - 严格保证零干扰物理机既有在线生产业务（任何涉及内核或重启的系统级操作须先征得用户确认），并将核心性能前后对比指标（脱敏后）记录至 [docs/PERFORMANCE_LOG.md](PERFORMANCE_LOG.md)；`potplayer-linux` 变更必须通过 `potplayer_check.ps1 -Action test`。
+4. **局域网物理机实测验证、双维度评判与性能指标留痕（涉及 Shell / 主题 / 应用 UI、性能优化或安装流时）**：
+   - 通过 `aero7-deploy-verify` Skill 的 `remote_ops.ps1`（高频微调优先 `-Action sync`，集成验收走全量部署，视觉对比经物理机 `kmsgrab` 无损抓图与 Win7 参考虚拟机对照，五场景像素门禁执行 `-Action optical-audit`）直接在 **AlmaLinux 10.3 / GNOME 49 局域网裸金属物理机**（连接配置仅保存于 gitignored `deploy.local.json`，严禁写入 Git 仓库；原 AlmaLinux 测试虚拟机已弃用）完成功能、日志（`journalctl` 无新增扩展报错）与视觉回归验收；
+   - 严格遵循 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md) 对 **`GNOME 49` 与 `aero7-dwm` 双会话独立记账**，输出机制分 `M`、现实分 `R`、木桶有效分 `Effective = min(M, R)` 与 P0 否决项 `Veto`（`Veto > 0` 或落入高 `M` 低 `R` 陷阱象限禁止放行），并将脱敏指标与双维度记分卡记录至 [docs/PERFORMANCE_LOG.md](PERFORMANCE_LOG.md)；
+   - 严格保证零干扰物理机既有在线生产业务（任何涉及内核或重启的系统级操作须先征得用户确认）；`potplayer-linux` 变更必须通过 `potplayer_check.ps1 -Action test`。
 5. **路线图同步**：完成一项里程碑任务后，**必须在同一会话结尾更新 [ROADMAP.md](../ROADMAP.md) 中对应条目的状态**，保证下一个会话看到的永远是最新真相。
 
 ### 4. 架构决策记录（ADR）约定

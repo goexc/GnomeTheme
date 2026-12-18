@@ -29,10 +29,149 @@
    - `2560×1440` 带毛玻璃标题栏窗口拖动/缩放帧流畅度；
    - `Super+Tab` Flip 3D 打开与滚轮/键盘切换流畅度；
    - 窗口打开/最小化/还原动效同步度（玻璃层有无闪现跳变）。
+5. **双维度评判记分卡（[docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+   - 对 `GNOME 49` 与 `aero7-dwm` 双会话分别独立出具机制分 `M (M1/M2/M3/M4)`、现实分 `R (R1/R2/R3/R4)`、木桶有效分 `Effective = min(M, R)`、P0 否决数 `Veto` 与评级 `Grade`。
 
 ---
 
 ## 三、历史实测记录（按时间倒序）
+
+### [全新仿 Windows 7 `cmd.exe` 原生 GTK4/VTE 命令行窗口（`aero7-cmd` / `org.aero7.CommandPrompt`）双会话上线与 `aero7-dwm` 全入口接管] 2026-12-18
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **核心实现（零外部 pip 依赖，纯 stdlib + 系统 `GTK 4.16` + `Vte-3.91`）**：
+  - `src/apps/cmd/cmd_core.py`、`src/apps/cmd/aero7_cmd.py`、`src/apps/cmd/cmd.css`、`src/apps/cmd/org.aero7.CommandPrompt.desktop.tmpl`：
+    - 1:1 复刻 Windows 7 Ultimate `cmd.exe` 视觉与交互：继承 `Aero7AppWindow`（36px 毛玻璃标题栏 + 9px 四周透明边框 + `aero_dwm_v1` 真 GPU 毛玻璃 + 经典 `C:\_` 图标 + `_ □ ×` 水晶按钮，零标签栏/现代工具栏），内嵌纯黑 `#000000` 终端画布 + `#C0C0C0` 银灰文字 + 闪烁下划线光标 + Win7 17px 经典银灰竖向滚动条 + 经典 16 色调色板；
+    - 启动首行动态读取 `/etc/os-release` 并通过 `vte.feed()` 注入精简仿 Win7 版本头（中文默认 `AlmaLinux OS [版本 10.3]`，5 语对齐，零污染 `~/.bashrc` 与 bash 历史记录，支持 `--no-banner` / `-c` / `-e` 自动跳过），随后拉起真实交互式 `/bin/bash` PTY；
+    - 通过 `Aero7AppWindow.populate_system_menu_extras()` 扩展标题栏 `C:\_` 系统菜单（追加 `编辑 ▸` 复制/粘贴/全选/查找/清屏、`新建窗口 Ctrl+Shift+N`、`默认值`、`属性`）；
+    - 内置 Win7 四标签 `“命令提示符”属性` 属性页（`选项 / 字体 / 布局 / 颜色`，16 色调色板使用 Cairo `DrawingArea` 精准直绘防 GTK 按钮主题覆盖，持久化至 `~/.config/aero7-cmd/prefs.json` 并实时生效）与 Win7 非模态查找框（`Vte.Regex`）、快速编辑右键复制/粘贴、`Shift+右键` 经典菜单及文件拖放自动引用转义；属性/查找模态弹窗声明 `skip_taskbar=True`，避免任务栏产生多余图标；
+  - 双会话兼容与 `aero7-dwm` 全入口接管：
+    - `src/scripts/install.sh` / `uninstall.sh` 对称注册/卸载 `aero7-cmd` 与 `org.aero7.CommandPrompt.desktop`；`src/extension/modules/windowGlass.js` 将 `CommandPrompt` / `aero7_cmd` 纳入 `CLASSIC_AERO7_HEADER_RE`（GNOME 49 下同样具备 36px 经典 Aero7 毛玻璃标题栏）；`src/apps/run/aero7_run.py`（`Win+R` `cmd` / `powershell` / `wt`）优先拉起 `aero7-cmd`；`src/explorer/fs_backend.py` 在 `aero7-dwm` 会话中优先拉起 `aero7-cmd --cwd`，在 GNOME 49 中保留既有 `ptyxis` 入口互不破坏；
+    - `aero7-dwm`（`shell/start_menu.rs`、`shell/taskbar_state.rs`、`shell/superbar.rs`、`shell/icon_theme.rs`、`shell/i18n.rs`、`input.rs`、`state.rs`）：开始菜单固定项与 Jump List、任务栏默认固定快捷方式、桌面右键「在此处打开命令窗口(W)」与 `Win+Enter` 快捷键全面切换为 `aero7-cmd`；同步修复 `state.rs` 中 `LiveWindowInfo.app_id` 被 `custom_icon_name` 覆盖导致固定任务栏图标分裂的合成器根因（解耦 `app_id` 分组键与 `custom_icon_name` 图标渲染键，并补充回归单测 `test_custom_icon_name_never_splits_pinned_aero7_cmd_slot`）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与全套单测：`preflight.py --scope all --strict-i18n`（82 Python / 16 CSS / 32 i18n 字典）与 `dwm_preflight.py`（46 Rust / 14 GLSL）双 **`0 err / 0 warn`**；Python 全量单测 **`611/611` 全部通过（含新增 `tests/test_aero7_cmd.py` 6/6 与安装卸载 12 项对称性测试）**；Rust Workspace **`177/177` 全绿（`160` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`）**；
+  - GNOME 49 兼容性核验：远端 GTK 4.16 实测 `16/16` CSS 文件 `0` 解析错误 `0` 警告、`16/16` 原生应用模块（含 `aero7_cmd` + `Vte-3.91`）全部成功导入、`desktop-file-validate` 零提示通过、`windowGlass.js` `CLASSIC_AERO7_HEADER_RE` 精确命中 `org.aero7.CommandPrompt`；
+  - 隔离 VT3 KMS 6 场景 2K 无损实拍复验（`build/captures/verify_cmd/01..06`）：开始菜单与任务栏固定位均显示「命令提示符」`C:\_` 图标；左键点击任务栏固定位直接拉起 `org.aero7.CommandPrompt` 并无缝合并入原固定槽（零分裂）；`aero_dwm_v1` `9/9/36/9` 真毛玻璃生效，首行清晰呈现 `AlmaLinux OS [版本 10.3]` + 真实 `/bin/bash` 执行 `uname -r; echo AERO7_CMD_OK` 输出完整；点击左上角 `C:\_` 弹出统一中文系统菜单；点击「属性」弹出 4 标签属性页（`skip_taskbar=True` 任务栏零多余图标）且「颜色」页 16 色 Win7 调色板色彩精准锐利；全程零异常/零告警、`coredumpctl` **`0`** 崩溃、宿主机全部受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` 开始菜单 Win7 Aero Glass 1:1 视觉重构与任务栏快捷方式悬停边框修正] 2026-12-18
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(本次仅改动 `aero7-dwm` Rust 合成器，GNOME Shell 零改动，沿用当日 5 场景 `8/8` 基线)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **缺陷 1：`aero7-dwm` 开始菜单整体视觉与 Win7 Aero Glass 失调（根因与 1:1 重构）**：
+  - **根因**：
+    1. 外边框与背景：`start_menu_rect` 悬空在 `x=2` 且复用通用四角圆角 `AERO_GLASS_PANEL_TEX_SHADER`，叠加了过亮白色斜向反光与顶部聚光带，致使右侧蓝玻璃栏亮度虚高至 `L=172..186`（比真 Win7 SP1 中腹 `L=75` 偏亮 `+110`），白色文字被冲淡；
+    2. 左侧布局与头像框：搜索框独立漂浮于白卡外部；头像框命中 781B 占位图且未检索 AccountsService 用户向日葵头像；
+    3. 关机分裂键与角标菜单：`start-power-*.png` 均为相同 `6×74` 淡白条带被强行 9 宫格拉伸，且主键与角标键存在 `2px` 断缝；角标电源菜单缺少 Win7 26px 左侧图标槽、双线竖缝、分组蚀刻分隔线、投影与天空蓝光泽悬停；
+    4. 右侧菜单悬停：原实现采用不透明浅白蓝框叠加粗白描边，掩盖白字且缺乏 Win7 立体暗玻璃质感。
+  - **重构与单测**：
+    - `aero7-dwm/crates/aero7-dwm/src/shell/cairo_util.rs`：扩展零 `-devel` 依赖的 Cairo 线性/径向渐变、四角独立圆角与 `EVEN_ODD` 填充封装；
+    - `aero7-dwm/crates/aero7-dwm/src/render/shaders.rs`、`render/mod.rs`、`render/shell_pass.rs`：升级 `AERO_GLASS_PANEL_TEX_SHADER` 支持 `u_corner_radii`（底缘任务栏对接边 `0px` 直角、顶角 `9px` 圆角、底边投影零下溢）与按真 Win7 SP1 `StartMenuComposited::StartPanelPriv` 标定的 U 型烟熏蓝灰玻璃曲线（`v=0.03 L≈137` / `v=0.47 L≈74` / `v=0.91 L≈146`），剔除奶白反光条纹，补充 `eval_win7_startmenu_glass_rgb` 及回归单测 `test_win7_startmenu_glass_matches_sp1_smoked_slate_oracle`；
+    - `aero7-dwm/crates/aero7-dwm/src/shell/start_menu.rs`：贴左贴底（`x=0`）停靠；重绘统一左白卡 + 内置 `#EBF3FD→#DCE6F4` 凹陷搜索底栏 + 渐隐蚀刻分隔线；接入真实用户向日葵头像与原生 Cairo 双层水晶突出头像框（悬停右侧项平滑切换为悬浮 3D 图标）；1:1 移植 Win7 右侧栏 50% 地平线双层暗玻璃悬停胶囊、零间隙 4 态光学水晶分裂关机键（含悬停青光光晕、底部青绿径向光斑与 3px 亮|暗|亮分缝）及带投影/26px 左侧槽/蚀刻分组线/天蓝渐变悬停的经典 Win7 角标电源菜单；新增单测 `test_start_menu_win7_docking_seamless_split_and_power_popup_rows`。
+- **缺陷 2：底部任务栏未运行固定快捷方式全程显示左右边框（根因与修复）**：
+  - **根因**：`aero7-dwm/crates/aero7-dwm/src/shell/superbar.rs` 在未运行固定磁贴的 `else`（闲置）分支硬编码绘制了左右两条 `rgba(1,1,1,0.14)` 竖线。
+  - **修复与单测**：移除闲置分支边框绘制，仅在 `ha > 0.01` 悬停时按 `pinned_tile_side_border_alpha(ha)` 从 `0.0` 平滑淡入上下渐隐的玻璃侧边线与跟随指针主色 Hot-Track 光斑；新增单测 `test_pinned_unrunning_tile_hides_side_borders_until_hovered`。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n` 双 **`0 err / 0 warn`**；Rust Workspace **`176/176` 全绿（0 警告：`159` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`）**；Release thin-LTO 二进制零警告编出并原子更新安装至 `/usr/local/bin/aero7-dwm`。
+  - 隔离 VT3 KMS 6 组 2K 实拍与像素量化对比（对照真实 Win7 SP1 2K 基准）：
+    - 开始菜单右栏开放玻璃区纵向 8 采样带（`v=0.05..0.94`）：均值误差由修复前 **`+70.4 / 255`**（最高 `+110.3`）收敛至 **`Mean |ΔL| = 5.10 / 255`**（中腹 `v=0.45`: `71.0 vs 75.0`，`v=0.55`: `78.8 vs 75.7`，底段 `v=0.94`: `145.1 vs 146.4`）；外框贴左贴底、底角直角、真实向日葵头像水晶框、右侧暗玻璃悬停胶囊、关机键悬停青蓝光泽及角标经典电源菜单全部一次通过目检；
+    - 底部任务栏闲置固定快捷方式：边线列亮度差由修复前 **`+21.8 / +22.0`** 清零至 **`-0.1 / +0.1`**（完全无闲置边框），悬停资源管理器快捷方式时仅当前项平滑显现渐隐侧边（`+76.5`）与金色光斑，邻项保持 `+0.0` 零干扰；
+  - 全程 `coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` CSD 窗口外缘缩放热区点击一致性修复与任务栏浸水无反光 Win7 SP1 光学重标定] 2026-12-18
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(本次仅改动 `aero7-dwm` Rust 合成器，GNOME Shell 零改动，沿用当日 5 场景 `8/8` 基线)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **缺陷 1：CSD 窗口外缘调整尺寸光标区左键无法缩放（根因与修复）**：
+  - **根因**：GTK4 CSD 窗口（资源管理器 `org.aero7.Explorer`、控制面板 `org.aero7.ControlPanel` 等）将 `wl_surface` `input_region` 向可见窗口几何（`xdg_surface.set_window_geometry` 即 `geo.client`）外侧延伸约 `12px` 作为无形缩放热区；悬停于 `+1..+11px` 外缘时，`client_surface_under()` 经 `win.surface_under(rel, ALL)` 正确命中表面并驱动客户端显示双箭头缩放光标，但 `wm/focus.rs` `window_under_with_ssd()` 仅检测 `geo.client.contains(pt)` 返回 `None`，导致 `input.rs` `handle_pointer_button()` 落入空桌面分支、失焦并吞掉 `BTN_LEFT`，出现“仅单侧箭头触碰边框时左键拖不动”的失配。
+  - **修复与单测**：
+    - `aero7-dwm/crates/aero7-dwm/src/wm/focus.rs`：新增纯逻辑 `classify_csd_window_hit(geo.client, pt, hits_surface)`，在 `window_under_with_ssd()` 中对非 SSD 窗口同步检测 `win.surface_under(pt - window_surface_render_origin(loc, bbox.loc), WindowSurfaceType::ALL).is_some()`，确保鼠标移动/光标切换与点击命中达到 **100% 像素级一致**；新增单测 `test_csd_outer_resize_halo_classifies_as_client_area_for_click_parity`。
+    - `aero7-dwm/crates/aero7-dwm/src/input.rs`：同步用 `client_surface_under(state, pt)` 守卫空桌面左键点击、右键桌面菜单与 `Ctrl+滚轮` 桌面缩放分支，防止越出父窗边界的未裁剪 XDG 弹出菜单或 layer-shell 表面被误判为空桌面。
+- **缺陷 2：`aero7-dwm` 底部任务栏存在镜面反光/光照感，偏离 Win7 SP1 浸水通透质感（根因与修复）**：
+  - **根因**：对本地 Win7 SP1 原版 `aero.msstyles` 节点 `TaskBar2Composited::TaskBar`（`IMAGE/845`，`1×3` px）与真实 Win7 SP1 2K 桌面实拍逐行测光核对，证实真 Win7 任务栏除 1px 顶部深色外边（`rgba(0,0,0,0.600)`）与 1px 内侧半透白细边（`rgba(255,255,255,0.400)`）外，整个 48px 主体采用**完全均匀的 `58/255`（`22.75%`）深色烟熏吸收层**，**无顶部高光聚光带、无斜向白色反光条纹**；而原 `AERO_TASKBAR_TEX_SHADER` 叠加了 `topSheen (0.19) + upperBand (0.05) + streaks (0.11/0.06)`，导致 `dy=5` 亮度虚高至 `L=158.7`（较真 Win7 `L=91.7` 偏亮 `+67`），主体均值高达 `L=126.7`，呈现“强光照玻璃反光感”。
+  - **修复与单测**：重写 `aero7-dwm/crates/aero7-dwm/src/render/shaders.rs` 中 `AERO_TASKBAR_TEX_SHADER` 与 `AERO_TASKBAR_FALLBACK_PIXEL_SHADER`，实现能量归一化 4 参数 DWM 玻璃基底（`normGain = min(1.12, 1.017 / sumBal)`）+ 均匀 `22.75%` 浸水烟熏主体 + 精确 1px 深边/1px 透白内边，彻底剔除 `topSheen` / `upperBand` / `streaks`，并将程序化“显示桌面”竖条兜底收敛至 `u_draw_proc_orb > 0.5` 以免二次增亮 BYOA 贴图；新增 CPU 光学镜像函数 `eval_win7_taskbar_glass_rgb` 与真源回归单测 `test_win7_taskbar_submerged_glass_matches_sp1_oracle_without_specular_glare`。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`dwm_preflight.py`（46 Rust + 14 GLSL）与 `preflight.py --scope all --strict-i18n` 双 **`0 err / 0 warn`**；Rust Workspace **`173/173` 全绿（0 警告：`156` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`）**；Release thin-LTO 二进制零警告编出并原子更新安装至 `/usr/local/bin/aero7-dwm`。
+  - **隔离 VT3 KMS + 真实 `/dev/uinput` 绝对指针外缘缩放实测**：
+    - 文件资源管理器（`org.aero7.Explorer`）：右外缘 `+5px` 拖拽 `w=1056 → 1236 (+180px)`、底外缘 `+5px` 拖拽 `h=788 → 888 (+100px)`、左外缘 `-5px` 拖拽 `x=76 → 36, w=1236 → 1276 (+40px)`，外侧 `+50px` 点击空桌面干净失焦（`focused: false`）；
+    - 控制面板（`org.aero7.ControlPanel`）：平滑移至右外缘 **`+8px`** 与 **`+11px`**（实拍清晰可见水平双箭头缩放光标仅左侧箭头尖端搭在窗口边框上），左键拖拽分别精确拉宽 `w=1140 → 1260 (+120px)` 与 `w=1260 → 1340 (+80px)`；
+  - **任务栏 2K 无损 `kmsgrab` 逐行光学实测（对照真实 Win7 SP1 2K 基准，`x=900..2100`）**：
+    - 1px 顶部外深边：DWM `L=46.91` vs Win7 `47.54`（**`ΔL = -0.63`**）；
+    - 1px 顶部内白边：DWM `L=172.32` vs Win7 `173.22`（**`ΔL = -0.90`**）；
+    - 顶部 `dy=5` 实测：DWM `L=90.41` vs Win7 `91.69`（**`ΔL = -1.28`**，彻底消除此前 `+67` 强反光过曝）；
+    - 主体均值（`dy=2..48`）：DWM `RGB=(34.8, 98.8, 148.9) L=88.81` vs Win7 `RGB=(39.3, 101.0, 149.1) L=91.35`（**`ΔL = -2.53`**，`dy=4..40` 逐行稳定在 `ΔL = -1.25..-1.58`，零聚光灯带、零斜向反光条纹）；
+  - 全程 `coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` 窗口缩放/拖拽后指针卡死（`ClickGrab` 泄漏）与控制面板「个性化」Aero 主题悬停拉长双缺陷修复] 2026-12-18
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(Shell/LogonUI 零改动，沿用当日 5 场景 `8/8` 基线 + 共享 GTK 4.16.7 CSS 实测零拉长)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **缺陷 1：控制面板「个性化」Aero 主题列表悬停拉长（根因与验证）**：
+  - **根因**：`src/tools/msstyles_compiler.py` 第 13 节为 `flowboxchild:hover` / `listview > row:hover` / `gridview > child:hover` / `listbox > row:hover`（及 `:selected` 态）设置了 `border: 3px solid transparent;`，而常态 `flowboxchild` 仅 `1px` 边框（`+4px` 宽高跳变）；「个性化」页 `theme_flow` 为 `Gtk.FlowBox(SelectionMode.NONE, homogeneous=True)`，单个子项悬停即触发全行 7 列同步拉长（`+28px`）或换行且叠加双层悬停框。
+  - **修复与单测**：在 `msstyles_compiler.py`（GTK4 与 GTK3 第 13 节）锁定基础态与交互态均为 `border: 1px solid transparent;`（保持 `border-image` 3px 切片向内绘制零布局跳变），并在 `src/apps/controlpanel/controlpanel.css` 与 `controlpanel_dialogs.css` 中将非选择式 `flowbox > flowboxchild` 包装层去边框/去背景；新增 CSS 规则解析回归测试 `test_listview_and_flowboxchild_hover_never_changes_border_width_or_stretches_theme_gallery`；重编本地 `msstyles` 并同步至物理机。
+- **缺陷 2：`aero7-dwm` 左键拖边调宽后窗口内悬停无响应且无法二次调宽（根因与验证）**：
+  - **根因**：GTK4 CSD 窗口（如控制面板）在左键按下边缘时，`handle_pointer_button` 先将 `BTN_LEFT Pressed` 派发给 Smithay `PointerHandle`（写入 `pressed_buttons` 并安装 `ClickGrab` 锁定旧窗口原点），客户端随后发出 `xdg_toplevel::resize_request`（`move_request` 同源）；原实现未替换 `ClickGrab` 也未向客户端派发 `wl_pointer::leave`，且松开 `BTN_LEFT` 时 `input.rs` 提前 `return` 吞掉释放事件，导致 Smithay `ClickGrab` 与 `pressed_buttons` 永久残留、GTK4 `GDK_BUTTON1_MASK` 隐式抓取永久卡死，进而阻断后续全部悬停交互与再次调整宽度。
+  - **修复与单测**：在 `input.rs` 实现泛型 `CompositorInteractiveGrab<D>` 及 `capture_pointer_for_interactive_op` / `release_interactive_pointer_grab` / `unset_interactive_pointer_grab_if_active`，在 `protocols/handlers.rs`（校验 `pointer.has_grab(serial)`）、`wm/snap.rs`、`wm/layout.rs`、`xwayland.rs` 与 `input.rs` 全路径接入：开始拖拽/缩放即以 `Focus::Clear` 替换 `ClickGrab` 并下发 `wl_pointer::leave` + `frame`，松手即排空 `pressed_buttons`、`restore_focus = false` 解绑并立即以新窗口几何重算 `update_pointer_focus_and_motion`；新增基于真实 Smithay `Seat` + `PointerHandle` 的端到端状态机单测 `test_interactive_resize_pointer_grab_clears_click_grab_and_restores_hover_and_second_resize`。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n` 双 **`0 err / 0 warn`**；Rust Workspace **`171/171` 全绿（0 警告）**；根目录 Python **`605/605` 全绿**（5 仅限 Linux 跳过）；Release 二进制与主题/应用已同步安装。
+  - 隔离 VT3 KMS + 真实 `/dev/uinput` 绝对坐标指针 + `aero7-dwm-portal.sock` + `ffmpeg -f kmsgrab` 2K 实测：
+    - 悬停「建筑」主题磁贴：单层 Win7 蓝框与 Tooltip 正常呈现，像素级 Diff 确认右侧其余磁贴偏移 **`0 px`**（零拉长/零换行）；
+    - 首次左键拖动右边缘调宽：`w=1140 → 1320 px`（`+180 px` 精确生效）；
+    - 调宽后立即划过窗口内「风景」磁贴：手型光标、蓝框高亮（`6,943 px` 变化且其余磁贴 `0 px` 位移）与 Tooltip 即刻响应；
+    - 二次左键拖动新右边缘调宽：`w=1320 → 1460 px`（`+140 px` 精确生效），随后悬停「中国」磁贴交互正常；
+    - 全程 `coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` CSD 窗口指针坐标偏移 P0 根治 + 机制×现实双维度评判标准与自动化记分卡落地] 2026-12-18
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **`aero7-dwm` CSD 窗口指针视觉/命中错位 P0 修复（根因与验证）**：
+  - **根因**：Smithay 0.7.0 中 `Window::render_elements` 与 `Window::surface_under` 均以 `render_loc = space_loc - win.geometry().loc`（表面缓冲原点）为基准；渲染管线（`render/mod.rs`、`render/blur.rs`）已减去 `win.geometry().loc`，但 `input.rs` `client_surface_under()` 漏减该偏移（且同源波及 `pointer_hits_active_popup_grab()` 与 `protocols/handlers.rs` `show_window_menu()`）。GTK4 CSD 窗口因 `box-shadow: 0 18px 48px` 存在约 `(48..62, 30..44)px` 阴影外扩，导致未最大化资源管理器/控制面板收到的表面坐标偏高 `~36px`（用户感知光标位置比实际触发位置更低）。
+  - **修复与单测**：新增 `window_surface_render_origin(space_loc, win_geo_loc)` 与 `point_in_popup_visible_geometry(...)`，统一修复 `client_surface_under()`、`pointer_hits_active_popup_grab()` 与 `show_window_menu()`，补充回归单测 `test_csd_window_surface_render_origin_and_popup_hit_align_with_shadow_geometry`。
+  - **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）隔离 VT3 KMS 端到端指针实测**：
+    - Rust Workspace `cargo test --workspace`：**`170/170` 全绿（`0.03s`：`153` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；`cargo build --release --bins` **0 错 0 警**（`1m 48s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm*`。
+    - 通过隔离 `dbus-run-session` + `/dev/uinput` 绝对坐标指针 + `aero7-dwm-portal.sock` 实时窗口矩形查询，对未最大化与最大化态的 `org.aero7.Explorer` 与 `org.aero7.ControlPanel` 精准点击顶栏可见 `[□]`（`y = top + 13px`）、`[❐]` 与 `[×]`（`y = top + 13px`）：**5/5 命中操作全部一次触发成功（`app1_unmax_maximize` / `app1_max_close` / `app2_unmax_maximize` / `app2_max_restore` / `app2_unmax_close`，`PTR_VERIFY_RC=0`，偏移 `≤ 1px`）**，2K `kmsgrab` 抓图与全部 5 项宿主机受保护在线业务保持 `active` 零中断。
+- **机制×现实双维度评判标准与自动化记分卡落地**：
+  - 新增治理规范 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md) 并挂接至 [docs/DEVELOPMENT_CHARTER.md](DEVELOPMENT_CHARTER.md) 与 `aero7-deploy-verify/SKILL.md`；
+  - 升级 `verify_5scenes_optical.py`（`compute_dual_scorecard` + `--scorecard`）与 `remote_ops.ps1 -Action optical-audit`：GNOME 49 校准后 5 场景实测 **`PASSED (8/8)` / `M=100.0, R=100.0, Effective=100.0, Vetoes=0, Grade=A`**；反向回放校准前抓图精确拦下 **`FAILED (4/8)` / `M=100.0, R=66.5, Effective=66.5, Vetoes=2 (V2, V4), Grade=FAIL`**；
+  - 升级 `win7_coverage_report.py` 支持可选 `reality_score` 并显式区分矩阵 `Mechanism (M)` 与实机 `Reality (R)`；
+  - 全仓静态预检与单测：`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n`（497 跟踪文件 Git 零泄漏）双 **`0 err / 0 warn`**；根目录 `tests` **`604/604` 全绿**（`5` 仅限 Linux 沙箱跳过，含双维度数学/反作弊/P0 Veto 与矩阵兼容性回归单测）；`aero7-dwm/tests` **`61/61` 全绿**（`1` 仅限 Linux 跳过）。
+
+### [GNOME Shell 49 毛玻璃合成、锁屏/GDM 回归修复与三批次 2K Win7 光学精校准 + 五场景像素门禁落地] 2026-12-17
+- **自动化验证与零泄漏门禁**：
+  - `preflight.py --scope all --strict-i18n`：**`0 err / 0 warn`**（80 Py / 6 Shell / 6 Tmpl / 15 CSS / 41 JS / 31 i18n 字典 320 参数化键 / Git 零泄漏资产隔离全通过）；
+  - 根目录 `python -m unittest discover -s tests`：**`603/603` 全绿**（`5` 仅限 Linux 沙箱跳过，含新增 `tests/test_glass_blur_and_logon_repaint_safety.py` 4 项回归守卫及纯标准库 5 场景像素门禁自测）；
+  - 双构建路径验收：`python src/scripts/build.py --no-byoa` 与 BYOA 完整构建均正常通过（`dist/wallpapers/aero7-logon.png` 原生 cover 缩放至 `2560×1440`，消除 2K 屏冷启动留边）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`, `GNOME Shell 49.5`）五场景并排 Win7 2K 光学精校准与门禁实测**：
+  - **第 1 批（核心光学与窗口骨架）**：
+    - `glassShader.js` 增加 `hasStaticBg` 区分静态壁纸与 `Shell.BlurMode.BACKGROUND` 实时模糊，校准任务栏烟熏青蓝基底（中段亮度从 `L=115.3` 精准压降至 `L=88.0`，对照真 Win7 `L=91.8`，`ΔG=1.1 / ΔB=0.9 / ΔL=3.8`，开关开始菜单零跳变 `ΔL=0.05`）、开始菜单 `10px` 顶圆角与蓝水晶右栏（顶 `ΔL=5.98` / 底 `ΔL=4.20`）；
+    - `windowGlass.js` 为 `headerLayer` 补齐动态 `border-radius: 8px 8px 0 0` 消除方角模糊溢出，并削减 GTK4 优先层 `815` 双重叠加釉色，消除非激活窗灰雾与三键模糊灰框，恢复资源管理器/控制面板高亮通透毛玻璃、红宝石关闭键镜面高光、纯白高对比地址栏及控制面板默认高度（`1140×790`，底部“程序”全项无裁切）；
+  - **第 2 批（任务栏/开始菜单/锁屏/GDM 细节精修）**：
+    - 修复右下角“显示桌面”玻璃竖条过亮刺眼（`L=139.3 → L=58.7`，对照真 Win7 `L=66.5`）、升级开始菜单天蓝水晶关机分裂按钮与柔和玻璃分隔线及 5 语 `▶` 全程序箭头/搜索提示语；
+    - `safeQueueRepaint()` + `paintWin7CaretOverlay()` 剥离布局查询根治 GNOME 49 `cogl_buffer_unmap` `SIGSEGV`；修复 `lockScreenStyle.js` 参数倒置、`stylesheet.css` 残留深色 `text-shadow`、`install.sh` 系统级 `user-theme` 与 GDM `disable-user-extensions` 复位及 AccountsService 向日葵头像同步；提升锁屏/GDM 用户名体量与轻盈投影、加深密码提示字（`#555555`）并拓宽切换用户按钮；
+  - **第 3 批（防回退门禁）**：
+    - 落地零外部依赖 `verify_5scenes_optical.py` 与 `remote_ops.ps1 -Action optical-audit`：**校准后 5 场景 `PASSED (8/8)`**，反向回放校准前抓图精确拦下 **`FAILED (4/8)`**；
+  - **实时健康度与资源基线**：`remote_ops.ps1 -Action verify` **`PASSED (failures=0)`**（15/15 GTK4 CSS 0 错 0 警、15/15 核心应用导入 OK、`aero7-glass@aero7-theme` `State: ACTIVE`、`user-theme = 'Aero7-Glass'`、`journalctl` 0 JS 报错、0 崩溃）；空载 `nvidia-smi` **`0% GPU / 193 MiB / 2048 MiB VRAM / 24°C`**，全部 5 项宿主机受保护在线生产服务全程保持 `active` 零中断。
 
 ### [Win7 ≥ 98% 桌面层机制一致性第 4 轮攻坚（`aero7-dwm v2.4` 零拷贝 75Hz `CThumbnailVisual` / 异构多屏动态 16 槽模糊池 / 跨应用桌面 Wayland DnD + UxTheme 3px 锁角九宫格双帧淡变与 17px 滚动条步进器 + Explorer 分组/Security ACL/SQLite 索引 + 原生设备管理/磁盘管理/防火墙/系统保护）裸金属实测] 2026-12-17
 - **全仓自动化测试金字塔（合计 `984` 项自动化测试全绿，+52 项新增单测，0 失败，0 错误，0 编译警告）**：
