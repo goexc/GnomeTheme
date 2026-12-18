@@ -1437,15 +1437,27 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
         lines.append("")
 
     # 13. ItemsView::ListView Selection Pills (IMAGE/629..632)
+    # Keep border-width invariant (1px) across normal/hover/selected states so border-image
+    # paints crisp 3px corners inward WITHOUT changing layout box width/height or triggering
+    # homogeneous FlowBox/GridView reflow on hover!
     if has("listview-hover.png") or has("listview-selected.png"):
         lines.append("/* 13. Win7 aero.msstyles ItemsView::ListView Selections (IMAGE/629..632) */")
+        lines.extend([
+            "listview > row,",
+            "gridview > child,",
+            "flowboxchild,",
+            "listbox > row {",
+            "  border: 1px solid transparent;",
+            "  border-image: none;",
+            "}",
+        ])
         if has("listview-hover.png"):
             lines.extend([
                 "listview > row:hover,",
                 "gridview > child:hover,",
                 "flowboxchild:hover,",
                 "listbox > row:hover {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -1458,7 +1470,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "gridview > child:selected,",
                 "flowboxchild:selected,",
                 "listbox > row:selected {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -1472,7 +1484,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "gridview > child:selected:hover,",
                 "flowboxchild:selected:hover,",
                 "listbox > row:selected:hover {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -1486,7 +1498,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "gridview > child:selected:backdrop,",
                 "flowboxchild:selected:backdrop,",
                 "listbox > row:selected:backdrop {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -1496,6 +1508,10 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             ])
         # Preserve Win32 CBS_DROPDOWNLIST solid #3399ff selection inside GtkDropDown popovers
         lines.extend([
+            "dropdown > popover listview > row {",
+            "  border: none;",
+            "  border-image: none;",
+            "}",
             "dropdown > popover listview > row:hover,",
             "dropdown > popover listview > row:selected,",
             "dropdown > popover listview > row:selected:hover {",
@@ -2525,15 +2541,23 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
         lines.append("")
 
     # 13. ItemsView Selection Pills (GTK3 treeview.view, iconview, list row, listbox row)
+    # Keep border-width invariant across normal/hover/selected states so list/listbox rows never jump on hover.
     if has("listview-hover.png") or has("listview-selected.png"):
         lines.append("/* 13. Win7 aero.msstyles ItemsView Selection Pills (GTK3 IMAGE/629..632) */")
+        lines.extend([
+            "list row,",
+            "listbox row {",
+            "  border: 1px solid transparent;",
+            "  border-image: none;",
+            "}",
+        ])
         if has("listview-hover.png"):
             lines.extend([
                 "treeview.view:hover,",
                 "iconview:hover,",
                 "list row:hover,",
                 "listbox row:hover {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -2546,7 +2570,7 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "iconview:selected,",
                 "list row:selected,",
                 "listbox row:selected {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -2560,7 +2584,7 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "iconview:selected:hover,",
                 "list row:selected:hover,",
                 "listbox row:selected:hover {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",
@@ -2574,7 +2598,7 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "iconview:selected:backdrop,",
                 "list row:selected:backdrop,",
                 "listbox row:selected:backdrop {",
-                "  border: 3px solid transparent;",
+                "  border: 1px solid transparent;",
                 "  background-color: transparent;",
                 "  background-image: none;",
                 "  box-shadow: none;",

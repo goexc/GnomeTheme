@@ -653,32 +653,32 @@ export class AeroTaskbar {
         cr.paint();
         cr.setOperator(Cairo.Operator.OVER);
 
-        // Authentic Win7 sleek crystal glass Show Desktop strip with upper/lower horizon
+        // Authentic Win7 sleek dark-crystal Show Desktop strip with subtle glass horizon
         const body = new Cairo.LinearGradient(0, 0, 0, h);
         if (isHover) {
-            body.addColorStopRGBA(0.0, 0.88, 0.97, 1.0, 0.68);
-            body.addColorStopRGBA(0.47, 0.58, 0.86, 1.0, 0.42);
-            body.addColorStopRGBA(0.51, 0.42, 0.74, 0.98, 0.34);
-            body.addColorStopRGBA(1.0, 0.50, 0.84, 1.0, 0.50);
+            body.addColorStopRGBA(0.0, 0.88, 0.97, 1.0, 0.62);
+            body.addColorStopRGBA(0.47, 0.56, 0.84, 1.0, 0.36);
+            body.addColorStopRGBA(0.51, 0.34, 0.68, 0.96, 0.32);
+            body.addColorStopRGBA(1.0, 0.48, 0.82, 1.0, 0.44);
         } else {
-            body.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.30);
-            body.addColorStopRGBA(0.46, 1.0, 1.0, 1.0, 0.12);
-            body.addColorStopRGBA(0.50, 0.02, 0.08, 0.18, 0.14);
-            body.addColorStopRGBA(1.0, 0.72, 0.88, 1.0, 0.14);
+            body.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.14);
+            body.addColorStopRGBA(0.46, 0.85, 0.94, 1.0, 0.04);
+            body.addColorStopRGBA(0.50, 0.01, 0.05, 0.12, 0.22);
+            body.addColorStopRGBA(1.0, 0.20, 0.44, 0.66, 0.10);
         }
         cr.setSource(body);
         cr.rectangle(1, 1, Math.max(0, w - 1), Math.max(0, h - 1));
         cr.fill();
 
         // Outer 1px etched dark glass seam on left edge
-        cr.setSourceRGBA(0.0, 0.03, 0.09, 0.74);
+        cr.setSourceRGBA(0.0, 0.03, 0.09, 0.72);
         cr.setLineWidth(1.0);
         cr.moveTo(0.5, 0);
         cr.lineTo(0.5, h);
         cr.stroke();
 
-        // Crisp bright 1px inner crystal glass bevel & left specular seam
-        cr.setSourceRGBA(1.0, 1.0, 1.0, isHover ? 0.92 : 0.58);
+        // Subtle 1px inner glass specular line (delicate at rest, crisp on hover)
+        cr.setSourceRGBA(1.0, 1.0, 1.0, isHover ? 0.86 : 0.28);
         cr.setLineWidth(1.0);
         cr.rectangle(1.5, 1.5, Math.max(0, w - 3), Math.max(0, h - 3));
         cr.stroke();

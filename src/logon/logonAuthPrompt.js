@@ -19,6 +19,7 @@ import {
     paintWarningGlyph,
     paintWin7EditBox,
     paintWin7SpinnerRing,
+    safeQueueRepaint,
 } from './logonSprites.js';
 
 // === SPINNER & 1PX 530MS WIN7 CARET OVERLAY ===
@@ -49,7 +50,7 @@ export function startSpinnerAnimation(engine) {
             return GLib.SOURCE_REMOVE;
         }
         engine._spinnerPhase = (engine._spinnerPhase + 0.16) % (Math.PI * 2);
-        engine._spinnerCanvas.queue_repaint();
+        safeQueueRepaint(engine._spinnerCanvas, engine);
         return GLib.SOURCE_CONTINUE;
     });
     engine._spinnerTimerId = id;
@@ -73,40 +74,23 @@ export function applyEntryCaretStyle(entry) {
     }
 }
 
-export function queueCaretRepaint(engine, entry) {
-    const rec = entry ? engine._caretCanvasByEntry?.get(entry) : null;
-    if (rec?.canvas && !rec.canvas.is_finalized?.()) {
-        try {
-            rec.canvas.queue_repaint();
-        } catch {
-            // ignore
-        }
-    }
-}
-
-export function paintWin7CaretOverlay(engine, area, resolveEntry) {
-    const [w, h] = area.get_surface_size();
-    if (w < 12 || h < 12)
+function _measureCaretGeometry(engine, entry, rec) {
+    if (!rec)
         return;
-    const cr = area.get_context();
-    cr.setOperator(Cairo.Operator.CLEAR);
-    cr.paint();
-    cr.setOperator(Cairo.Operator.OVER);
-
-    const entry = typeof resolveEntry === 'function' ? resolveEntry() : null;
+    const state = { show: false, originX: 5, relX: 0 };
     if (!entry || entry.is_finalized?.() || !entry.clutter_text ||
         !entry.visible || !entry.mapped ||
         engine._authUiState !== 'input' ||
         engine._caretBlinkEntry !== entry ||
         !engine._caretBlinkVisible) {
-        cr.$dispose();
+        rec.cachedCaret = state;
         return;
     }
 
     const ct = entry.clutter_text;
     const focused = Boolean(entry.has_key_focus?.() || ct.has_key_focus?.());
     if (!focused) {
-        cr.$dispose();
+        rec.cachedCaret = state;
         return;
     }
 
@@ -115,7 +99,7 @@ export function paintWin7CaretOverlay(engine, area, resolveEntry) {
         const pos = ct.get_cursor_position?.();
         const bound = ct.get_selection_bound?.();
         if (Number.isInteger(pos) && Number.isInteger(bound) && pos !== bound) {
-            cr.$dispose();
+            rec.cachedCaret = state;
             return;
         }
     } catch {
@@ -146,7 +130,45 @@ export function paintWin7CaretOverlay(engine, area, resolveEntry) {
         // fallback
     }
 
-    const caretX = _clamp(Math.round(originX + relX), 5, Math.max(5, w - 5));
+    state.show = true;
+    state.originX = originX;
+    state.relX = relX;
+    rec.cachedCaret = state;
+}
+
+export function queueCaretRepaint(engine, entry) {
+    const rec = entry ? engine._caretCanvasByEntry?.get(entry) : null;
+    if (rec?.canvas && !rec.canvas.is_finalized?.()) {
+        // Measure Clutter allocation & cursor rect strictly BEFORE st_drawing_area_queue_repaint()
+        // inside a deferred idle pass so repaint NEVER triggers synchronous relayout or re-enters
+        // queue_repaint() while a CoglPixelBuffer is mapped (GNOME 49 cogl_buffer_unmap crash).
+        safeQueueRepaint(rec.canvas, engine, () => _measureCaretGeometry(engine, entry, rec));
+    }
+}
+
+export function paintWin7CaretOverlay(engine, area, resolveEntry) {
+    const [w, h] = area.get_surface_size();
+    if (w < 12 || h < 12)
+        return;
+    const cr = area.get_context();
+    cr.setOperator(Cairo.Operator.CLEAR);
+    cr.paint();
+    cr.setOperator(Cairo.Operator.OVER);
+
+    const entry = typeof resolveEntry === 'function' ? resolveEntry() : null;
+    const rec = entry ? engine._caretCanvasByEntry?.get(entry) : null;
+    const cached = rec?.cachedCaret || null;
+    if (!entry || entry.is_finalized?.() || !entry.clutter_text ||
+        !entry.visible || !entry.mapped ||
+        engine._authUiState !== 'input' ||
+        engine._caretBlinkEntry !== entry ||
+        !engine._caretBlinkVisible ||
+        !cached?.show) {
+        cr.$dispose();
+        return;
+    }
+
+    const caretX = _clamp(Math.round(cached.originX + cached.relX), 5, Math.max(5, w - 5));
     const vRatio = h / 32.0;
     const padTop = Math.max(3, Math.round(5 * vRatio));
     const padBot = Math.max(4, Math.round(6 * vRatio));
@@ -379,8 +401,7 @@ export function buildSubmitButton(engine, authPrompt, m, onCustomClick = null) {
     const refreshVisual = () => {
         if (btn.is_finalized?.())
             return;
-        btn.set_style(buildBtnStyle());
-        canvas.queue_repaint();
+        safeQueueRepaint(canvas, engine);
     };
 
     btn.connect('notify::hover', () => {
@@ -589,7 +610,7 @@ export function wrapWin7EditFrame(engine, entry, m) {
         editState.focus = Boolean(entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.());
         editState.hover = Boolean(frame.hover || entry.hover);
         editState.disabled = entry.reactive === false;
-        bgCanvas.queue_repaint();
+        safeQueueRepaint(bgCanvas, engine);
         if (engine._styledAuthPrompt && !engine._styledAuthPrompt.is_finalized?.())
             syncCapsLockBalloon(engine, engine._styledAuthPrompt);
     };
@@ -1167,6 +1188,7 @@ export function styleAuthEntry(engine, entry, m, onStateChange = null) {
         'background-gradient-direction: none;',
         'box-shadow: none;',
         'color: #000000;',
+        'text-shadow: none;',
         'caret-color: transparent;',
         'caret-size: 1px;',
         'font-family: Segoe UI, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif;',
@@ -1191,7 +1213,7 @@ export function styleAuthEntry(engine, entry, m, onStateChange = null) {
         engine._applyActorStyle(
             entry.hint_actor,
             'aero7-logon-hint-text',
-            `color: #6D6D6D; font-style: normal; font-size: ${m.entryFont}px; font-weight: 400;`
+            `color: #555555; font-style: normal; font-size: ${m.entryFont}px; font-weight: 400; text-shadow: none;`
         );
     }
 
@@ -1252,7 +1274,7 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         entryEditState.hover = Boolean(authPrompt._entryArea?.hover || activeEntry?.hover);
         entryEditState.disabled = Boolean(activeEntry && activeEntry.reactive === false);
         if (engine._entryBgCanvas && !engine._entryBgCanvas.is_finalized?.())
-            engine._entryBgCanvas.queue_repaint();
+            safeQueueRepaint(engine._entryBgCanvas, engine);
         syncCapsLockBalloon(engine, authPrompt);
     };
 

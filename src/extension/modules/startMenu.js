@@ -942,8 +942,8 @@ export class AeroStartMenu {
             opacity: Math.min(0.68, this._settings.get_double('glass-opacity') + 0.02),
             streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.28,
-            rimStrength: 0.92,
-            radius: 8.0,
+            rimStrength: 0.94,
+            radius: 10.0,
             topOnly: true,
             verticalFade: true,
             transparent: this._isGlassTransparent(),
@@ -1293,11 +1293,11 @@ export class AeroStartMenu {
                     cr.setOperator(Cairo.Operator.CLEAR);
                     cr.paint();
                     cr.setOperator(Cairo.Operator.OVER);
-                    // Win7 dual etched-on-glass divider: upper dark etched groove + lower white catchlight, tapered at ends
+                    // Win7 dual etched-on-glass divider: delicate upper groove + soft white catchlight, tapered at ends
                     const gDark = new Cairo.LinearGradient(0, 0, w, 0);
                     gDark.addColorStopRGBA(0.00, 0.0, 0.04, 0.09, 0.0);
-                    gDark.addColorStopRGBA(0.14, 0.0, 0.04, 0.09, 0.56);
-                    gDark.addColorStopRGBA(0.86, 0.0, 0.04, 0.09, 0.56);
+                    gDark.addColorStopRGBA(0.14, 0.0, 0.04, 0.09, 0.34);
+                    gDark.addColorStopRGBA(0.86, 0.0, 0.04, 0.09, 0.34);
                     gDark.addColorStopRGBA(1.00, 0.0, 0.04, 0.09, 0.0);
                     cr.setSource(gDark);
                     cr.rectangle(0, 0, w, 1);
@@ -1305,8 +1305,8 @@ export class AeroStartMenu {
                     if (h >= 2) {
                         const gLight = new Cairo.LinearGradient(0, 0, w, 0);
                         gLight.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.0);
-                        gLight.addColorStopRGBA(0.14, 1.0, 1.0, 1.0, 0.34);
-                        gLight.addColorStopRGBA(0.86, 1.0, 1.0, 1.0, 0.34);
+                        gLight.addColorStopRGBA(0.14, 1.0, 1.0, 1.0, 0.20);
+                        gLight.addColorStopRGBA(0.86, 1.0, 1.0, 1.0, 0.20);
                         gLight.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.0);
                         cr.setSource(gLight);
                         cr.rectangle(0, 1, w, 1);
@@ -2812,18 +2812,18 @@ export class AeroStartMenu {
                 grad.addColorStopRGBA(0.84, 0.15, 0.58, 0.88, 0.50);
                 grad.addColorStopRGBA(1.00, 0.54, 0.90, 1.00, 0.70);
             } else if (mode === 'partner') {
-                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.52);
-                grad.addColorStopRGBA(0.46, 0.86, 0.94, 1.00, 0.25);
-                grad.addColorStopRGBA(0.49, 0.07, 0.16, 0.28, 0.36);
-                grad.addColorStopRGBA(0.84, 0.12, 0.26, 0.42, 0.26);
-                grad.addColorStopRGBA(1.00, 0.78, 0.92, 1.00, 0.38);
+                grad.addColorStopRGBA(0.00, 0.94, 0.98, 1.00, 0.54);
+                grad.addColorStopRGBA(0.46, 0.68, 0.86, 0.98, 0.30);
+                grad.addColorStopRGBA(0.49, 0.14, 0.38, 0.62, 0.36);
+                grad.addColorStopRGBA(0.84, 0.24, 0.54, 0.78, 0.34);
+                grad.addColorStopRGBA(1.00, 0.68, 0.88, 1.00, 0.48);
             } else {
-                // Authentic Win7 translucent crystal glass — harmonizes over any DWM glass tint
-                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.50);
-                grad.addColorStopRGBA(0.46, 0.86, 0.94, 1.00, 0.24);
-                grad.addColorStopRGBA(0.49, 0.06, 0.13, 0.23, 0.36);
-                grad.addColorStopRGBA(0.84, 0.10, 0.22, 0.36, 0.26);
-                grad.addColorStopRGBA(1.00, 0.78, 0.92, 1.00, 0.38);
+                // Authentic Win7 luminous translucent sky-crystal glass capsule
+                grad.addColorStopRGBA(0.00, 0.92, 0.98, 1.00, 0.50);
+                grad.addColorStopRGBA(0.46, 0.66, 0.85, 0.98, 0.28);
+                grad.addColorStopRGBA(0.49, 0.14, 0.38, 0.62, 0.34);
+                grad.addColorStopRGBA(0.84, 0.24, 0.54, 0.78, 0.32);
+                grad.addColorStopRGBA(1.00, 0.68, 0.88, 1.00, 0.46);
             }
             cr.setSource(grad);
             cr.paint();

@@ -534,6 +534,75 @@ class TestR3ThemeTemplatesStructuralFixesAndTokens(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, stripped3.lower(), f"GTK4-only selector '{forbidden}' leaked into compiled GTK3 CSS")
 
+    def test_listview_and_flowboxchild_hover_never_changes_border_width_or_stretches_theme_gallery(self) -> None:
+        """
+        Regression test for Personalization Aero Themes FlowBox stretching on hover:
+        1. Compiled GTK4 & GTK3 msstyles Section 13 rules MUST keep border-width identical (1px)
+           across base, :hover, :selected, :selected:hover, and :selected:backdrop states so
+           homogeneous GtkFlowBox / ListView / GridView / ListBox never reflow or elongate on hover.
+        2. Control Panel CSS MUST neutralize implicit FlowBoxChild hover/selection chrome in
+           SelectionMode.NONE tile galleries (e.g. Personalization Aero Themes) so tiles never
+           double-frame or shift size on hover.
+        """
+        fake_sprites = {
+            name: {"width": 16, "height": 16, "margins": (3, 3, 3, 3)}
+            for name in (
+                "listview-hover.png",
+                "listview-selected.png",
+                "listview-hot-selected.png",
+                "listview-selected-unfocused.png",
+            )
+        }
+        gtk4_ux = _strip_css_comments(msstyles_compiler._generate_gtk4_uxtheme_css(fake_sprites, {}))
+        gtk3_ux = _strip_css_comments(msstyles_compiler._generate_gtk3_uxtheme_css(fake_sprites, {}))
+
+        def _extract_border_widths_for_selector(css_text: str, needle: str) -> list[str]:
+            widths: list[str] = []
+            for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css_text):
+                sels = [s.strip() for s in m.group(1).split(",")]
+                if needle in sels:
+                    bm = re.search(r"\bborder\s*:\s*([^;]+);", m.group(2))
+                    if bm:
+                        widths.append(bm.group(1).strip())
+            return widths
+
+        # GTK4: base & every interactive state of flowboxchild/listview/gridview/listbox must match 1px!
+        for base_sel in ("flowboxchild", "listview > row", "gridview > child", "listbox > row"):
+            base_borders = _extract_border_widths_for_selector(gtk4_ux, base_sel)
+            self.assertEqual(base_borders, ["1px solid transparent"], f"Missing 1px base border for {base_sel}")
+            for state in (":hover", ":selected", ":selected:hover", ":selected:backdrop"):
+                state_borders = _extract_border_widths_for_selector(gtk4_ux, f"{base_sel}{state}")
+                self.assertEqual(
+                    state_borders,
+                    base_borders,
+                    f"Border width changed on {base_sel}{state}: {state_borders} != {base_borders}",
+                )
+
+        # GTK3: list row / listbox row base & interactive states must stay 1px (never jump to 3px)
+        for base_sel in ("list row", "listbox row"):
+            base_borders = _extract_border_widths_for_selector(gtk3_ux, base_sel)
+            self.assertEqual(base_borders, ["1px solid transparent"])
+            for state in (":hover", ":selected", ":selected:hover", ":selected:backdrop"):
+                self.assertEqual(_extract_border_widths_for_selector(gtk3_ux, f"{base_sel}{state}"), base_borders)
+
+        # Control Panel CSS neutralizes FlowBoxChild wrapper in SelectionMode.NONE tile galleries
+        cp_css = _strip_css_comments(
+            (REPO_ROOT / "src" / "apps" / "controlpanel" / "controlpanel.css").read_text(encoding="utf-8")
+        )
+        cp_dlg_css = _strip_css_comments(
+            (REPO_ROOT / "src" / "apps" / "controlpanel" / "controlpanel_dialogs.css").read_text(encoding="utf-8")
+        )
+        for sel in (
+            "window.aero7-cp-window flowbox > flowboxchild",
+            "window.aero7-cp-window flowbox > flowboxchild:hover",
+        ):
+            self.assertEqual(_extract_border_widths_for_selector(cp_css, sel), ["none"])
+        for sel in (
+            ".cp-dicons-list-scroll flowbox > flowboxchild",
+            ".cp-dicons-list-scroll flowbox > flowboxchild:hover",
+        ):
+            self.assertEqual(_extract_border_widths_for_selector(cp_dlg_css, sel), ["none"])
+
 
 if __name__ == "__main__":
     unittest.main()

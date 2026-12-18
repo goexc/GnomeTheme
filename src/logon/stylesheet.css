@@ -72,6 +72,7 @@
   font-family: Segoe UI, Microsoft YaHei, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif;
   font-size: 15px;
   color: #000000;
+  text-shadow: none;
   caret-color: transparent;
   caret-size: 1px;
   selection-background-color: #3399ff;
@@ -81,8 +82,9 @@
 
 .aero7-lock-password-entry StLabel.hint-text,
 .aero7-logon-hint-text {
-  color: #6d6d6d;
+  color: #555555;
   font-style: normal;
+  text-shadow: none;
 }
 
 /* GDM Horizontal Pillow User Tile Wall */

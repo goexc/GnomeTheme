@@ -3,6 +3,7 @@
 
 import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
@@ -17,6 +18,87 @@ import {
     resolveLogonSpriteUri,
     resolveLogonWallpaperUri,
 } from './logonConstants.js';
+
+// === SAFE DEFERRED ST.DRAWINGAREA REPAINT (GNOME 49 COGL_BUFFER_UNMAP GUARD) ===
+
+/**
+ * Coalesced, idle-deferred St.DrawingArea repaint helper.
+ *
+ * In GNOME Shell 49 (libst-17), `st_drawing_area_queue_repaint()` maps a CoglPixelBuffer
+ * and emits `repaint` synchronously. Invoking it directly inside Clutter focus/layout/style
+ * signals (`key-focus-in`, `notify::allocation`, `style-changed`, or right after `set_style()`)
+ * or re-entrantly while a CoglBuffer is mapped can unref `priv->content` mid-repaint and
+ * segfault in `cogl_buffer_unmap()`. Deferring & coalescing onto `GLib.idle_add` guarantees
+ * layout and focus settlement before mapping the buffer and prevents all re-entrancy crashes.
+ */
+export function safeQueueRepaint(area, engine = null, beforeRepaint = null) {
+    if (!area || area.is_finalized?.())
+        return;
+    if (engine && (engine._destroyed || engine._circuitTripped))
+        return;
+
+    if (typeof beforeRepaint === 'function')
+        area._aero7BeforeRepaint = beforeRepaint;
+
+    if (area._aero7RepaintIdleId)
+        return;
+
+    if (!area._aero7RepaintDestroyWired) {
+        area._aero7RepaintDestroyWired = true;
+        try {
+            area.connect('destroy', () => {
+                const pending = area._aero7RepaintIdleId;
+                if (pending) {
+                    area._aero7RepaintIdleId = 0;
+                    engine?._timers?.delete?.(pending);
+                    try {
+                        GLib.Source.remove(pending);
+                    } catch {
+                        // ignore already-removed source
+                    }
+                }
+                area._aero7BeforeRepaint = null;
+            });
+        } catch {
+            // ignore
+        }
+    }
+
+    const id = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        area._aero7RepaintIdleId = 0;
+        engine?._timers?.delete?.(id);
+        if (area.is_finalized?.() || !area.mapped || !area.visible)
+            return GLib.SOURCE_REMOVE;
+        if (engine && (engine._destroyed || engine._circuitTripped || !engine._enabled))
+            return GLib.SOURCE_REMOVE;
+        if (area._aero7InRepaint)
+            return GLib.SOURCE_REMOVE;
+
+        const pre = area._aero7BeforeRepaint;
+        area._aero7BeforeRepaint = null;
+        if (typeof pre === 'function') {
+            try {
+                pre();
+            } catch {
+                // ignore pre-repaint measurement failure
+            }
+        }
+        if (area.is_finalized?.() || !area.mapped || !area.visible)
+            return GLib.SOURCE_REMOVE;
+
+        area._aero7InRepaint = true;
+        try {
+            area.queue_repaint();
+        } catch {
+            // ignore disposed actor
+        } finally {
+            area._aero7InRepaint = false;
+        }
+        return GLib.SOURCE_REMOVE;
+    });
+    area._aero7RepaintIdleId = id;
+    engine?._timers?.add?.(id);
+}
 
 // === CAIRO PATH HELPERS (1:1 WIN7 AUTHUI.DLL PILLOW SQUIRCLE GEOMETRY) ===
 
@@ -1012,8 +1094,8 @@ export function buildGlassCapsuleButton(engine, { text, minW, height, fontSize, 
             `font-size: ${fontSize}px;`,
             'font-weight: 400;',
             'color: #FFFFFF;',
-            'padding: 0 20px;',
-            'text-shadow: 0 1px 3px rgba(0, 10, 24, 0.90);',
+            'padding: 0 26px;',
+            'text-shadow: 0 1px 2px rgba(0, 16, 40, 0.54);',
         ].join(' '),
     });
     content.add_child(label);
@@ -1035,13 +1117,14 @@ export function buildGlassCapsuleButton(engine, { text, minW, height, fontSize, 
         return parts.join(' ');
     };
 
+    let lastBtnStyle = buildBtnStyle();
     const btn = new St.Button({
         style_class: styleClass,
         reactive: true,
         can_focus: true,
         track_hover: true,
         child: content,
-        style: buildBtnStyle(),
+        style: lastBtnStyle,
     });
 
     const sync = () => {
@@ -1049,8 +1132,12 @@ export function buildGlassCapsuleButton(engine, { text, minW, height, fontSize, 
             return;
         btnState.hover = Boolean(btn.hover);
         btnState.focus = Boolean(btn.has_key_focus?.());
-        btn.set_style(buildBtnStyle());
-        bgCanvas.queue_repaint();
+        const nextStyle = buildBtnStyle();
+        if (nextStyle !== lastBtnStyle) {
+            lastBtnStyle = nextStyle;
+            btn.set_style(nextStyle);
+        }
+        safeQueueRepaint(bgCanvas, engine);
     };
     btn.connect('notify::hover', () => sync());
     btn.connect('key-focus-in', () => sync());
@@ -1201,7 +1288,7 @@ export function buildFramedAvatarWidget(engine, user, {
         if (frameState.current === nextState || bezelCanvas.is_finalized?.())
             return;
         frameState.current = nextState;
-        bezelCanvas.queue_repaint();
+        safeQueueRepaint(bezelCanvas, engine);
     };
 
     return wrap;

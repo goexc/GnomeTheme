@@ -31,7 +31,7 @@ const GTK_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|ge
 const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux|wgestures|org\.wgestures\.)/i;
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay|potplayer|org\.potplayer\.linux|picture-in-picture|plank|albert|ulauncher|rofi|wofi|fuzzel|krunner|guake|tilda|yakuake)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
-const CLASSIC_AERO7_HEADER_RE = /(org\.aero7\.(TaskManager|PhotoViewer|Calculator|Notepad|Run|SnippingTool|Gadgets|Shutdown)|aero7_(taskmgr|photo_viewer|calculator|notepad|run|snipping_tool|gadgets|shutdown))/i;
+const CLASSIC_AERO7_HEADER_RE = /(org\.aero7\.(TaskManager|PhotoViewer|Calculator|Notepad|Run|SnippingTool|Gadgets|Shutdown|CommandPrompt)|aero7_(taskmgr|photo_viewer|calculator|notepad|run|snipping_tool|gadgets|shutdown|cmd))/i;
 const EXTENSION_PREFS_RE = /org\.gnome\.Shell\.Extensions/i;
 
 // 96-DPI (100%) baseline constants (ADR-0002 Option A) scaled per-monitor via displayMetrics.js
@@ -627,8 +627,8 @@ export class AeroWindowGlassManager {
             bezelActiveCss = rgbToCss(opaqueActiveRgb, 0.99);
             bezelInactiveCss = rgbToCss(opaqueInactiveRgb, 0.92);
         } else {
-            bezelActiveCss = rgbToCss(activeRgb, Math.min(0.66, Math.max(0.30, opacity * 1.24 + 0.15)));
-            bezelInactiveCss = rgbToCss(inactiveRgb, Math.min(0.26, Math.max(0.08, opacity * 0.44 + 0.03)));
+            bezelActiveCss = rgbToCss(activeRgb, Math.min(0.40, Math.max(0.14, opacity * 0.68 + 0.05)));
+            bezelInactiveCss = rgbToCss(inactiveRgb, Math.min(0.14, Math.max(0.05, opacity * 0.24 + 0.02)));
         }
         this._cfgVersion += 1;
         this._cfg = {
@@ -1297,8 +1297,9 @@ export class AeroWindowGlassManager {
         });
 
         // Single fused headerbar actor: Shell.BlurEffect (lazily attached when visible) + AeroWindowGlassShaderEffect
+        // Explicit top border-radius keeps Shell.BlurEffect(BACKGROUND) clipped inside Win7's 8px rounded corners
         const headerLayer = new St.Widget({
-            style: 'background-color: rgba(255, 255, 255, 0.02);',
+            style: 'background-color: rgba(255, 255, 255, 0.02); border-radius: 8px 8px 0 0;',
             reactive: false,
         });
 
@@ -1585,7 +1586,7 @@ export class AeroWindowGlassManager {
             const extBottom = Boolean(customMargins && customMargins.bottom > bezelThickness);
             const extMask = (extLeft ? 1 : 0) | (extRight ? 2 : 0) | (extBottom ? 4 : 0);
             const contH = (maximized && !extBottom) ? headerH : bh;
-            const cornerRad = maximized ? 0.0 : Math.max(4.0, Math.round(6.0 * metrics.stageScale * metrics.density));
+            const cornerRad = maximized ? 0.0 : Math.max(7.0, Math.round(7.5 * metrics.stageScale * metrics.density));
             const focused = Boolean(win.appears_focused);
             const opacity = actor.opacity;
             const cfg = this._cfg;
@@ -1704,6 +1705,13 @@ export class AeroWindowGlassManager {
                 container.set_size(bw, contH);
                 headerLayer.set_position(0, 0);
                 headerLayer.set_size(bw, headerH);
+                const hdrRadCss = maximized
+                    ? 'border-radius: 0px;'
+                    : `border-radius: ${Math.round(cornerRad)}px ${Math.round(cornerRad)}px 0px 0px;`;
+                if (entry.lastHeaderRadCss !== hdrRadCss) {
+                    headerLayer.style = `background-color: rgba(255, 255, 255, 0.02); ${hdrRadCss}`;
+                    entry.lastHeaderRadCss = hdrRadCss;
+                }
 
                 if (!maximized && bh > headerH) {
                     leftStrip.set_position(0, headerH);

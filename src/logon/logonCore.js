@@ -222,7 +222,7 @@ export class Win7LogonEngine {
         if (this._translateFn) {
             try {
                 const res = this._translateFn(`logon.${key}`, lang);
-                if (res && res !== `logon.${key}`)
+                if (res && res !== `logon.${key}` && res !== lang)
                     return res;
             } catch (err) {
                 _logOnce(`tr:${key}`, err, `Custom translate failed for logon.${key}`);

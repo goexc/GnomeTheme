@@ -30,6 +30,7 @@ import {
     paintEaseOfAccessButton,
     paintPowerSplitSegment,
     paintWin7GlassButtonPlate,
+    safeQueueRepaint,
 } from './logonSprites.js';
 
 // === FOUR CORNERS & BOTTOM THREE-ZONE CHROME ===
@@ -208,6 +209,7 @@ export function buildTopLeftLanguageBar(engine, dialog, m) {
         ].join(' ');
     };
 
+    let lastImeStyle = buildImeStyle();
     const imeBtn = new St.Button({
         style_class: 'aero7-lock-ime-btn',
         accessible_name: engine._t('inputLanguage'),
@@ -217,15 +219,19 @@ export function buildTopLeftLanguageBar(engine, dialog, m) {
         x_align: Clutter.ActorAlign.START,
         y_align: Clutter.ActorAlign.START,
         child: imeContent,
-        style: buildImeStyle(),
+        style: lastImeStyle,
         visible: getOrderedInputSources(engine).length >= 2,
     });
     imeBtn._aeroState = imeState;
     imeBtn._aeroSync = () => {
         if (imeBtn.is_finalized?.())
             return;
-        imeBtn.set_style(buildImeStyle());
-        imeBgCanvas.queue_repaint();
+        const nextStyle = buildImeStyle();
+        if (nextStyle !== lastImeStyle) {
+            lastImeStyle = nextStyle;
+            imeBtn.set_style(nextStyle);
+        }
+        safeQueueRepaint(imeBgCanvas, engine);
     };
     imeBtn.connect('notify::hover', () => {
         imeState.hover = Boolean(imeBtn.hover);
@@ -371,6 +377,7 @@ export function buildBottomChrome(engine, dialog, m, styles) {
         return parts.join(' ');
     };
 
+    let lastA11yStyle = buildA11yStyle();
     const a11yBtn = new St.Button({
         style_class: 'aero7-lock-a11y-btn',
         accessible_name: engine._t('easeOfAccess'),
@@ -380,14 +387,18 @@ export function buildBottomChrome(engine, dialog, m, styles) {
         width: m.a11yW,
         height: m.a11yH,
         child: a11yCanvas,
-        style: buildA11yStyle(),
+        style: lastA11yStyle,
     });
     a11yBtn._aeroState = a11yState;
     a11yBtn._aeroSync = () => {
         if (a11yBtn.is_finalized?.())
             return;
-        a11yBtn.set_style(buildA11yStyle());
-        a11yCanvas.queue_repaint();
+        const nextStyle = buildA11yStyle();
+        if (nextStyle !== lastA11yStyle) {
+            lastA11yStyle = nextStyle;
+            a11yBtn.set_style(nextStyle);
+        }
+        safeQueueRepaint(a11yCanvas, engine);
     };
     a11yBtn.connect('notify::hover', () => {
         a11yState.hover = Boolean(a11yBtn.hover);
@@ -503,6 +514,7 @@ export function buildBottomChrome(engine, dialog, m, styles) {
             ].join(' ');
         };
 
+        let lastBtnStyle = buildBtnStyle();
         const btn = new St.Button({
             style_class: styleClass,
             accessible_name: accessibleName,
@@ -513,14 +525,18 @@ export function buildBottomChrome(engine, dialog, m, styles) {
             height,
             child: wrap,
             visible,
-            style: buildBtnStyle(),
+            style: lastBtnStyle,
         });
         btn._aeroState = st;
         btn._aeroSync = () => {
             if (btn.is_finalized?.())
                 return;
-            btn.set_style(buildBtnStyle());
-            bgCanvas.queue_repaint();
+            const nextStyle = buildBtnStyle();
+            if (nextStyle !== lastBtnStyle) {
+                lastBtnStyle = nextStyle;
+                btn.set_style(nextStyle);
+            }
+            safeQueueRepaint(bgCanvas, engine);
         };
         btn.connect('notify::hover', () => {
             st.hover = Boolean(btn.hover);
@@ -660,6 +676,7 @@ export function buildBottomChrome(engine, dialog, m, styles) {
             ].join(' ');
         };
 
+        let lastSegStyle = buildSegStyle();
         const segBtn = new St.Button({
             style_class: isArrowCap ? 'aero7-lock-power-arrow-btn' : 'aero7-lock-power-main-btn',
             accessible_name: isArrowCap ? engine._t('powerTitle') : engine._t('shutdown'),
@@ -669,14 +686,18 @@ export function buildBottomChrome(engine, dialog, m, styles) {
             width: segW,
             height: m.powerH,
             child: canvas,
-            style: buildSegStyle(),
+            style: lastSegStyle,
         });
         segBtn._aeroState = segState;
         segBtn._aeroSync = () => {
             if (segBtn.is_finalized?.())
                 return;
-            segBtn.set_style(buildSegStyle());
-            canvas.queue_repaint();
+            const nextStyle = buildSegStyle();
+            if (nextStyle !== lastSegStyle) {
+                lastSegStyle = nextStyle;
+                segBtn.set_style(nextStyle);
+            }
+            safeQueueRepaint(canvas, engine);
         };
 
         segBtn.connect('notify::hover', () => {

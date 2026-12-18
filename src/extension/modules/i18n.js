@@ -112,9 +112,9 @@ const TRANSLATIONS = {
         'color.graphite': 'Graphite',
 
         // === Start Menu ===
-        'start.allPrograms': '▸  All Programs',
+        'start.allPrograms': '▶  All Programs',
         'start.back': '◂  Back',
-        'start.searchHint': 'Search programs and files...',
+        'start.searchHint': 'Search programs and files',
         'start.noMatch': 'No matching programs found',
         'start.documents': 'Documents',
         'start.pictures': 'Pictures',
@@ -543,9 +543,9 @@ const TRANSLATIONS = {
         'color.graphite': '石墨灰',
 
         // === Start Menu ===
-        'start.allPrograms': '▸  所有程序',
+        'start.allPrograms': '▶  所有程序',
         'start.back': '◂  返回',
-        'start.searchHint': '搜索程序和文件...',
+        'start.searchHint': '搜索程序和文件',
         'start.noMatch': '未找到匹配的程序',
         'start.documents': '文档',
         'start.pictures': '图片',
@@ -971,9 +971,9 @@ const TRANSLATIONS = {
         'color.graphite': '石墨灰',
 
         // === Start Menu ===
-        'start.allPrograms': '▸  所有程式',
+        'start.allPrograms': '▶  所有程式',
         'start.back': '◂  返回',
-        'start.searchHint': '搜尋程式及檔案...',
+        'start.searchHint': '搜尋程式及檔案',
         'start.noMatch': '找不到相符的程式',
         'start.documents': '文件',
         'start.pictures': '圖片',
@@ -1399,9 +1399,9 @@ const TRANSLATIONS = {
         'color.graphite': 'グラファイト',
 
         // === Start Menu ===
-        'start.allPrograms': '▸  すべてのプログラム',
+        'start.allPrograms': '▶  すべてのプログラム',
         'start.back': '◂  戻る',
-        'start.searchHint': 'プログラムとファイルの検索...',
+        'start.searchHint': 'プログラムとファイルの検索',
         'start.noMatch': '一致するプログラムが見つかりません',
         'start.documents': 'ドキュメント',
         'start.pictures': 'ピクチャ',
@@ -1827,9 +1827,9 @@ const TRANSLATIONS = {
         'color.graphite': '흑연',
 
         // === Start Menu ===
-        'start.allPrograms': '▸  모든 프로그램',
+        'start.allPrograms': '▶  모든 프로그램',
         'start.back': '◂  뒤로',
-        'start.searchHint': '프로그램 및 파일 검색...',
+        'start.searchHint': '프로그램 및 파일 검색',
         'start.noMatch': '일치하는 프로그램을 찾을 수 없습니다',
         'start.documents': '문서',
         'start.pictures': '사진',

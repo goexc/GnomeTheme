@@ -868,7 +868,7 @@ export function computeLogonLayoutMetrics(mode, lang, settings = null) {
 
     const monH = monInfo.monitor.height || 1080;
     const stockPromptTopY = Math.floor(monH * 0.5 - 275);
-    const desiredAvatarCenterY = Math.round(monH * 0.43);
+    const desiredAvatarCenterY = Math.round(monH * 0.415);
     const maxTopOffset = Math.max(0, monH - Math.round(344 * density) - stockPromptTopY);
     const avatarTopOffset = _clamp(
         Math.round(desiredAvatarCenterY - avatarVisSize * 0.5 - stockPromptTopY),
@@ -903,8 +903,8 @@ export function computeLogonLayoutMetrics(mode, lang, settings = null) {
         tileCutoutSize,
         tileSpacing: _clamp(px(32), 24, 48),
         tileLabelFont: _clamp(px(12.8), 11, 20),
-        usernameFont: _clamp(px(19.2), 16, 30),
-        statusFont: _clamp(px(10.8), 10, 16),
+        usernameFont: _clamp(px(22.4), 18, 34),
+        statusFont: _clamp(px(11.6), 11, 17),
         entryWidth: _clamp(px(225), 180, 340),
         entryHeight: _clamp(px(25.6), 22, 40),
         entryFont: _clamp(px(11.6), 10, 18),
@@ -913,7 +913,7 @@ export function computeLogonLayoutMetrics(mode, lang, settings = null) {
         submitH: _clamp(px(30.4), 24, 46),
         switchMinW: _clamp(px(116), 96, 174),
         switchHeight: _clamp(px(28.8), 24, 44),
-        switchFont: _clamp(px(12), 10, 18),
+        switchFont: _clamp(px(12.8), 11, 19),
         switchGapTop: Math.round(74 * (density / 1.25)),
         switchGapCapsTop: Math.round(18 * (density / 1.25)),
         spinnerSize: _clamp(px(20), 16, 32),

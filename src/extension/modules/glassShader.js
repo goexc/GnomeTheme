@@ -212,7 +212,12 @@ const AERO_GLASS_FRAGMENT_SHADER = `
 
         float useBlur = u_has_blur * (1.0 - u_opaque_mode);
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
-        vec3 blurredBg = (useBlur > 0.5)
+        // In GNOME Shell 49, Shell.BlurMode.BACKGROUND paints the blurred backdrop directly
+        // onto the stage behind blurLayer; texture2D(tex, uv) only holds blurLayer's 2% alpha
+        // trigger fill (bg.a ~= 0.02). Only staticMode (BlurMode.ACTOR child) populates tex
+        // with an opaque blurred wallpaper (bg.a > 0.5).
+        float hasStaticBg = (useBlur > 0.5) ? smoothstep(0.45, 0.55, bg.a) : 0.0;
+        vec3 blurredBg = (hasStaticBg > 0.5)
             ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
             : vec3(0.76, 0.80, 0.85);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
@@ -220,51 +225,70 @@ const AERO_GLASS_FRAGMENT_SHADER = `
         vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
 
         if (u_taskbar > 0.5) {
-            // 4-Parameter Win7 SP1 DWM Physical Glass Superbar (decoupled Colorization & Afterglow):
-            //   I_active = B * blurBal + (luma(B) * afterglow) * afterBal + chroma * colorBal + ambient
-            vec3 rgb = blurredBg * (u_blur_bal * 1.02)
-                     + (luma * afterglow) * (u_after_bal * 0.85)
-                     + chroma * (u_color_bal * 1.15)
-                     + vec3(0.020, 0.024, 0.030);
-
-            // Win7 maximized-window dark-glass Superbar transition
-            if (u_maximized > 0.5) {
-                vec3 maxBar = blurredBg * (u_blur_bal * 0.45)
-                            + (luma * afterglow) * (u_after_bal * 0.35)
-                            + chroma * (u_color_bal * 1.20 + 0.10)
-                            + vec3(0.014, 0.018, 0.024);
-                rgb = mix(rgb, maxBar, 0.68);
-            }
-
-            float topSheen = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.1) * mix(0.18, 0.21, u_opaque_mode);
-            float upperBand = smoothstep(0.52, 0.46, localUv.y) * mix(0.05, 0.08, u_opaque_mode);
-            float lowerSettle = smoothstep(0.50, 1.0, localUv.y) * mix(0.09, 0.13, u_opaque_mode);
-            float bottomBounce = smoothstep(0.84, 1.0, localUv.y) * mix(0.025, 0.045, u_opaque_mode);
+            float topSheen = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.5) * mix(0.11, 0.21, u_opaque_mode);
+            float upperBand = smoothstep(0.52, 0.46, localUv.y) * mix(0.032, 0.08, u_opaque_mode);
+            float lowerSettle = smoothstep(0.42, 1.0, localUv.y) * mix(0.14, 0.13, u_opaque_mode);
+            float bottomBounce = smoothstep(0.86, 1.0, localUv.y) * mix(0.018, 0.045, u_opaque_mode);
 
             // Authentic Win7 60-degree top-left-to-bottom-right (\) diagonal reflection shafts
             float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
             float w1 = smoothstep(0.06, 0.16, s) * (1.0 - smoothstep(0.24, 0.36, s));
             float w2 = smoothstep(0.56, 0.64, s) * (1.0 - smoothstep(0.70, 0.80, s));
-            float streaks = (w1 * 0.11 + w2 * 0.06) * u_streak * mix(1.0, 1.25, u_opaque_mode);
+            float streaks = (w1 * 0.095 + w2 * 0.05) * u_streak * mix(1.0, 1.25, u_opaque_mode);
 
-            rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks + bottomBounce);
-            rgb = mix(rgb, vec3(0.95, 0.99, 1.0), clamp(innerEdgeWhite * 0.66, 0.0, 0.80));
-            rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.86);
-            rgb = clamp(rgb, 0.0, 1.0);
-
-            if (useBlur > 0.5) {
-                cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            if (u_opaque_mode > 0.5) {
+                // 4-Parameter Win7 SP1 DWM Opaque Superbar over neutral matte base
+                vec3 rgb = blurredBg * (u_blur_bal * 1.02)
+                         + (luma * afterglow) * (u_after_bal * 0.85)
+                         + chroma * (u_color_bal * 1.15)
+                         + vec3(0.020, 0.024, 0.030);
+                if (u_maximized > 0.5) {
+                    vec3 maxBar = blurredBg * (u_blur_bal * 0.45)
+                                + (luma * afterglow) * (u_after_bal * 0.35)
+                                + chroma * (u_color_bal * 1.20 + 0.10)
+                                + vec3(0.014, 0.018, 0.024);
+                    rgb = mix(rgb, maxBar, 0.68);
+                }
+                rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks + bottomBounce);
+                rgb = mix(rgb, vec3(0.95, 0.99, 1.0), clamp(innerEdgeWhite * 0.66, 0.0, 0.80));
+                rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.86);
+                rgb = clamp(rgb, 0.0, 1.0);
+                float opAlpha = 0.985;
+                cogl_color_out = vec4(rgb * opAlpha, opAlpha) * shapeAlpha * cogl_color_in;
             } else {
-                float fbAlpha = mix(
-                    clamp(u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.36 + outerEdgeDark * 0.60, 0.24, 0.88),
-                    0.985,
-                    u_opaque_mode
+                // Unified premultiplied SRC_OVER Win7 4-param smoky crystal Superbar:
+                // Calibrated against Win7 SP1 2K desktop (L=91.8 mid / L=68.0 right over L=139 wallpaper)
+                // and bit-identical in both staticMode (hasStaticBg=1) and live BACKGROUND blur (hasStaticBg=0).
+                float colorWeight = clamp(u_color_bal / max(0.001, u_color_bal + u_after_bal * 0.65), 0.18, 0.88);
+                vec3 userHue = mix(afterglow, chroma, colorWeight);
+                float hueLuma = dot(userHue, vec3(0.299, 0.587, 0.114));
+                float hueScale = mix(0.46, 0.27, smoothstep(0.35, 0.78, hueLuma));
+                vec3 glassTint = mix(vec3(0.042, 0.062, 0.086), userHue * hueScale, clamp(0.46 + u_color_bal * 0.90, 0.46, 0.90));
+                float transAlpha = clamp(1.0 - (u_blur_bal * 0.72 + u_after_bal * 0.44), 0.36, 0.86);
+
+                if (u_maximized > 0.5) {
+                    glassTint = mix(glassTint, userHue * (hueScale * 0.62) + vec3(0.012, 0.018, 0.026), 0.70);
+                    transAlpha = mix(transAlpha, clamp(transAlpha + 0.28, 0.64, 0.90), 0.76);
+                }
+
+                vec3 rgb = glassTint * (1.0 - lowerSettle) + vec3(0.92, 0.97, 1.0) * (topSheen + upperBand + streaks + bottomBounce);
+                rgb = mix(rgb, vec3(0.96, 0.995, 1.0), clamp(innerEdgeWhite * 0.84, 0.0, 0.90));
+                rgb = mix(rgb, vec3(0.008, 0.028, 0.062), outerEdgeDark * 0.96);
+                rgb = clamp(rgb, 0.0, 1.0);
+
+                float alpha = clamp(
+                    transAlpha + topSheen * 0.12 + streaks * 0.12 + innerEdgeWhite * 0.44 + outerEdgeDark * 0.72,
+                    0.34,
+                    0.94
                 );
-                cogl_color_out = vec4(rgb * fbAlpha, fbAlpha) * shapeAlpha * cogl_color_in;
+                vec4 glassPremul = vec4(rgb * alpha, alpha);
+                vec4 composed = (hasStaticBg > 0.5)
+                    ? (glassPremul + bg * (1.0 - alpha))
+                    : glassPremul;
+                cogl_color_out = composed * shapeAlpha * cogl_color_in;
             }
         } else {
             // 4-Parameter Win7 SP1 DWM Physical Glass for Start Menu & Tray Flyouts
-            // Pure user chroma with calibrated 4-parameter transmission (no artificial smoke crush).
             float effBlurBal = u_blur_bal * 0.95;
             float effAfterBal = u_after_bal * 0.90;
             float effColorBal = u_color_bal * 1.15;
@@ -278,11 +302,6 @@ const AERO_GLASS_FRAGMENT_SHADER = `
                 effColorBal = mix(effColorBal, effColorBal * 0.72, vertBottomClear * 0.45);
             }
 
-            vec3 rgb = blurredBg * effBlurBal
-                     + (luma * afterglow) * effAfterBal
-                     + chroma * effColorBal
-                     + vec3(0.032, 0.035, 0.038);
-
             float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, localUv.y);
             float topGlow = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.2) * mix(0.14, 0.19, u_opaque_mode);
             float horizonSheen = upperHalf * (mix(0.055, 0.085, u_opaque_mode) + topGlow);
@@ -294,23 +313,47 @@ const AERO_GLASS_FRAGMENT_SHADER = `
             float w2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
             float streaks = (w1 * 0.145 + w2 * 0.085) * u_streak * mix(1.0, 1.25, u_opaque_mode);
 
-            rgb = rgb + vec3(0.94, 0.98, 1.0) * (horizonSheen + vertTopFrost + streaks + bottomBounce);
-            rgb = mix(rgb, vec3(0.96, 0.995, 1.0), clamp(innerEdgeWhite * 0.94, 0.0, 0.96));
-            rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.92);
-            rgb = clamp(rgb, 0.0, 1.0);
-
-            if (useBlur > 0.5) {
-                cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            if (u_opaque_mode > 0.5) {
+                vec3 rgb = blurredBg * effBlurBal
+                         + (luma * afterglow) * effAfterBal
+                         + chroma * effColorBal
+                         + vec3(0.032, 0.035, 0.038);
+                rgb = rgb + vec3(0.94, 0.98, 1.0) * (horizonSheen + vertTopFrost + streaks + bottomBounce);
+                rgb = mix(rgb, vec3(0.96, 0.995, 1.0), clamp(innerEdgeWhite * 0.94, 0.0, 0.96));
+                rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.92);
+                rgb = clamp(rgb, 0.0, 1.0);
+                float opAlpha = 0.985;
+                cogl_color_out = vec4(rgb * opAlpha, opAlpha) * shapeAlpha * cogl_color_in;
             } else {
-                float baseFbAlpha = u_opacity * 0.86 + horizonSheen * 0.16 + streaks * 0.14;
-                if (u_vert_fade > 0.5)
-                    baseFbAlpha *= mix(1.0, 0.45, vertBottomClear);
-                float fbAlpha = mix(
-                    clamp(baseFbAlpha + innerEdgeWhite * 0.54 + outerEdgeDark * 0.56, 0.22, 0.88),
-                    0.985,
-                    u_opaque_mode
+                // Translucent smoky sapphire crystal glass over live Shell.BlurMode.BACKGROUND
+                // Calibrated against Win7 SP1 2K Start Menu right pane (L=107.6 top / L=99.3 bot)
+                float colorWeight = clamp(effColorBal / max(0.001, effColorBal + effAfterBal * 0.65), 0.18, 0.88);
+                vec3 userHue = mix(afterglow, chroma, colorWeight);
+                float hueLuma = dot(userHue, vec3(0.299, 0.587, 0.114));
+                float hueScale = mix(0.58, 0.34, smoothstep(0.32, 0.78, hueLuma));
+                vec3 smokyTint = mix(vec3(0.032, 0.056, 0.088), userHue * hueScale, clamp(0.48 + effColorBal * 0.88, 0.48, 0.90));
+                float baseTransAlpha = clamp(1.0 - (effBlurBal * 0.74 + effAfterBal * 0.42), 0.40, 0.86);
+                if (u_vert_fade > 0.5) {
+                    // Win7 Start Menu: luminous translucent upper-sky fade into deeper smoky bottom glass
+                    baseTransAlpha = clamp(baseTransAlpha + 0.04 + vertBottomClear * 0.10, 0.38, 0.86);
+                    smokyTint = mix(smokyTint * 1.12, smokyTint * 0.76, smoothstep(0.18, 0.85, localUv.y));
+                }
+
+                vec3 rgb = smokyTint + vec3(0.93, 0.975, 1.0) * (horizonSheen * 0.82 + vertTopFrost * 0.72 + streaks * 1.10 + bottomBounce * 0.65);
+                rgb = mix(rgb, vec3(0.97, 0.995, 1.0), clamp(innerEdgeWhite * 0.96, 0.0, 0.98));
+                rgb = mix(rgb, vec3(0.010, 0.035, 0.075), outerEdgeDark * 0.96);
+                rgb = clamp(rgb, 0.0, 1.0);
+
+                float alpha = clamp(
+                    baseTransAlpha + horizonSheen * 0.12 + streaks * 0.16 + innerEdgeWhite * 0.62 + outerEdgeDark * 0.74,
+                    0.30,
+                    0.94
                 );
-                cogl_color_out = vec4(rgb * fbAlpha, fbAlpha) * shapeAlpha * cogl_color_in;
+                vec4 glassPremul = vec4(rgb * alpha, alpha);
+                vec4 composed = (hasStaticBg > 0.5)
+                    ? (glassPremul + bg * (1.0 - alpha))
+                    : glassPremul;
+                cogl_color_out = composed * shapeAlpha * cogl_color_in;
             }
         }
     }
@@ -370,44 +413,24 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
 
         float useBlur = u_has_blur * (1.0 - u_opaque_mode);
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
-        vec3 blurredBg = (useBlur > 0.5)
+        // Shell.BlurMode.BACKGROUND paints the real-time blurred stage directly behind
+        // headerLayer while texture2D(tex, uv) only contains the 2% trigger fill (bg.a ~= 0.02).
+        // Distinguish opaque static tex (bg.a > 0.5) from live BACKGROUND blur so we never
+        // unpremultiply the 2% white fill into opaque solid white/blue!
+        float hasStaticBg = (useBlur > 0.5) ? smoothstep(0.45, 0.55, bg.a) : 0.0;
+        vec3 blurredBg = (hasStaticBg > 0.5)
             ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
             : vec3(0.84, 0.87, 0.91);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
         vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
         vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
-
-        // 4-Parameter Win7 SP1 DWM Physical Glass Compositing (decoupled Colorization & Afterglow):
-        //   I_active = B * blurBal + (luma(B) * afterglow) * afterBal + chroma * colorBal + ambient
-        vec3 rgbActive = blurredBg * u_blur_bal
-                       + (luma * afterglow) * u_after_bal
-                       + chroma * u_color_bal
-                       + vec3(0.039, 0.041, 0.040);
-
-        // Calibrated Win7 SP1 Backdrop (unfocused) glass with attenuated user chroma + afterglow (~0.35x):
-        // Base pale frost transmission (0.935, 0.927, 0.915) + ambient (0.0456, 0.0534, 0.0651),
-        // modulated by ~0.35x active ColorBalance & AfterglowBalance so inactive windows keep user glass hue.
-        vec3 backdropFrost = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
         float backdropAtten = 0.35;
-        vec3 rgbBackdrop = backdropFrost * clamp(1.0 - (u_color_bal + u_after_bal * 0.35) * backdropAtten, 0.68, 0.96)
-                         + (luma * afterglow) * (u_after_bal * backdropAtten)
-                         + chroma * (u_color_bal * backdropAtten);
-        vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
 
-        // Win7 Maximized Window Dark-Glass Shift
-        if (u_maximized > 0.5) {
-            vec3 darkGlass = blurredBg * (u_blur_bal * 0.50)
-                           + (luma * afterglow) * (u_after_bal * 0.42)
-                           + chroma * (u_color_bal * 1.45 + 0.14)
-                           + vec3(0.020, 0.024, 0.030);
-            rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
-        }
-
-        // Subtle Win7 upper titlebar curved sheen + crisp inner top rim
-        float topSkylight = pow(max(0.0001, clamp(1.0 - px.y / 24.0, 0.0, 1.0)), 2.4) * mix(0.035, 0.095, u_focused);
-        float upperHorizon = smoothstep(32.0, 18.0, px.y) * mix(0.025, 0.085, u_focused);
+        // Crisp Win7 upper titlebar luminous specular curve + pure-white inner top rim
+        float topSkylight = pow(max(0.0001, clamp(1.0 - px.y / 26.0, 0.0, 1.0)), 2.2) * mix(0.045, 0.145, u_focused);
+        float upperHorizon = smoothstep(34.0, 18.0, px.y) * mix(0.030, 0.115, u_focused);
         float upperGloss = topSkylight + upperHorizon;
-        float topRim = smoothstep(0.55, 1.15, px.y) * (1.0 - smoothstep(1.9, 2.8, px.y)) * mix(0.32, 0.88, u_focused);
+        float topRim = smoothstep(0.55, 1.15, px.y) * (1.0 - smoothstep(1.9, 2.8, px.y)) * mix(0.38, 0.94, u_focused);
         float rimGlow = max(innerEdgeWhite, topRim);
 
         // Monitor-local screen-space 60-degree top-left-to-bottom-right (\) Aero reflection shafts
@@ -417,28 +440,75 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
         float crisp1 = smoothstep(0.35, 0.38, s) * (1.0 - smoothstep(0.39, 0.43, s));
         float shaft2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
         float crisp2 = smoothstep(0.84, 0.865, s) * (1.0 - smoothstep(0.875, 0.90, s));
-        float streakFocus = mix(0.38, 1.0, u_focused);
-        float streaks = (shaft1 * 0.145 + crisp1 * 0.095 + shaft2 * 0.085 + crisp2 * 0.065) * u_streak * streakFocus;
+        float streakFocus = mix(0.40, 1.0, u_focused);
+        float streaks = (shaft1 * 0.23 + crisp1 * 0.15 + shaft2 * 0.14 + crisp2 * 0.10) * u_streak * streakFocus;
 
-        rgb += vec3(0.95, 0.985, 1.0) * (upperGloss + streaks);
-        rgb = mix(rgb, vec3(1.0), clamp(rimGlow * mix(0.42, 0.88, u_focused), 0.0, 0.92));
-        rgb = clamp(rgb, 0.0, 1.0);
+        if (hasStaticBg > 0.5 || u_opaque_mode > 0.5) {
+            // 4-Parameter Win7 SP1 DWM Physical Glass Compositing (direct backdrop or opaque matte):
+            //   I_active = B * blurBal + (luma(B) * afterglow) * afterBal + chroma * colorBal + ambient
+            vec3 rgbActive = blurredBg * u_blur_bal
+                           + (luma * afterglow) * u_after_bal
+                           + chroma * u_color_bal
+                           + vec3(0.039, 0.041, 0.040);
 
-        if (useBlur > 0.5) {
-            cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            // Calibrated Win7 SP1 Backdrop (unfocused) glass with attenuated user chroma + afterglow (~0.35x)
+            vec3 backdropFrost = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+            vec3 rgbBackdrop = backdropFrost * clamp(1.0 - (u_color_bal + u_after_bal * 0.35) * backdropAtten, 0.68, 0.96)
+                             + (luma * afterglow) * (u_after_bal * backdropAtten)
+                             + chroma * (u_color_bal * backdropAtten);
+            vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
+
+            if (u_maximized > 0.5) {
+                vec3 darkGlass = blurredBg * (u_blur_bal * 0.50)
+                               + (luma * afterglow) * (u_after_bal * 0.42)
+                               + chroma * (u_color_bal * 1.45 + 0.14)
+                               + vec3(0.020, 0.024, 0.030);
+                rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
+            }
+
+            rgb += vec3(0.95, 0.985, 1.0) * (upperGloss + streaks);
+            rgb = mix(rgb, vec3(1.0), clamp(rimGlow * mix(0.42, 0.88, u_focused), 0.0, 0.92));
+            rgb = clamp(rgb, 0.0, 1.0);
+
+            if (hasStaticBg > 0.5) {
+                cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            } else {
+                float outAlpha = mix(0.92, 0.99, u_focused);
+                cogl_color_out = vec4(rgb * outAlpha, outAlpha) * shapeAlpha * cogl_color_in;
+            }
         } else {
-            float alphaScale = mix(0.32, 1.12, u_focused);
-            float fbGlassAlpha = clamp(
-                (u_opacity * alphaScale)
-                + upperGloss * mix(0.14, 0.28, u_focused)
-                + streaks * mix(0.25, 0.65, u_focused)
-                + rimGlow * mix(0.22, 0.52, u_focused)
-                + (u_maximized > 0.5 ? 0.24 : 0.0),
-                0.08,
+            // Live Shell.BlurMode.BACKGROUND translucent premultiplied crystal Aero glass:
+            // Airy, luminous Win7 SP1 glass transmission over real-time Gaussian-blurred stage
+            // with bright 60-deg white reflection shafts and crystal-clear unfocused backdrop.
+            float colorWeight = clamp(u_color_bal / max(0.001, u_color_bal + u_after_bal * 0.65), 0.15, 0.90);
+            vec3 activeHue = mix(afterglow, chroma, colorWeight);
+            vec3 activeGlassTint = mix(activeHue, vec3(0.95, 0.98, 1.0), 0.24) + vec3(0.025, 0.028, 0.030);
+            vec3 backdropGlassTint = mix(vec3(0.92, 0.95, 0.98), activeGlassTint, backdropAtten * 0.65);
+            vec3 glassRgb = mix(backdropGlassTint, activeGlassTint, u_focused);
+
+            float activeAlpha = clamp(1.0 - (u_blur_bal * 1.12 + u_after_bal * 0.80), 0.13, 0.72);
+            float backdropAlpha = clamp(activeAlpha * 0.38 + 0.02, 0.06, 0.24);
+            float winAlpha = mix(backdropAlpha, activeAlpha, u_focused);
+
+            if (u_maximized > 0.5) {
+                vec3 maxTint = activeHue * 0.54 + vec3(0.018, 0.022, 0.028);
+                glassRgb = mix(glassRgb, mix(maxTint * 0.78 + vec3(0.10, 0.13, 0.17), maxTint, u_focused), 0.76);
+                winAlpha = mix(winAlpha, mix(0.44, 0.68, u_focused), 0.76);
+            }
+
+            glassRgb += vec3(0.96, 0.99, 1.0) * (upperGloss * 1.15 + streaks * 1.15);
+            glassRgb = mix(glassRgb, vec3(1.0), clamp(rimGlow * mix(0.50, 0.94, u_focused), 0.0, 0.96));
+            glassRgb = clamp(glassRgb, 0.0, 1.0);
+
+            float outAlpha = clamp(
+                winAlpha
+                + upperGloss * mix(0.14, 0.34, u_focused)
+                + streaks * mix(0.24, 0.64, u_focused)
+                + rimGlow * mix(0.24, 0.56, u_focused),
+                0.06,
                 0.86
             );
-            float outAlpha = mix(fbGlassAlpha, mix(0.92, 0.99, u_focused), u_opaque_mode);
-            cogl_color_out = vec4(rgb * outAlpha, outAlpha) * shapeAlpha * cogl_color_in;
+            cogl_color_out = vec4(glassRgb * outAlpha, outAlpha) * shapeAlpha * cogl_color_in;
         }
     }
 `;

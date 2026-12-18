@@ -38,6 +38,8 @@ import os
 import re
 import shutil
 import stat
+import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,6 +57,92 @@ CONTEXT_MAP = {
 }
 
 SIZE_DIR_RE = re.compile(r"^(\d+)x\1$")
+
+
+def _read_png_dimensions(path: Path) -> tuple[int, int] | None:
+    try:
+        with path.open("rb") as fh:
+            hdr = fh.read(24)
+        if len(hdr) < 24 or hdr[:8] != b"\x89PNG\r\n\x1a\n" or hdr[12:16] != b"IHDR":
+            return None
+        w, h = struct.unpack(">II", hdr[16:24])
+        return (int(w), int(h))
+    except OSError:
+        return None
+
+
+def _cover_scale_png(src: Path, dst: Path, target_w: int = 2560, target_h: int = 1440) -> bool:
+    """Cover-crop & upscale a real wallpaper PNG to target_w x target_h (zero pip deps)."""
+    dims = _read_png_dimensions(src)
+    if dims is None:
+        return False
+    sw, sh = dims
+    # Skip tiny synthetic test fixtures or images already at/above target resolution & aspect
+    if sw < 128 or sh < 128 or (sw >= target_w and sh >= target_h):
+        return False
+
+    # 1. Try Pillow if available
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+        with Image.open(src) as im:
+            im_rgb = im.convert("RGB")
+            scale = max(target_w / sw, target_h / sh)
+            nw = max(target_w, int(round(sw * scale)))
+            nh = max(target_h, int(round(sh * scale)))
+            resized = im_rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+            left = max(0, (nw - target_w) // 2)
+            top = max(0, (nh - target_h) // 2)
+            cropped = resized.crop((left, top, left + target_w, top + target_h))
+            cropped.save(dst, format="PNG")
+        return dst.is_file() and _read_png_dimensions(dst) == (target_w, target_h)
+    except Exception:
+        pass
+
+    # 2. Windows built-in .NET System.Drawing HighQualityBicubic cover-crop
+    if os.name == "nt":
+        try:
+            src_esc = str(src).replace("'", "''")
+            dst_esc = str(dst).replace("'", "''")
+            ps_cmd = (
+                "Add-Type -AssemblyName System.Drawing; "
+                f"$src=[System.Drawing.Image]::FromFile('{src_esc}'); "
+                f"$tw={target_w}; $th={target_h}; "
+                "$scale=[Math]::Max($tw / [double]$src.Width, $th / [double]$src.Height); "
+                "$cw=[int][Math]::Round($tw / $scale); $ch=[int][Math]::Round($th / $scale); "
+                "$cx=[int][Math]::Max(0, [Math]::Floor(($src.Width - $cw) / 2.0)); "
+                "$cy=[int][Math]::Max(0, [Math]::Floor(($src.Height - $ch) / 2.0)); "
+                "$bmp=New-Object System.Drawing.Bitmap($tw, $th, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb); "
+                "$g=[System.Drawing.Graphics]::FromImage($bmp); "
+                "$g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; "
+                "$g.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality; "
+                "$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::HighQuality; "
+                "$dstRect=New-Object System.Drawing.Rectangle(0, 0, $tw, $th); "
+                "$srcRect=New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch); "
+                "$g.DrawImage($src, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel); "
+                f"$bmp.Save('{dst_esc}', [System.Drawing.Imaging.ImageFormat]::Png); "
+                "$g.Dispose(); $bmp.Dispose(); $src.Dispose()"
+            )
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=30)
+            if r.returncode == 0 and dst.is_file() and _read_png_dimensions(dst) == (target_w, target_h):
+                return True
+        except Exception:
+            pass
+
+    # 3. Linux/macOS CLI fallback (ffmpeg / magick)
+    vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={target_w}:{target_h}"
+    if shutil.which("ffmpeg"):
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", vf, str(dst)],
+                capture_output=True,
+                timeout=30,
+            )
+            if r.returncode == 0 and dst.is_file() and _read_png_dimensions(dst) == (target_w, target_h):
+                return True
+        except Exception:
+            pass
+
+    return False
 
 
 def _make_writable(path: Path) -> None:
@@ -177,8 +265,11 @@ def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int
                 target = wp_dst / item.name
                 if target.exists():
                     _make_writable(target)
-                shutil.copy2(item, target)
-                _make_writable(target)
+                if item.name == "aero7-logon.png" and _cover_scale_png(item, target, 2560, 1440):
+                    _make_writable(target)
+                else:
+                    shutil.copy2(item, target)
+                    _make_writable(target)
                 wallpapers_copied += 1
                 if item.name == "aero7-logon-brand-zh.png":
                     logon_brand_zh_copied = 1

@@ -33,7 +33,7 @@ export class AeroLockScreenStyler {
             extensionPath: this._extensionPath,
             settings: this._settings,
             lang: getThemeLang(this._settings),
-            translate: (key, lang) => t(key, lang),
+            translate: (key, lang) => t(lang, key),
         });
     }
 
@@ -44,7 +44,7 @@ export class AeroLockScreenStyler {
                 extensionPath: this._extensionPath,
                 settings: this._settings,
                 lang: getThemeLang(this._settings),
-                translate: (key, lang) => t(key, lang),
+                translate: (key, lang) => t(lang, key),
             });
         }
         this._engine.enable();
@@ -55,7 +55,7 @@ export class AeroLockScreenStyler {
             return;
         this._engine.updateSettings({
             lang: getThemeLang(this._settings),
-            translate: (key, lang) => t(key, lang),
+            translate: (key, lang) => t(lang, key),
         });
     }
 

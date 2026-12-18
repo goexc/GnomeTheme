@@ -457,8 +457,10 @@ windowcontrols > button {
     {{colors.caption_bg_bot}} 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 1px 0 0 rgba(255, 255, 255, 0.36),
+    inset -1px 0 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.38);
   /* Win7 UxTheme binary-verified asymmetric transition: 1000ms afterglow fade-out */
   transition: all 1000ms ease-out;
 }
@@ -501,8 +503,10 @@ windowcontrols > button.close {
     {{colors.close_glass_bot}} 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(255, 198, 190, 0.44);
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 1px 0 0 rgba(255, 224, 216, 0.40),
+    inset -1px 0 0 rgba(255, 224, 216, 0.40),
+    inset 0 -1px 0 rgba(248, 186, 164, 0.50);
 }
 
 windowcontrols > button.close:first-child {
@@ -517,7 +521,7 @@ headerbar:backdrop windowcontrols > button,
 headerbar:backdrop windowcontrols > button.close,
 window:backdrop windowcontrols > button,
 window:backdrop windowcontrols > button.close {
-  opacity: 0.86;
+  opacity: 0.90;
   border-color: {{colors.close_backdrop_border}};
   background-color: transparent;
   background-image: linear-gradient(
@@ -529,7 +533,9 @@ window:backdrop windowcontrols > button.close {
   );
   box-shadow:
     inset 0 1px 0 {{colors.close_backdrop_inner_highlight}},
-    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+    inset 1px 0 0 rgba(255, 255, 255, 0.34),
+    inset -1px 0 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32);
 }
 
 windowcontrols > button:backdrop > image,

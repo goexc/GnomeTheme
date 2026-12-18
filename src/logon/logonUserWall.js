@@ -88,7 +88,7 @@ export function buildWin7IdentityHeader(engine, dialog, authPrompt, m) {
             'font-weight: 400;',
             'color: #FFFFFF;',
             `margin-top: ${nameMarginTop}px;`,
-            'text-shadow: 0 1px 3px rgba(0, 0, 0, 0.86);',
+            'text-shadow: 0 1px 4px rgba(0, 20, 48, 0.48);',
         ].join(' '),
     });
     engine._win7UsernameLabel = userLabel;
@@ -104,7 +104,7 @@ export function buildWin7IdentityHeader(engine, dialog, authPrompt, m) {
             'font-weight: 400;',
             'color: rgba(246, 250, 255, 0.96);',
             'margin-top: 2px;',
-            'text-shadow: 0 1px 2px rgba(0, 0, 0, 0.84);',
+            'text-shadow: 0 1px 3px rgba(0, 20, 48, 0.46);',
         ].join(' '),
     });
     engine._win7StatusLabel = statusLabel;

@@ -165,13 +165,13 @@
 }
 
 .aero7-start-root {
-    border-radius: 8px 8px 0 0;
+    border-radius: 10px 10px 0 0;
     border: none;
     box-shadow: 2px 0 14px rgba(0, 12, 28, 0.30);
 }
 
 .aero7-start-glass-backdrop {
-    border-radius: 8px 8px 0 0;
+    border-radius: 10px 10px 0 0;
 }
 
 .aero7-start-frame {
@@ -726,7 +726,6 @@
 }
 
 /* === LOCK SCREEN RUNTIME GLASS ENHANCEMENT === */
-.aero7-unlock-dialog .login-dialog-prompt-entry,
 .aero7-unlock-dialog .unlock-dialog-clock-time {
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.72);
 }
@@ -734,9 +733,29 @@
 .aero7-unlock-dialog .login-dialog-prompt-entry {
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.75);
-    background-color: rgba(255, 255, 255, 0.90);
-    color: #161b22;
+    background-color: rgba(255, 255, 255, 0.96);
+    color: #000000;
+    text-shadow: none;
     box-shadow: 0 0 14px rgba(108, 198, 255, 0.55);
+}
+
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry,
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:hover,
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:focus {
+    border: none;
+    border-radius: 0px;
+    background-color: transparent;
+    color: #000000;
+    text-shadow: none;
+    box-shadow: none;
+}
+
+.aero7-unlock-dialog .login-dialog-prompt-entry StLabel.hint-text,
+.aero7-lock-password-entry StLabel.hint-text,
+.aero7-logon-hint-text {
+    color: #555555;
+    font-style: normal;
+    text-shadow: none;
 }
 
 /* === QUICK LAUNCH FLIP 3D BUTTON & SEPARATOR === */
@@ -1028,7 +1047,7 @@
     font-weight: 400;
     color: #ffffff;
     text-align: center;
-    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.98);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.80);
 }
 
 .aero7-desktop-label-small {
@@ -1041,7 +1060,7 @@
 
 .aero7-desktop-label-125 {
     font-size: 9pt;
-    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.98);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.80);
 }
 
 .aero7-desktop-label-125.aero7-desktop-label-small {
