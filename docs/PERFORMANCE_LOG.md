@@ -36,6 +36,77 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [GDM `Other User` (`root`) 认证状态机根因修复（适配 GNOME Shell 49 `AuthServices` `REUSE_USERNAME` 软重置）] 2026-12-22
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(本次仅改动 `src/logon/` 与 `src/scripts/install.sh` GDM dconf 片段，`aero7-dwm` 零改动，沿用 100.0 基线)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **根因诊断与修复**：
+  - **上游 GNOME Shell 49.5 机制根因实证**：对上游 `libshell-17.so` 内置 `gdm/authServicesLegacy.js`、`gdm/authServices.js` 与 `gdm/loginDialog.js` 源码实测分析确认：GDM 首次调用 `authPrompt.begin({ userName })` 时 `AuthServicesLegacy._selectedMechanism` 初始为 `null`，不立即启动 PAM 会话，而是先发出 `mechanisms-changed` → `LoginDialog._onMechanismsChanged()` 选中 `gdm-password` → `selectMechanism()` → `reset({ softReset: true })` → 触发 `'reset'` 信号并传入 `ResetType.REUSE_USERNAME (= 2)`。旧版 `src/logon/logonAuthPrompt.js` 的 `'reset'` 监听器忽略了 `resetType` 参数，无条件清空 `_pendingOtherUserPassword = null` 并置 `_gdmOtherUserMode = false`，在 PAM 真正下发密码提示前就把用户刚输入的密码丢弃并把表单打回单框密码输入态，造成“登录 `root` 后再次要求输入密码且最终提示密码错误”。
+  - **代码修复与回归单测**（`src/logon/logonConstants.js`、`src/logon/logonAuthPrompt.js`、`src/logon/logonUserWall.js`、`src/scripts/install.sh`、`tests/test_win7_mech_r3_shell_logon.py`、`tests/test_win7_mech_logon_uxtheme.py`）：
+    1. `logonConstants.js` 导出 `RESET_TYPE`（`PROVIDE_USERNAME: 0`、`DONT_PROVIDE_USERNAME: 1`、`REUSE_USERNAME: 2`）；
+    2. `logonAuthPrompt.js` 的 `'reset'` 监听器改为按 `resetType` 分流：当收到 `RESET_TYPE.REUSE_USERNAME` 且存在 `_pendingOtherUserPassword !== null` 时，保留 `_pendingOtherUserPassword`、`_gdmOtherUserMode` 与 `'loading'` 过渡态，等待 PAM 就绪后的 `'prompted'` 信号一次性提交密码；当认证失败触发 `REUSE_USERNAME` 且仍处于 `_gdmOtherUserMode` 时，保留双框模式使点击错误提示 `[OK]` 后回到含原用户名的双输入表单并自动聚焦密码框；在 `syncAuthPromptState()` 中对挂起交接期保持 `'loading'` 防闪烁，在 `setAuthUiState()` 进入 `'error'`/`'welcome'` 时显式清理 `_pendingOtherUserPassword`；
+    3. `logonUserWall.js` 加固 `submitOtherUserForm()`：若上游 PAM 已处于 `_queryingService` 密码提示态（`_entry === _passwordEntry`），对同用户直接提交密码（严禁误切至 `_textEntry` 把用户名当作密码提交）；若用户中途改名则先干净 `reset()` 再重启认证；
+    4. `src/scripts/install.sh` 在写入 `/etc/dconf/db/gdm.d/99-aero7-glass` 时增加条件式 `[org/gnome/desktop/input-sources] sources=[('xkb', 'us')]` 兜底（注：裸金属实测证实 GNOME Shell 49 GDM 会直接读取 `systemd-localed` `X11 Layout`，该日志告警属无害信息且不影响含符号长密码的一次性登录）；
+    5. 新增 Node.js 真运行时状态机回归测试 `test_13_gdm_other_user_gnome49_soft_reset_handoff_and_guard`（完整覆盖 GNOME 49 `REUSE_USERNAME` 软重置交接、错密码重试保留双框模式、PAM 已就绪直提防呆与全量 `PROVIDE_USERNAME` 清理 4 个场景）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`preflight.py --scope all --strict-i18n` **`0 err / 0 warn`**；`js_outline.py --check` **`34/34` OK**；LogonUI/GDM 4 组单测 **`47/47` 全部通过**。
+  - 实时 GDM 物理机 `/dev/uinput` 全链路实测与 KMS 2K 无损抓图验证（`build/captures/verify_gdm_root/gdm_01..05.png`）：
+    1. `gdm_01_wall.png` → `gdm_02_other_form.png`：`Esc` 进入 Win7 横向用户墙 → 选择 `Other User` 进入双输入表单，光标自动聚焦 `User name`；
+    2. `gdm_03_wrong_pw_error.png`：输入 `root` + 错密码回车后 **`111ms`** 内由 `unix_chkpwd` 单次校验拒绝（零二次索要密码），立即呈现 Win7 `Other User` 错误页（`The user name or password is incorrect.` + `[OK]`）；
+    3. `gdm_04_after_error_ok.png`：按回车确认 `[OK]` 后精准返回双输入 `Other User` 表单，完整保留 `root` 用户名且 1px 闪烁光标自动聚焦清空后的密码框；
+    4. `gdm_05_root_logged_in.png`：直接键入正确 `root` 密码并回车，**`103ms`** 内 `gdm-password` 单次认证成功（零二次索要密码、零误报密码错误），呈现 Win7 `Welcome` 过渡并成功开启 `pam_unix(gdm-password:session): session opened for user root(uid=0)` 实时 GUI 会话；
+    5. 验毕清理临时 `root` 测试会话并恢复 GDM 登录界，`coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` SSD 窗口上/左侧 ~5mm 蓝白虚影根因修复（移除误用 `STREAM/971 part 34` 并启用四边平滑暗色解析投影）] 2026-12-20
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(本次仅改动 `aero7-dwm` SSD 阴影管线，GNOME Shell 零改动，沿用 100.0 基线)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **根因诊断与修复**：
+  - **像素级根因实证**：对 Chrome 窗口外围逐像素差分及对图集 `dwm_atlas.png` 中 `STREAM/971 part 34`（`rect=[327, 0, 555, 350]`）实采 RGBA 证明：`part 34` 实际为**左上半透明白色高光遮罩**（上边 `(254,254,254,95)`、左边 `(254,254,254,99)`、中心/右边/底边均为全透明 `(0,0,0,0)`），并非暗色外阴影。旧代码 `push_dwm_atlas_shadow()` 将 `part 34` 渲染在非最大化 SSD 窗口外围 `(-24px, -18px)`（在 27" 2K 屏幕上恰好呈现约 5mm 蓝白虚影，RGB 较壁纸反亮 `+97/+79`）且同时置 `u_draw_shadow = 0.0` 抑制了着色器暗色阴影，导致右/下边无阴影。
+  - **代码修复与单测**（`aero7-dwm/crates/aero7-dwm/src/render/mod.rs`、`render/shaders.rs`）：
+    1. 移除 `push_dwm_atlas_shadow()` 及 `use_atlas_shadow` 分支，通过 `ssd_outer_shadow_pad()` 统一为所有非最大化 SSD 窗口（Google Chrome、Firefox、XWayland 应用等）启用 `AERO_GLASS_FRAME_TEX_SHADER` 的纯暗色双阶段解析阴影（`shCol = vec3(0.004, 0.012, 0.032)`，激活 `24px` / 非激活 `12px`）；
+    2. 校准 `AERO_GLASS_FRAME_TEX_SHADER` 与 `AERO_FRAME_FALLBACK_PIXEL_SHADER` 的阴影扩散半径 `spread = max(u_shadow_pad - shOffset.y - 1.0, 1.0)`（`shOffset.y = mix(2.0, 4.0, u_focused)`），确保上/左/右/下四条外边在触及 `elem_rect` 边界前全部平滑衰减至精确 `0.0`，杜绝底边硬截断接缝；
+    3. 新增 `eval_win7_ssd_drop_shadow_alpha` 及 2 项回归单测：`test_win7_ssd_analytic_shadow_dark_and_zero_at_quad_edges` 与 `test_ssd_outer_shadow_pad_always_uses_analytic_dark_shadow`。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n` 双 **`0 err / 0 warn`**；Rust Workspace **`180/180` 全绿（0 警告：`163` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`）**；Release 二进制原子安装至 `/usr/local/bin/aero7-dwm`。
+  - 隔离 VT3 KMS 2K 无损实拍逐像素差分验收（`07_desktop_bg.png` vs `08_chrome_zero_ghost.png` 与 `cropB_topleft/topright/botleft/botright.png`）：
+    - **上外缘（`d=1..28`）**：`MAX_BRIGHTENING = 0`（旧版 `+97` 虚影归零），柔和暗影 `diff=(-1,-7,-12) → (0,0,0)`；
+    - **左外缘（`d=1..28`）**：`MAX_BRIGHTENING = 0`（旧版 `+79` 虚影归零），平滑暗影 `diff=(-1,-21,-34) → (0,0,0)`；
+    - **右外缘（`d=1..28`）**：`MAX_BRIGHTENING = 0`，与左侧像素级对称 `diff=(-3,-22,-34) → (0,0,0)`；
+    - **下外缘（`d=1..28`）**：`MAX_BRIGHTENING = 0`，饱满 Win7 暗色底影 `diff=(-25,-52,-58) → (-5,-11,-13) → (0,0,0)` 且无硬截断；
+    - 四角 2× 放大复检外框圆角、单胶囊 `_ □ ×` 水晶按钮与双层内蚀刻框均锐利无瑕；全程 `coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
+### [`aero7-dwm` 通用 SSD 窗口毛玻璃/水晶按钮/双层蚀刻内框 1:1 精修与 Google Chrome 1:1 Win7 视觉校准（方案 A）] 2026-12-20
+- **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
+
+  | 会话（Session） | 机制分 `M`（M1/M2/M3/M4） | 现实分 `R`（R1/R2/R3/R4） | 有效分 `min(M, R)` | P0 否决 `Veto` | 评级 `Grade` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `aero7-dwm` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+  | `GNOME 49` | `100.0 (25/30/25/20)` | `100.0 (35/25/20/20)` *(本次仅改动 `aero7-dwm` SSD 渲染器与宿主机用户级 Chrome 封装配置，GNOME Shell 零改动，沿用 100.0 基线)* | **`100.0`** | **`0`** | **`A (RELEASE_READY)`** |
+
+- **根因诊断与精修**：
+  - **`aero7-dwm` SSD 外框精修**（`render/shaders.rs`、`render/mod.rs`、`render/title_text.rs`）：
+    1. 在 `AERO_GLASS_FRAME_TEX_SHADER` 中为非最大化 SSD 窗口（`u_has_ssd > 0.5`）补齐与原生 Aero7 GTK4 窗口一致的轻透冰蓝玻璃釉层（`ssdTopCol`/`ssdBezelCol` 平滑过渡），消除此前 SSD 标题栏偏暗蓝、与原生 GTK4 窗体观感不一致的问题；
+    2. 启用与 `tokens/aero7-tokens.json` 1:1 对齐的无缝单胶囊 Win7 水晶标题按钮（`_ □ ×`，珊瑚红关闭键 + 透亮天蓝最小化/最大化键 + 1px 共享分隔线），彻底消除 `STREAM/971` 三枚独立按钮贴图并排拼接导致的双线白缝/橙缝与中心发暗问题；
+    3. 柔化 `title_text.rs` 亮玻璃文字白色光晕（`glow_gain 4.6→2.7`、`glow_cap 0.92→0.64`）并下调 `p=55` 叠加雾层透明度（`0.72→0.34`），消除标题文字背后过曝白团；
+    4. 将 `AERO_GLASS_FRAME_TEX_SHADER` 与 `AERO_FRAME_FALLBACK_PIXEL_SHADER` 的客户区边界改用精确 `sdBox2D` 双层蚀刻细边（`1px` 深色蚀刻内框 + `1px` 白色微亮外高光，并经 `dist < -1.8 / -2.3` 裁切于外圆角之内），彻底消除底角黑色毛刺；新增回归单测 `test_ssd_frame_shader_seamless_caption_and_double_bevel_cavity`。
+  - **Google Chrome `1:1` 缩放与 Win7 配色校准**（物理机用户配置）：
+    - 用户封装 `~/.local/bin/google-chrome` 启用 `--ozone-platform-hint=auto --disable-features=Vulkan --force-device-scale-factor=1 --enable-wayland-ime --wayland-text-input-version=3`，消除 Chrome 读取 `text-scaling-factor=1.25` 导致的整窗与顶栏 1.25× 过度膨胀（恢复精准 `1400×960`）；
+    - 配置 `Default/Preferences`：`custom_chrome_frame: false`（杜绝重复 `- □ ×` 按钮）、Win7 冰蓝主题配色（`color_scheme2=1`、`user_color2=-11104052`、`color_variant2=1`）与 2K 舒适网页默认缩放 `110%`。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实机端到端验收**：
+  - 预检与单测：`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n` 双 **`0 err / 0 warn`**；Rust Workspace **`178/178` 全绿（0 警告：`161` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`）**；Release 二进制原子安装至 `/usr/local/bin/aero7-dwm`。
+  - 隔离 VT3 KMS 实拍与放大像素复检（`build/captures/verify_chrome/05_chrome_planA_restored.png`、`07_chrome_planA_sidebyside.png`、`cropA_topleft/topright/botright.png`）：
+    - 窗口尺寸精确收敛至 `1400×960`（`focused: true`），右上角 `_ □ ×` 水晶胶囊无缝无暗边且与同屏原生 `aero7-cmd` 完全一致，标题光晕自然通透，底角双层内蚀刻框与 8px 外圆角同心零毛刺，Chrome 冰蓝界面与 Win7 外框高度协调；
+    - 全程 `coredumpctl` **`0`** 崩溃，全部宿主机受保护在线生产服务保持 `active` 零中断。
+
 ### [全新仿 Windows 7 `cmd.exe` 原生 GTK4/VTE 命令行窗口（`aero7-cmd` / `org.aero7.CommandPrompt`）双会话上线与 `aero7-dwm` 全入口接管] 2026-12-18
 - **双维度独立记分卡（依据 [docs/EVALUATION_STANDARD.md](EVALUATION_STANDARD.md)）**：
 
