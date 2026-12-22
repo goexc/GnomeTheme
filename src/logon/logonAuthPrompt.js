@@ -10,6 +10,7 @@ import St from 'gi://St';
 import {
     AUTH_STATUS,
     FLOATING_PROMPT_CLASS,
+    RESET_TYPE,
     _clamp,
     _logOnce,
 } from './logonConstants.js';
@@ -932,6 +933,9 @@ export function setAuthUiState(engine, authPrompt, nextState, errorText = null) 
     const showSpin = nextState === 'loading' || nextState === 'welcome';
     const showError = nextState === 'error';
 
+    if (showError || nextState === 'welcome')
+        engine._pendingOtherUserPassword = null;
+
     if (!showInput)
         stopCaretBlink(engine, false);
 
@@ -1152,6 +1156,15 @@ export function syncAuthPromptState(engine, authPrompt) {
         return;
     }
     if (status === AUTH_STATUS.VERIFICATION_IN_PROGRESS) {
+        setAuthUiState(engine, authPrompt, 'loading');
+        return;
+    }
+
+    // Preserve the Win7 Welcome spinner while GDM Other User is handing off the username
+    // and awaiting GNOME Shell 49's mechanism auto-selection soft-reset + PAM password prompt.
+    if (engine._mode === 'gdm' && engine._gdmOtherUserMode &&
+        engine._pendingOtherUserPassword !== null &&
+        (status === AUTH_STATUS.VERIFYING || status === AUTH_STATUS.NOT_VERIFYING)) {
         setAuthUiState(engine, authPrompt, 'loading');
         return;
     }
@@ -1572,11 +1585,24 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
                 if (engine._authUiState === 'input')
                     refocusPasswordEntry(engine, authPrompt);
             });
+        } else if (engine._mode === 'gdm' && !engine._gdmOtherUserMode &&
+            engine._authUiState === 'input' && authPrompt._entry === authPrompt._passwordEntry) {
+            refocusPasswordEntry(engine, authPrompt);
         }
     });
-    engine._sub(engine._authPromptSignals, authPrompt, 'reset', () => {
+    engine._sub(engine._authPromptSignals, authPrompt, 'reset', (_p, resetType) => {
+        const isReuseUsername = resetType === RESET_TYPE.REUSE_USERNAME;
+        // GNOME Shell 49 AuthServices auto-selects `gdm-password` during the first
+        // `begin({ userName })` via `reset({ softReset: true })` -> `ResetType.REUSE_USERNAME`
+        // before PAM ever emits `secret-info-query`. Preserve the queued Other User password
+        // and mode across this internal handoff so PAM receives it in one shot.
+        if (engine._mode === 'gdm' && engine._gdmOtherUserMode &&
+            engine._pendingOtherUserPassword !== null && isReuseUsername) {
+            setAuthUiState(engine, authPrompt, 'loading');
+            return;
+        }
         engine._pendingOtherUserPassword = null;
-        if (!engine._enteringOtherUserMode)
+        if (!engine._enteringOtherUserMode && !isReuseUsername)
             engine._gdmOtherUserMode = false;
         if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
             engine._otherUserPassEntry.text = '';
@@ -1594,10 +1620,13 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
             });
             return;
         }
-        if (!engine._gdmOtherUserMode)
+        if (!engine._gdmOtherUserMode) {
             setAuthUiState(engine, authPrompt, 'input');
-        else
+        } else if (isReuseUsername) {
+            setAuthUiState(engine, authPrompt, 'input');
+        } else {
             syncCapsLockBalloon(engine, authPrompt);
+        }
     });
 
     if (authPrompt._message) {

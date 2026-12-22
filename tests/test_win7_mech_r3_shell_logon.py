@@ -825,6 +825,214 @@ console.log('LOGON_HOTPLUG_OK');
 """
         self.assertEqual(_run_node_eval(js), "LOGON_HOTPLUG_OK")
 
+    def test_13_gdm_other_user_gnome49_soft_reset_handoff_and_guard(self) -> None:
+        """Fix #13: Preserve Other User password across GNOME 49 soft-reset (REUSE_USERNAME) & guard direct PAM prompt."""
+        const_src = _strip_js_comments((LOGON_DIR / "logonConstants.js").read_text(encoding="utf-8"))
+        ap_src = _strip_js_comments((LOGON_DIR / "logonAuthPrompt.js").read_text(encoding="utf-8"))
+        uw_src = _strip_js_comments((LOGON_DIR / "logonUserWall.js").read_text(encoding="utf-8"))
+
+        self.assertIn("export const RESET_TYPE", const_src)
+        self.assertIn("REUSE_USERNAME: 2", const_src)
+        self.assertIn("resetType === RESET_TYPE.REUSE_USERNAME", ap_src)
+        self.assertIn("authPrompt._queryingService && authPrompt._entry === authPrompt._passwordEntry", uw_src)
+
+        sub_m = re.search(r"export function submitOtherUserForm\s*\([^)]*\)\s*\{", uw_src)
+        self.assertIsNotNone(sub_m)
+        sub_body, _ = _extract_brace_block(uw_src, sub_m.end() - 1)
+        sub_fn = uw_src[sub_m.start() : sub_m.end() - 1] + sub_body
+        sub_fn = sub_fn.replace("export function ", "function ")
+
+        sync_m = re.search(r"export function syncAuthPromptState\s*\([^)]*\)\s*\{", ap_src)
+        self.assertIsNotNone(sync_m)
+        sync_body, _ = _extract_brace_block(ap_src, sync_m.end() - 1)
+        sync_fn = ap_src[sync_m.start() : sync_m.end() - 1] + sync_body
+        sync_fn = sync_fn.replace("export function ", "function ")
+
+        # Extract the exact `'prompted'` and `'reset'` listener blocks from dressAuthPrompt
+        prompted_m = re.search(r"engine\._sub\(engine\._authPromptSignals,\s*authPrompt,\s*'prompted',\s*\(\)\s*=>\s*\{", ap_src)
+        reset_m = re.search(r"engine\._sub\(engine\._authPromptSignals,\s*authPrompt,\s*'reset',\s*\(_p,\s*resetType\)\s*=>\s*\{", ap_src)
+        self.assertIsNotNone(prompted_m)
+        self.assertIsNotNone(reset_m)
+        prompted_body, _ = _extract_brace_block(ap_src, prompted_m.end() - 1)
+        reset_body, _ = _extract_brace_block(ap_src, reset_m.end() - 1)
+
+        js = f"""
+const AUTH_STATUS = {{ NOT_VERIFYING: 0, VERIFYING: 1, VERIFICATION_FAILED: 2, VERIFICATION_SUCCEEDED: 3, VERIFICATION_CANCELLED: 4, VERIFICATION_IN_PROGRESS: 5 }};
+const RESET_TYPE = {{ PROVIDE_USERNAME: 0, DONT_PROVIDE_USERNAME: 1, REUSE_USERNAME: 2 }};
+const _logOnce = (k, e, m) => {{ throw new Error(`Unexpected logOnce ${{k}}: ${{m}}: ${{e}}`); }};
+const mapLogonAuthErrorMessage = (_e, t) => t || 'err';
+const syncEntryHint = () => {{}};
+const syncCapsLockBalloon = () => {{}};
+const refocusPasswordEntry = (e, ap) => {{ e._refocused = (e._refocused || 0) + 1; }};
+const cancelBtn = null;
+const mainBox = {{ visible: true }};
+const m = {{}};
+
+let uiStates = [];
+function setAuthUiState(engine, _ap, nextState) {{
+  engine._authUiState = nextState;
+  if (nextState === 'error' || nextState === 'welcome') engine._pendingOtherUserPassword = null;
+  uiStates.push(nextState);
+}}
+
+{sub_fn}
+{sync_fn}
+
+function makeHarness() {{
+  const answered = [];
+  const signals = {{}};
+  const makeEntry = () => ({{
+    text: '',
+    reactive: true,
+    grab_key_focus() {{}},
+    clutter_text: {{ emit() {{}} }},
+  }});
+  const authPrompt = {{
+    _textEntry: makeEntry(),
+    _passwordEntry: makeEntry(),
+    _entry: null,
+    _queryingService: null,
+    _preemptiveAnswer: null,
+    _message: {{ opacity: 0, text: '', has_style_class_name: () => false }},
+    verificationStatus: AUTH_STATUS.NOT_VERIFYING,
+    updateEntry(secret) {{ this._entry = secret ? this._passwordEntry : this._textEntry; }},
+    clear() {{ this._entry.text = ''; this._textEntry.text = ''; this._passwordEntry.text = ''; }},
+    getAnswer() {{ const a = this._preemptiveAnswer ?? this._entry.text; this._preemptiveAnswer = null; return a; }},
+    emit(sig, ...args) {{ (signals[sig] || []).forEach(fn => fn(this, ...args)); }},
+    on(sig, fn) {{ (signals[sig] ||= []).push(fn); }},
+    reset(opts = {{}}) {{
+      this.verificationStatus = AUTH_STATUS.NOT_VERIFYING;
+      this._queryingService = null;
+      this.clear();
+      this.updateEntry(true);
+      this.emit('reset', opts.softReset ? RESET_TYPE.REUSE_USERNAME : RESET_TYPE.PROVIDE_USERNAME);
+    }},
+    begin({{ userName }}) {{
+      this.verificationStatus = AUTH_STATUS.VERIFYING;
+      syncAuthPromptState(engine, this);
+      this._lastBeginUser = userName;
+    }},
+    _activateNext() {{
+      this.verificationStatus = AUTH_STATUS.VERIFICATION_IN_PROGRESS;
+      if (this._queryingService) {{
+        answered.push([this._queryingService, this._entry.text]);
+      }} else {{
+        this._preemptiveAnswer = this._entry.text;
+        this.emit('next');
+      }}
+    }},
+  }};
+  authPrompt._entry = authPrompt._textEntry;
+
+  const dialog = {{
+    _userName: null,
+    _hideUserListAskForUsernameAndBeginVerification() {{
+      authPrompt.updateEntry(false);
+      this._nextReady = true;
+    }},
+  }};
+  authPrompt.on('next', () => {{
+    if (!dialog._nextReady) return;
+    dialog._nextReady = false;
+    const ans = authPrompt.getAnswer();
+    dialog._userName = ans;
+    authPrompt.clear();
+    authPrompt.begin({{ userName: ans }});
+  }});
+
+  const engine = {{
+    _mode: 'gdm',
+    _gdmOtherUserMode: true,
+    _enteringOtherUserMode: false,
+    _pendingOtherUserPassword: null,
+    _authUiState: 'input',
+    _refocusEntryOnPrompt: false,
+    _otherUserFormBox: {{ visible: true }},
+    _otherUserNameEntry: makeEntry(),
+    _otherUserPassEntry: makeEntry(),
+    _errorOkBtn: {{ grab_key_focus() {{}} }},
+    _setAuthUiState: (ap, st) => setAuthUiState(engine, ap, st),
+    _refreshWin7IdentityHeader: () => {{}},
+    _scheduleIdle: (fn) => fn(),
+  }};
+
+  const onPrompted = () => {prompted_body};
+  const onReset = (_p, resetType) => {reset_body};
+  authPrompt.on('prompted', onPrompted);
+  authPrompt.on('reset', onReset);
+
+  return {{ engine, dialog, authPrompt, answered }};
+}}
+
+// Case 1: GNOME Shell 49 Other User flow with AuthServices softReset (REUSE_USERNAME) before PAM prompt
+{{
+  uiStates = [];
+  const {{ engine, dialog, authPrompt, answered }} = makeHarness();
+  dialog._hideUserListAskForUsernameAndBeginVerification();
+  engine._otherUserNameEntry.text = 'root';
+  engine._otherUserPassEntry.text = 'RootSecret!123';
+  submitOtherUserForm(engine, dialog, authPrompt);
+
+  if (dialog._userName !== 'root') throw new Error('Expected username root, got ' + dialog._userName);
+  if (engine._authUiState !== 'loading') throw new Error('VERIFYING flashed back to ' + engine._authUiState);
+  if (engine._pendingOtherUserPassword !== 'RootSecret!123') throw new Error('Lost pending password before softReset');
+
+  // GNOME 49 AuthServicesLegacy selects gdm-password -> reset({{ softReset: true }}) -> REUSE_USERNAME!
+  authPrompt.reset({{ softReset: true }});
+  if (!engine._gdmOtherUserMode) throw new Error('REUSE_USERNAME wiped _gdmOtherUserMode!');
+  if (engine._pendingOtherUserPassword !== 'RootSecret!123') throw new Error('REUSE_USERNAME wiped _pendingOtherUserPassword!');
+  if (engine._authUiState !== 'loading') throw new Error('REUSE_USERNAME exited loading state: ' + engine._authUiState);
+
+  // LoginDialog._onReset(REUSE_USERNAME) re-begins for root -> PAM sends secret-info-query("Password:")
+  authPrompt.begin({{ userName: 'root' }});
+  authPrompt._queryingService = 'gdm-password';
+  authPrompt.updateEntry(true);
+  authPrompt.emit('prompted');
+
+  if (answered.length !== 1 || answered[0][0] !== 'gdm-password' || answered[0][1] !== 'RootSecret!123')
+    throw new Error('Expected single PAM handoff with real password, got ' + JSON.stringify(answered));
+  if (engine._pendingOtherUserPassword !== null) throw new Error('Pending password was not cleared after handoff');
+  if (uiStates.includes('input')) throw new Error('UI flashed input during handoff: ' + JSON.stringify(uiStates));
+}}
+
+// Case 2: Wrong password failure -> REUSE_USERNAME soft-reset MUST keep _gdmOtherUserMode=true for error retry
+{{
+  const {{ engine, dialog, authPrompt }} = makeHarness();
+  engine._gdmOtherUserMode = true;
+  engine._pendingOtherUserPassword = null;
+  setAuthUiState(engine, authPrompt, 'error');
+  authPrompt.reset({{ softReset: true }});
+  if (!engine._gdmOtherUserMode) throw new Error('Auth failure REUSE_USERNAME exited Other User mode!');
+  if (engine._authUiState !== 'error') throw new Error('Error box was dismissed prematurely by soft-reset!');
+}}
+
+// Case 3: Defensive guard — submitOtherUserForm while PAM is already asking for password sends password, NEVER username!
+{{
+  const {{ engine, dialog, authPrompt, answered }} = makeHarness();
+  dialog._userName = 'root';
+  authPrompt._queryingService = 'gdm-password';
+  authPrompt.updateEntry(true);
+  engine._otherUserNameEntry.text = 'root';
+  engine._otherUserPassEntry.text = 'DirectPass!456';
+  submitOtherUserForm(engine, dialog, authPrompt);
+  if (answered.length !== 1 || answered[0][1] !== 'DirectPass!456')
+    throw new Error('Direct password guard failed: ' + JSON.stringify(answered));
+}}
+
+// Case 4: Full reset (PROVIDE_USERNAME) clears _pendingOtherUserPassword and exits Other User mode
+{{
+  const {{ engine, authPrompt }} = makeHarness();
+  engine._gdmOtherUserMode = true;
+  engine._pendingOtherUserPassword = 'stale';
+  authPrompt.reset({{ softReset: false }});
+  if (engine._gdmOtherUserMode) throw new Error('PROVIDE_USERNAME did not exit Other User mode');
+  if (engine._pendingOtherUserPassword !== null) throw new Error('PROVIDE_USERNAME leaked pending password');
+}}
+
+console.log('LOGON_OTHER_USER_G49_OK');
+"""
+        self.assertEqual(_run_node_eval(js), "LOGON_OTHER_USER_G49_OK")
+
 
 if __name__ == "__main__":
     unittest.main()

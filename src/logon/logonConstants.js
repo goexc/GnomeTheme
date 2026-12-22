@@ -28,6 +28,13 @@ export const AUTH_STATUS = {
     VERIFICATION_IN_PROGRESS: 5,
 };
 
+// Mirrors GNOME Shell ResetType enum values (gdm/authPrompt.js)
+export const RESET_TYPE = {
+    PROVIDE_USERNAME: 0,
+    DONT_PROVIDE_USERNAME: 1,
+    REUSE_USERNAME: 2,
+};
+
 // Authentic Windows 7 authui.dll UIFILE #12400 sprite filename catalog
 export const LOGON_SPRITE_IDS = {
     avatarFrame125: 'avatar-frame-125.png',

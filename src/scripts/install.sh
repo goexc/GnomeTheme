@@ -1202,6 +1202,23 @@ font-hinting='full'
 GDMEOF
       fi
     fi
+    # Guard against GDM IBus `Cannot find engine xkb:cn::zho.` error storm when host X11 layout
+    # is `cn` (which is identical to `us(basic)` in XKB) but IBus simple.xml omits `xkb:cn::*`.
+    GDM_X11_LAYOUT=""
+    if command -v localectl >/dev/null 2>&1; then
+      GDM_X11_LAYOUT="$(localectl status 2>/dev/null | awk -F: '/X11 Layout/{gsub(/[ \t]/,"",$2); print $2; exit}' || true)"
+    fi
+    if [[ "${GDM_X11_LAYOUT}" == "cn" ]] && [[ -f /usr/share/ibus/component/simple.xml ]] && \
+       grep -q '<name>xkb:us::eng</name>' /usr/share/ibus/component/simple.xml 2>/dev/null && \
+       ! grep -q '<name>xkb:cn:' /usr/share/ibus/component/simple.xml 2>/dev/null; then
+      if [[ -s "${GDM_DCONF_FILE}" ]]; then
+        printf '\n' >> "${GDM_DCONF_FILE}"
+      fi
+      cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+[org/gnome/desktop/input-sources]
+sources=[('xkb', 'us')]
+GDMEOF
+    fi
     if [[ -s "${GDM_DCONF_FILE}" ]]; then
       chmod 0644 "${GDM_DCONF_FILE}"
     else

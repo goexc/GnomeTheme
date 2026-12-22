@@ -180,13 +180,15 @@ class TestMech1LogonCredentialStateMachine(unittest.TestCase):
         self.assertIn("invokeSwitchUser(engine, dialog)", self.wall_js)
 
         # authPrompt 'reset' signal clears _pendingOtherUserPassword and _gdmOtherUserMode
+        # on full reset while preserving them across GNOME 49 soft-reset (REUSE_USERNAME)
         reset_blk = re.search(
-            r"authPrompt,\s*'reset',\s*\(\)\s*=>\s*\{(.*?)^\s*\}\);",
+            r"authPrompt,\s*'reset',\s*\([^)]*\)\s*=>\s*\{(.*?)^\s*\}\);",
             self.auth_js,
             flags=re.MULTILINE | re.DOTALL,
         )
         self.assertIsNotNone(reset_blk, "authPrompt reset handler missing")
         body = reset_blk.group(1)
+        self.assertIn("RESET_TYPE.REUSE_USERNAME", body)
         self.assertIn("engine._pendingOtherUserPassword = null;", body)
         self.assertIn("engine._gdmOtherUserMode = false;", body)
         self.assertIn("_enteringOtherUserMode", body)

@@ -308,7 +308,7 @@ export function buildOtherUserForm(engine, dialog, authPrompt, m) {
     return engine._trackInjected(box);
 }
 
-export function submitOtherUserForm(engine, _dialog, authPrompt) {
+export function submitOtherUserForm(engine, dialog, authPrompt) {
     if (!authPrompt || authPrompt.is_finalized?.())
         return;
     const username = String(engine._otherUserNameEntry?.text || '').trim();
@@ -319,6 +319,41 @@ export function submitOtherUserForm(engine, _dialog, authPrompt) {
     const password = String(engine._otherUserPassEntry?.text || '');
     if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
         engine._otherUserPassEntry.text = '';
+
+    // Defensive guard: if PAM is already actively prompting for a secret password,
+    // NEVER switch to _textEntry and send `username` as the PAM password!
+    if (authPrompt._queryingService && authPrompt._entry === authPrompt._passwordEntry) {
+        const activeUser = String(dialog?._userName || '').trim();
+        if (!activeUser || activeUser === username) {
+            engine._pendingOtherUserPassword = null;
+            engine._setAuthUiState(authPrompt, 'loading');
+            try {
+                authPrompt._passwordEntry.reactive = true;
+                authPrompt._passwordEntry.text = password;
+                if (typeof authPrompt._activateNext === 'function')
+                    authPrompt._activateNext();
+                else
+                    authPrompt._passwordEntry.clutter_text?.emit?.('activate');
+            } catch (err) {
+                engine._setAuthUiState(authPrompt, 'input');
+                _logOnce('other-user-direct-pw-submit', err, 'Failed to submit direct Other User password');
+            }
+            return;
+        }
+        // User edited the username to a different account while PAM was prompting the previous one:
+        // cleanly reset and start a fresh username prompt before submitting the new credentials.
+        engine._enteringOtherUserMode = true;
+        try {
+            authPrompt.reset?.();
+            engine._gdmOtherUserMode = true;
+            if (dialog && typeof dialog._hideUserListAskForUsernameAndBeginVerification === 'function')
+                dialog._hideUserListAskForUsernameAndBeginVerification();
+        } catch (err) {
+            _logOnce('other-user-switch-reset', err, 'Failed to reset stale PAM prompt for changed username');
+        } finally {
+            engine._enteringOtherUserMode = false;
+        }
+    }
 
     engine._pendingOtherUserPassword = password;
     engine._setAuthUiState(authPrompt, 'loading');
