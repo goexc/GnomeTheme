@@ -330,7 +330,7 @@ impl PangoCairoFfi {
                                     let (glow_gain, glow_cap, halo_rgb) = if is_dark_glass {
                                         (if focused { 3.8f32 } else { 2.6f32 }, if focused { 0.72f32 } else { 0.52f32 }, [0.02f32, 0.05f32, 0.10f32])
                                     } else {
-                                        (if focused { 4.6f32 } else { 3.2f32 }, if focused { 0.92f32 } else { 0.76f32 }, [1.0f32, 1.0f32, 1.0f32])
+                                        (if focused { 2.7f32 } else { 2.0f32 }, if focused { 0.64f32 } else { 0.46f32 }, [1.0f32, 1.0f32, 1.0f32])
                                     };
 
                                     if !f_ptr.is_null() && f_stride >= w * 4 {

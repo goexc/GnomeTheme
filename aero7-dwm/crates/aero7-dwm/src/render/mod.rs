@@ -442,7 +442,7 @@ fn push_dwm_atlas_sprite(
 /// Render authentic Win7 `STREAM/971` caption buttons (Normal/Hover/Pressed/Disabled + single-Close
 /// dialog capsule), 125% DPI crisp glyphs (`p=13, 22, 26, 30`), and outer radial hover bloom glows
 /// (`p=11, 16`) directly from the shared `dwm_atlas.png` GPU texture (front-to-back order).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 fn push_dwm_atlas_caption_cluster(
     elements: &mut Vec<AeroRenderElements>,
     renderer: &mut GlesRenderer,
@@ -698,48 +698,24 @@ fn push_dwm_atlas_caption_cluster(
     }
 }
 
-/// Push `STREAM/971` p=34 9-slice outer drop shadow BEHIND a restored glass window frame.
-/// Returns `true` when the atlas shadow was drawn (so analytic shader shadow should be suppressed).
-#[allow(clippy::too_many_arguments)]
-fn push_dwm_atlas_shadow(
-    elements: &mut Vec<AeroRenderElements>,
-    renderer: &mut GlesRenderer,
-    shaders: &AeroShaders,
-    skin_cache: &AeroSkinCache,
-    frame_rect: Rectangle<i32, smithay::utils::Logical>,
-    is_focused: bool,
-    win_alpha: f32,
-    scale: f64,
-) -> bool {
-    let Some((ref atlas_tex, atlas_sz)) = skin_cache.dwm_atlas_tex else {
-        return false;
-    };
-    let state_idx = if is_focused { 0 } else { 1 };
-    let Some((src, sm)) = skin_cache.dwm_atlas_manifest.part_state_rect(34, state_idx) else {
-        return false;
-    };
-    let (pad_x, pad_top, pad_bot) = if is_focused {
-        (AERO_SHADOW_PAD_ACTIVE_PX, 18, AERO_SHADOW_PAD_ACTIVE_PX + 4)
+/// Compute outer analytic drop shadow pad for an SSD window frame.
+///
+/// NOTE: We deliberately DO NOT draw Win7 `STREAM/971` part 34 as an outer shadow because live RGBA
+/// sampling of `dwm_atlas.png` proved part 34 is a top-left white translucent highlight mask
+/// (`RGBA=(254,254,254,95..99)` on top/left, `(0,0,0,0)` on right/bottom) — placing it outside the
+/// window produced an ~18px top + 24px left bright white-blue ghost while leaving right/bottom bare.
+/// `AERO_GLASS_FRAME_TEX_SHADER`'s dual-stage dark analytic shadow produces authentic Win7 dark drop
+/// shadows on all four edges with zero bright ghosting.
+fn ssd_outer_shadow_pad(uses_ssd: bool, is_maximized: bool, is_focused: bool) -> i32 {
+    if uses_ssd && !is_maximized {
+        if is_focused {
+            AERO_SHADOW_PAD_ACTIVE_PX
+        } else {
+            AERO_SHADOW_PAD_BACKDROP_PX
+        }
     } else {
-        (AERO_SHADOW_PAD_BACKDROP_PX, 10, AERO_SHADOW_PAD_BACKDROP_PX + 4)
-    };
-    let sh_rect = Rectangle::new(
-        Point::from((frame_rect.loc.x - pad_x, frame_rect.loc.y - pad_top)),
-        Size::from((frame_rect.size.w + pad_x * 2, frame_rect.size.h + pad_top + pad_bot)),
-    );
-    push_dwm_atlas_sprite(
-        elements,
-        renderer,
-        shaders,
-        atlas_tex,
-        atlas_sz,
-        src,
-        sm,
-        sh_rect,
-        win_alpha * if is_focused { 0.90 } else { 0.62 },
-        scale,
-    );
-    true
+        0
+    }
 }
 
 fn push_wallpaper_element(
@@ -804,7 +780,6 @@ pub fn build_frame_elements(
     let afterglow_rgb = state.shell.settings.win7_afterglow_rgb();
 
     skin_cache.ensure_loaded(renderer);
-    let has_dwm_atlas = skin_cache.dwm_atlas_tex.is_some();
 
     let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(96);
 
@@ -1587,7 +1562,7 @@ pub fn build_frame_elements(
                                     src55,
                                     sm55,
                                     mist_rect,
-                                    win_alpha * if is_focused { 0.72 } else { 0.45 },
+                                    win_alpha * if is_focused { 0.34 } else { 0.20 },
                                     scale,
                                 );
                             }
@@ -1648,41 +1623,14 @@ pub fn build_frame_elements(
             };
             let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
             let title_h = if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 };
-            let draw_proc_caption = if uses_ssd && has_dwm_atlas { 0.0f32 } else { 1.0f32 };
-            let use_atlas_shadow = uses_ssd
-                && !is_max
-                && has_dwm_atlas
-                && skin_cache.dwm_atlas_manifest.part_state_rect(34, 0).is_some();
-
-            // Front-to-back: Real Win7 `STREAM/971` caption buttons, 125% DPI glyphs, bevels & outer hover bloom glows!
-            if uses_ssd && has_dwm_atlas {
-                push_dwm_atlas_caption_cluster(
-                    &mut elements,
-                    renderer,
-                    shaders,
-                    skin_cache,
-                    frame_geo.outer,
-                    is_focused,
-                    is_max,
-                    hover_glow,
-                    btn_state,
-                    win_alpha,
-                    scale,
-                );
-            }
+            // Render Win7 caption cluster seamlessly inside AERO_GLASS_FRAME_TEX_SHADER (calibrated 1:1 to
+            // tokens/aero7-tokens.json, eliminating 3-piece STREAM/971 sprite double-divider seams!)
+            let draw_proc_caption = if uses_ssd { 1.0f32 } else { 0.0f32 };
 
             for (frame_rect, ext_margins) in &glass_quads {
                 let frame_rect = *frame_rect;
                 let ext_margins = *ext_margins;
-                let shadow_pad = if uses_ssd && !is_max && !use_atlas_shadow {
-                    if is_focused {
-                        AERO_SHADOW_PAD_ACTIVE_PX
-                    } else {
-                        AERO_SHADOW_PAD_BACKDROP_PX
-                    }
-                } else {
-                    0
-                };
+                let shadow_pad = ssd_outer_shadow_pad(uses_ssd, is_max, is_focused);
                 let elem_rect = Rectangle::new(
                     Point::from((frame_rect.loc.x - shadow_pad, frame_rect.loc.y - shadow_pad)),
                     Size::from((frame_rect.size.w + shadow_pad * 2, frame_rect.size.h + shadow_pad * 2)),
@@ -1780,7 +1728,7 @@ pub fn build_frame_elements(
                                 Uniform::new("u_glass_balances", glass_balances),
                                 Uniform::new("u_ext_refl", if has_ext_refl { 1.0f32 } else { 0.0f32 }),
                                 Uniform::new("u_draw_proc_caption", draw_proc_caption),
-                                Uniform::new("u_draw_shadow", if use_atlas_shadow { 0.0f32 } else { 1.0f32 }),
+                                Uniform::new("u_draw_shadow", if shadow_pad > 0 { 1.0f32 } else { 0.0f32 }),
                             ],
                         )));
                     }
@@ -1811,20 +1759,6 @@ pub fn build_frame_elements(
                     )));
                 }
             }
-
-            // Front-to-back: `STREAM/971` p=34 9-slice outer drop shadow sits BEHIND the glass frame!
-            if use_atlas_shadow {
-                let _ = push_dwm_atlas_shadow(
-                    &mut elements,
-                    renderer,
-                    shaders,
-                    skin_cache,
-                    frame_geo.outer,
-                    is_focused,
-                    win_alpha,
-                    scale,
-                );
-            }
         }
     }
 
@@ -1846,4 +1780,17 @@ pub fn build_frame_elements(
     // 6. Bottommost: Real PNG/BYOA Desktop Wallpaper
     push_wallpaper_element(&mut elements, renderer, shaders, wallpaper_tex.as_ref(), out_geo.size, scale);
     (elements, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ssd_outer_shadow_pad_always_uses_analytic_dark_shadow() {
+        assert_eq!(ssd_outer_shadow_pad(true, false, true), AERO_SHADOW_PAD_ACTIVE_PX);
+        assert_eq!(ssd_outer_shadow_pad(true, false, false), AERO_SHADOW_PAD_BACKDROP_PX);
+        assert_eq!(ssd_outer_shadow_pad(true, true, true), 0);
+        assert_eq!(ssd_outer_shadow_pad(false, false, true), 0);
+    }
 }

@@ -269,7 +269,7 @@ uniform vec3 u_afterglow_rgb;   // Win7 separate Afterglow RGB (saturation-boost
 uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
 uniform float u_ext_refl;       // 1.0 = external reflection texture pass follows, 0.0 = procedural \ reflection
 uniform float u_draw_proc_caption; // 1.0 = draw procedural caption buttons, 0.0 = STREAM/971 atlas sprites drawn on top
-uniform float u_draw_shadow;    // 1.0 = draw analytic outer drop shadow, 0.0 = STREAM/971 p=34 atlas shadow drawn behind
+uniform float u_draw_shadow;    // 1.0 = draw analytic dark outer drop shadow, 0.0 = suppressed (e.g. offscreen thumbnail)
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -342,14 +342,15 @@ void main() {
     float effRadius = (u_maximized > 0.5) ? 0.0 : u_radius;
     float dist = sdRoundRect(centered, halfFrame - vec2(0.5), effRadius);
 
-    // 1. Outside glass frame -> authentic Win7 asymmetric dual-stage drop shadow (Active 24px / Backdrop 12px)
+    // 1. Outside glass frame -> authentic Win7 asymmetric dual-stage dark drop shadow (Active 24px / Backdrop 12px)
     if (dist > 0.55) {
         if (u_draw_shadow < 0.5 || u_shadow_pad <= 0.5 || u_maximized > 0.5) {
             discard;
         }
-        vec2 shOffset = vec2(0.0, mix(2.0, 4.5, u_focused));
+        vec2 shOffset = vec2(0.0, mix(2.0, 4.0, u_focused));
         float sDist = sdRoundRect(centered - shOffset, halfFrame - vec2(0.5), effRadius + 1.0);
-        float spread = max(u_shadow_pad - 1.0, 1.0);
+        // Guarantee smooth fade to exact 0.0 strictly inside `u_shadow_pad` on ALL 4 edges (including bottom!)
+        float spread = max(u_shadow_pad - shOffset.y - 1.0, 1.0);
         float edgeCutoff = 1.0 - smoothstep(spread * 0.54, spread, max(sDist, 0.0));
         float umbra = exp(-max(sDist, 0.0) * (4.8 / spread));
         float penumbra = exp(-max(sDist, 0.0) * (2.2 / spread));
@@ -413,7 +414,15 @@ void main() {
         rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
     }
 
-    // Subtle Win7 upper titlebar curved sheen (gentle glass dome highlight, no harsh flat step)
+    // Subtle Win7 upper titlebar curved sheen + unified crystalline SSD glaze matching native Aero7 GTK4 windows
+    if (u_has_ssd > 0.5 && u_maximized < 0.5) {
+        vec3 ssdTopCol = mix(vec3(1.0), u_tint_rgb, 0.08);
+        vec3 ssdBezelCol = mix(u_tint_rgb, vec3(0.92, 0.96, 1.0), 0.46);
+        float topBlend = clamp(1.0 - px.y / 36.0, 0.0, 1.0);
+        vec3 glazeCol = mix(ssdBezelCol, ssdTopCol, topBlend * 0.65);
+        float glazeAlpha = mix(0.06, 0.14, u_focused) + topBlend * mix(0.03, 0.08, u_focused);
+        rgb = mix(rgb, glazeCol, glazeAlpha);
+    }
     float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / 24.0, 0.0, 1.0)), 2.4)
                      * mix(0.035, 0.095, u_focused);
     rgb += vec3(0.94, 0.98, 1.0) * topSheen;
@@ -499,29 +508,35 @@ void main() {
 
             vec3 btnRgb = rgb;
             if (isClose) {
-                float hov = pow(clamp(clsGlow, 0.0, 1.0), 1.25);
-                vec3 topActive = mix(vec3(0.86, 0.55, 0.50), vec3(0.99, 0.66, 0.58), hov);
-                vec3 botActive = mix(vec3(0.68, 0.16, 0.11), vec3(0.96, 0.22, 0.12), hov);
-                vec3 ember = vec3(1.0, 0.46, 0.24) * smoothstep(0.62, 1.0, localY) * (0.28 + hov * 0.42);
-                vec3 rubyFill = mix(botActive, topActive, upperGloss) + ember;
+                // Calibrated 1:1 to tokens/aero7-tokens.json Win7 Ultimate Close coral-ruby crystal capsule
+                float hov = pow(clamp(clsGlow, 0.0, 1.0), 1.20);
+                vec3 topActive = mix(vec3(0.914, 0.663, 0.612), vec3(0.996, 0.720, 0.640), hov);
+                vec3 midTop = mix(vec3(0.875, 0.584, 0.529), vec3(0.975, 0.600, 0.510), hov);
+                vec3 botActive = mix(vec3(0.729, 0.286, 0.200), vec3(0.960, 0.235, 0.130), hov);
+                vec3 botRim = mix(vec3(0.824, 0.498, 0.431), vec3(0.995, 0.520, 0.340), hov);
+                vec3 upperRuby = mix(topActive, midTop, clamp(localY * 2.0, 0.0, 1.0));
+                vec3 lowerRuby = mix(botActive, botRim, smoothstep(0.50, 1.0, localY));
+                vec3 rubyFill = mix(lowerRuby, upperRuby, upperGloss);
                 if (isPressed) {
-                    rubyFill = mix(vec3(0.54, 0.07, 0.04), vec3(0.76, 0.22, 0.14), localY)
-                             + vec3(0.95, 0.40, 0.22) * smoothstep(0.74, 1.0, localY) * 0.32;
+                    rubyFill = mix(vec3(0.56, 0.10, 0.06), vec3(0.76, 0.24, 0.15), localY)
+                             + vec3(0.95, 0.42, 0.24) * smoothstep(0.74, 1.0, localY) * 0.28;
                 }
 
-                vec3 backNeutral = mix(rgb * 0.88 + vec3(0.10, 0.12, 0.14), rgb + vec3(0.24, 0.26, 0.28), upperGloss);
-                float rubyStrength = isEnabled ? max(u_focused * 0.84, max(hov * 0.94, isPressed ? 0.98 : 0.0)) : 0.0;
+                vec3 backNeutral = mix(rgb * 0.92 + vec3(0.10, 0.12, 0.15), rgb + vec3(0.24, 0.27, 0.30), upperGloss);
+                float rubyStrength = isEnabled ? max(u_focused * 0.90, max(hov * 0.96, isPressed ? 0.98 : 0.0)) : 0.0;
                 btnRgb = mix(backNeutral, rubyFill, rubyStrength);
                 if (!isPressed) {
-                    btnRgb += vec3(1.0, 0.88, 0.84) * (pow(1.0 - localY, 3.0) * 0.24 * rubyStrength);
+                    btnRgb += vec3(1.0, 0.92, 0.88) * (pow(1.0 - localY, 2.8) * 0.18 * rubyStrength);
                 }
             } else {
-                float hov = pow(clamp(isMax ? maxGlow : minGlow, 0.0, 1.0), 1.25);
-                vec3 glassNorm = rgb * mix(0.88, 1.06, upperGloss)
-                                 + vec3(0.92, 0.96, 1.0) * (upperGloss * 0.22 + pow(1.0 - localY, 2.8) * 0.14)
-                                 - vec3(0.06, 0.08, 0.10) * lowerCrease * 0.45;
-                vec3 hovTop = mix(rgb * 0.65 + vec3(0.32, 0.62, 0.88), vec3(0.70, 0.92, 1.0), 0.55);
-                vec3 hovBot = vec3(0.14, 0.56, 0.90) + vec3(0.22, 0.84, 1.0) * smoothstep(0.55, 1.0, localY) * 0.65;
+                // Calibrated 1:1 to tokens/aero7-tokens.json Win7 Min/Max translucent crystal capsule
+                float hov = pow(clamp(isMax ? maxGlow : minGlow, 0.0, 1.0), 1.20);
+                vec3 upperCrystal = mix(rgb, vec3(0.92, 0.97, 1.0), mix(0.24, 0.46, 1.0 - clamp(localY * 2.0, 0.0, 1.0)));
+                vec3 lowerCrystal = mix(rgb * 0.94, vec3(0.46, 0.70, 0.90), 0.32)
+                                  + vec3(0.68, 0.86, 0.98) * smoothstep(0.62, 1.0, localY) * 0.18;
+                vec3 glassNorm = mix(lowerCrystal, upperCrystal, upperGloss);
+                vec3 hovTop = mix(rgb * 0.65 + vec3(0.32, 0.64, 0.90), vec3(0.74, 0.94, 1.0), 0.56);
+                vec3 hovBot = vec3(0.14, 0.58, 0.92) + vec3(0.24, 0.86, 1.0) * smoothstep(0.55, 1.0, localY) * 0.65;
                 vec3 glassHov = mix(hovBot, hovTop, upperGloss);
                 btnRgb = mix(glassNorm, glassHov, hov * 0.92);
                 if (isPressed) {
@@ -569,14 +584,14 @@ void main() {
         }
         }
 
-        // Crisp 1px inner content frame border around the opaque cavity (automatically sits below extended glass)
-        if (hasOpaqueCavity && u_maximized < 0.5) {
-            float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
-            float cDistY = min(abs(px.y - cavY0), abs(px.y - cavY1));
-            bool nearCav = (px.x >= cavX0 - 1.5 && px.x <= cavX1 + 1.5 &&
-                            px.y >= cavY0 - 1.5 && px.y <= cavY1 + 1.5);
-            if (nearCav && (cDistX < 1.0 || cDistY < 1.0)) {
-                rgb = mix(rgb, vec3(0.06, 0.13, 0.22), 0.55);
+        // Crisp Win7 double-bevel inner content frame around the opaque cavity (1px dark etch + 1px white highlight,
+        // clipped cleanly inside the outer rounded rim so corners never kink or protrude!)
+        if (hasOpaqueCavity && u_maximized < 0.5 && dist < -1.8) {
+            float cavDist = sdBox2D(px, vec2(cavX0, cavY0), vec2(cavX1, cavY1));
+            if (cavDist >= 0.0 && cavDist < 1.15) {
+                rgb = mix(rgb, vec3(0.05, 0.14, 0.25), mix(0.45, 0.72, u_focused));
+            } else if (cavDist >= 1.15 && cavDist < 2.25 && dist < -2.3) {
+                rgb = mix(rgb, vec3(0.96, 0.99, 1.0), mix(0.30, 0.52, u_focused));
             }
         }
     }
@@ -837,11 +852,16 @@ void main() {
     float dist = sdRoundRect(centered, halfFrame - vec2(0.5), effRadius);
     if (dist > 0.55) {
         if (u_shadow_pad <= 0.5 || u_maximized > 0.5) discard;
-        float sDist = sdRoundRect(centered - vec2(0.0, 3.0), halfFrame - vec2(0.5), effRadius + 1.0);
-        float spread = max(u_shadow_pad - 1.0, 1.0);
-        float shAlpha = exp(-max(sDist, 0.0) * (2.6 / spread)) * mix(0.24, 0.48, u_focused) * alpha;
+        vec2 shOffset = vec2(0.0, mix(2.0, 4.0, u_focused));
+        float sDist = sdRoundRect(centered - shOffset, halfFrame - vec2(0.5), effRadius + 1.0);
+        float spread = max(u_shadow_pad - shOffset.y - 1.0, 1.0);
+        float edgeCutoff = 1.0 - smoothstep(spread * 0.54, spread, max(sDist, 0.0));
+        float umbra = exp(-max(sDist, 0.0) * (4.8 / spread));
+        float penumbra = exp(-max(sDist, 0.0) * (2.2 / spread));
+        float sh = (umbra * 0.66 + penumbra * 0.34) * edgeCutoff;
+        float shAlpha = sh * mix(0.24, 0.54, u_focused) * alpha;
         if (shAlpha < 0.003) discard;
-        gl_FragColor = vec4(vec3(0.01, 0.025, 0.055) * shAlpha, shAlpha);
+        gl_FragColor = vec4(vec3(0.004, 0.012, 0.032) * shAlpha, shAlpha);
         return;
     }
 
@@ -948,11 +968,15 @@ void main() {
                 rgb = mix(btnCol, vec3(1.0), glyph * (isEnabled ? 0.96 : 0.35));
             }
         }
-        if (hasOpaqueCavity && u_maximized < 0.5) {
-            float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
-            float cDistY = min(abs(px.y - cavY0), abs(px.y - cavY1));
-            if (px.x >= cavX0 - 1.5 && px.x <= cavX1 + 1.5 && px.y >= cavY0 - 1.5 && px.y <= cavY1 + 1.5 && (cDistX < 1.0 || cDistY < 1.0)) {
-                rgb = mix(rgb, vec3(0.05, 0.14, 0.25), 0.65);
+        if (hasOpaqueCavity && u_maximized < 0.5 && dist < -1.8) {
+            vec2 c = (vec2(cavX0, cavY0) + vec2(cavX1, cavY1)) * 0.5;
+            vec2 h = (vec2(cavX1, cavY1) - vec2(cavX0, cavY0)) * 0.5;
+            vec2 d = abs(px - c) - h;
+            float cavDist = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+            if (cavDist >= 0.0 && cavDist < 1.15) {
+                rgb = mix(rgb, vec3(0.05, 0.14, 0.25), 0.70);
+            } else if (cavDist >= 1.15 && cavDist < 2.25 && dist < -2.3) {
+                rgb = mix(rgb, vec3(0.96, 0.99, 1.0), 0.48);
             }
         }
     }
@@ -1495,6 +1519,79 @@ mod tests {
         );
         assert!(AERO_GLASS_PANEL_TEX_SHADER.contains("sdRoundRect4"));
     }
+
+    #[test]
+    fn test_ssd_frame_shader_seamless_caption_and_double_bevel_cavity() {
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("vec3 ssdTopCol"));
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("float cavDist = sdBox2D"));
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("vec3 upperCrystal"));
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("vec3 lowerRuby"));
+    }
+
+    #[test]
+    fn test_win7_ssd_analytic_shadow_dark_and_zero_at_quad_edges() {
+        let frame = [1418.0f32, 1005.0];
+        let pad_act = 24.0f32;
+        let pad_inact = 12.0f32;
+
+        // 1. All 4 edges right outside an active restored SSD window receive purely dark shadow (never white ghost!)
+        let top_near = eval_win7_ssd_drop_shadow_alpha([frame[0] * 0.5, -2.0], frame, pad_act, true);
+        let left_near = eval_win7_ssd_drop_shadow_alpha([-2.0, frame[1] * 0.5], frame, pad_act, true);
+        let right_near = eval_win7_ssd_drop_shadow_alpha([frame[0] + 2.0, frame[1] * 0.5], frame, pad_act, true);
+        let bot_near = eval_win7_ssd_drop_shadow_alpha([frame[0] * 0.5, frame[1] + 2.0], frame, pad_act, true);
+
+        assert!(top_near > 0.12 && top_near < 0.30, "top_near={top_near}");
+        assert!((left_near - right_near).abs() < 1e-4, "left={left_near} != right={right_near}");
+        assert!(left_near > top_near && bot_near > left_near, "expected bottom > side > top shadow");
+        assert!(bot_near > 0.45 && bot_near <= 0.55, "bot_near={bot_near}");
+
+        // 2. Smooth cutoff hits exact 0.0 strictly before ALL 4 outer quad boundaries (zero sharp clipping seam!)
+        for (pad, focused) in [(pad_act, true), (pad_inact, false)] {
+            assert_eq!(eval_win7_ssd_drop_shadow_alpha([frame[0] * 0.5, -pad], frame, pad, focused), 0.0);
+            assert_eq!(eval_win7_ssd_drop_shadow_alpha([-pad, frame[1] * 0.5], frame, pad, focused), 0.0);
+            assert_eq!(eval_win7_ssd_drop_shadow_alpha([frame[0] + pad, frame[1] * 0.5], frame, pad, focused), 0.0);
+            assert_eq!(eval_win7_ssd_drop_shadow_alpha([frame[0] * 0.5, frame[1] + pad], frame, pad, focused), 0.0);
+        }
+
+        // 3. Both primary & fallback shaders use dark shadow RGB (0.004, 0.012, 0.032) and shOffset-aware spread
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("vec3(0.004, 0.012, 0.032)"));
+        assert!(AERO_GLASS_FRAME_TEX_SHADER.contains("u_shadow_pad - shOffset.y - 1.0"));
+        assert!(AERO_FRAME_FALLBACK_PIXEL_SHADER.contains("u_shadow_pad - shOffset.y - 1.0"));
+    }
+}
+
+/// Pure CPU mirror of `AERO_GLASS_FRAME_TEX_SHADER` outer analytic dark drop shadow alpha.
+#[allow(dead_code)]
+pub fn eval_win7_ssd_drop_shadow_alpha(
+    px: [f32; 2],
+    frame_size: [f32; 2],
+    shadow_pad: f32,
+    focused: bool,
+) -> f32 {
+    if shadow_pad <= 0.5 {
+        return 0.0;
+    }
+    let half = [frame_size[0] * 0.5, frame_size[1] * 0.5];
+    let centered = [px[0] - half[0], px[1] - half[1]];
+    let sh_y = if focused { 4.0f32 } else { 2.0f32 };
+    let r = 9.0f32;
+    let b = [half[0] - 0.5, half[1] - 0.5];
+    let sd_rr = |p: [f32; 2], rad: f32| -> f32 {
+        let qx = p[0].abs() - b[0] + rad;
+        let qy = p[1].abs() - b[1] + rad;
+        let ox = qx.max(0.0);
+        let oy = qy.max(0.0);
+        (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rad
+    };
+    let s_dist = sd_rr([centered[0], centered[1] - sh_y], r).max(0.0);
+    let spread = (shadow_pad - sh_y - 1.0).max(1.0);
+    let t = ((s_dist - spread * 0.54) / (spread - spread * 0.54)).clamp(0.0, 1.0);
+    let edge_cutoff = 1.0 - t * t * (3.0 - 2.0 * t);
+    let umbra = (-s_dist * (4.8 / spread)).exp();
+    let penumbra = (-s_dist * (2.2 / spread)).exp();
+    let sh = (umbra * 0.66 + penumbra * 0.34) * edge_cutoff;
+    let alpha = sh * if focused { 0.54 } else { 0.24 };
+    if alpha < 0.003 { 0.0 } else { alpha }
 }
 
 /// Pure CPU mirror of `AERO_GLASS_PANEL_TEX_SHADER` Start Menu (`u_is_snap > 1.5`) smoked slate-blue glass.
