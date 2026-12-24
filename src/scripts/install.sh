@@ -1219,6 +1219,15 @@ GDMEOF
 sources=[('xkb', 'us')]
 GDMEOF
     fi
+    # Match Windows 7 InitialKeyboardIndicators=2 so GDM keeps NumLock enabled on full keyboards
+    if [[ -s "${GDM_DCONF_FILE}" ]]; then
+      printf '\n' >> "${GDM_DCONF_FILE}"
+    fi
+    cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+[org/gnome/desktop/peripherals/keyboard]
+numlock-state=true
+remember-numlock-state=true
+GDMEOF
     if [[ -s "${GDM_DCONF_FILE}" ]]; then
       chmod 0644 "${GDM_DCONF_FILE}"
     else
