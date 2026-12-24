@@ -61,13 +61,38 @@ fi
 # Note: Polkit agent and IME daemon (fcitx5 / ibus-daemon) are launched inside `aero7-dwm`
 # via `launch_session_autostarts_once()` right AFTER `WAYLAND_DISPLAY` and XWayland `DISPLAY`
 # sockets are bound (fixing the pre-socket startup race), and terminated cleanly on compositor exit.
+WG_WATCHER_PID=""
 cleanup() {
+    if [[ -n "${WG_WATCHER_PID:-}" ]]; then
+        kill "$WG_WATCHER_PID" >/dev/null 2>&1 || true
+    fi
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active wgestures-daemon.service >/dev/null 2>&1; then
+        systemctl --user stop wgestures-daemon.service >/dev/null 2>&1 || true
+    fi
     local logout_sound="${HOME:-}/.local/share/sounds/Aero7-Sounds/stereo/desktop-logout.wav"
     if command -v canberra-gtk-play >/dev/null 2>&1 && [[ -f "$logout_sound" ]]; then
         canberra-gtk-play --file="$logout_sound" --description="Aero7 DWM Logout" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
+
+# If the user has enabled WGestures (user systemd unit), launch it automatically once
+# aero7-dwm exposes its native ShellBridge socket and imports WAYLAND_DISPLAY.
+if command -v systemctl >/dev/null 2>&1 && systemctl --user is-enabled wgestures-daemon.service >/dev/null 2>&1; then
+    (
+        _rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+        for _ in $(seq 1 60); do
+            if [[ -S "${_rt}/aero7-dwm-wgestures.sock" ]] && systemctl --user show-environment 2>/dev/null | grep -q '^WAYLAND_DISPLAY='; then
+                break
+            fi
+            sleep 0.1
+        done
+        if [[ -S "${_rt}/aero7-dwm-wgestures.sock" ]]; then
+            systemctl --user restart wgestures-daemon.service >/dev/null 2>&1 || true
+        fi
+    ) &
+    WG_WATCHER_PID=$!
+fi
 
 /usr/local/bin/aero7-dwm --kms "$@"
 exit $?
