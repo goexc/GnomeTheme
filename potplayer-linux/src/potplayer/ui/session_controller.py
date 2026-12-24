@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
 from ..core.constants import (
+    AUDIO_EXTENSIONS,
     DISCOVER_SIMILAR,
     EOF_CLOSE_APP,
     EOF_REPEAT_ALL,
@@ -103,6 +104,7 @@ class SessionController:
 
         win._current_path = item.path
         win._current_item = item
+        win._cover_art_requested_path = ""
         win._ab_a = None
         win._ab_b = None
         win._pending_video_fit = True
@@ -133,15 +135,28 @@ class SessionController:
         if not item.is_cue_segment and start_sec > 0:
             win._osd(win.tr.t("osd.resumed", t=format_timecode(start_sec)))
 
-        if not is_url(item.path):
-            media_p = item.path
+        # Avoid spawning an extra ffmpeg process on video files (prevents CPU contention on 4K/8K open).
+        # Eagerly extract cover art only for known audio files/CUE slices; extensionless audio files are
+        # fetched lazily in on_stats_updated() once the backend confirms stats.is_audio_only.
+        if not is_url(item.path) and (
+            item.is_cue_segment or Path(item.path).suffix.lower() in AUDIO_EXTENSIONS
+        ):
+            self._request_cover_art_async(item.path)
 
-            def _fetch_art() -> None:
-                raw = extract_cover_art_bytes(media_p)
-                if raw:
-                    win._coverArtReady.emit(media_p, raw)
+    def _request_cover_art_async(self, media_path: str) -> None:
+        win = self._win
+        if not media_path or is_url(media_path):
+            return
+        if getattr(win, "_cover_art_requested_path", "") == media_path:
+            return
+        win._cover_art_requested_path = media_path
 
-            threading.Thread(target=_fetch_art, name="pot-cover-art", daemon=True).start()
+        def _fetch_art() -> None:
+            raw = extract_cover_art_bytes(media_path)
+            if raw:
+                win._coverArtReady.emit(media_path, raw)
+
+        threading.Thread(target=_fetch_art, name="pot-cover-art", daemon=True).start()
 
     def handle_eof_reached(self, reason: str) -> None:
         win = self._win
@@ -497,6 +512,8 @@ class SessionController:
         if not win.backend.is_idle():
             win.video_area.set_audio_mode(stats.is_audio_only)
             if stats.is_audio_only:
+                if win._current_path and not is_url(win._current_path):
+                    self._request_cover_art_async(win._current_path)
                 it = win._current_item
                 fb_title = it.title if (it and it.is_cue_segment) else ""
                 fb_artist = it.artist if it else ""

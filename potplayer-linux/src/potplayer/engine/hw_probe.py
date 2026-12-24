@@ -2,12 +2,98 @@
 
 from __future__ import annotations
 
+import ctypes
 import ctypes.util
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+class _CuvidDecodeCaps(ctypes.Structure):
+    """NVIDIA Video Codec SDK CUVIDDECODECAPS ABI struct."""
+
+    _fields_ = [
+        ("eCodecType", ctypes.c_int),
+        ("eChromaFormat", ctypes.c_int),
+        ("nBitDepthMinus8", ctypes.c_uint),
+        ("reserved1", ctypes.c_uint * 3),
+        ("bIsSupported", ctypes.c_ubyte),
+        ("nNumNVDECs", ctypes.c_ubyte),
+        ("nOutputFormatMask", ctypes.c_ushort),
+        ("nMaxWidth", ctypes.c_uint),
+        ("nMaxHeight", ctypes.c_uint),
+        ("nMaxMBCount", ctypes.c_uint),
+        ("nMinWidth", ctypes.c_ushort),
+        ("nMinHeight", ctypes.c_ushort),
+        ("bIsHistogramSupported", ctypes.c_ubyte),
+        ("nCounterBitDepth", ctypes.c_ubyte),
+        ("nMaxHistogramBins", ctypes.c_ushort),
+        ("reserved3", ctypes.c_uint * 10),
+    ]
+
+
+# cudaVideoCodec enum values from cuviddec.h (4:2:0 chroma format = 1)
+_NVDEC_PROBE_TARGETS: tuple[tuple[str, int, int], ...] = (
+    ("H.264", 4, 0),
+    ("HEVC 10-bit", 8, 2),
+    ("HEVC", 8, 0),
+    ("VP9 10-bit", 10, 2),
+    ("VP9", 10, 0),
+    ("AV1", 11, 0),
+    ("MPEG2", 1, 0),
+)
+
+
+def _probe_nvdec_codecs() -> tuple[list[str], str]:
+    """Query exact per-codec NVDEC capabilities via libcuda + libnvcuvid (safe no-op if unavailable)."""
+    cuda_lib_name = ctypes.util.find_library("cuda") or "libcuda.so.1"
+    cuvid_lib_name = ctypes.util.find_library("nvcuvid") or "libnvcuvid.so.1"
+    cuda = None
+    ctx = ctypes.c_void_p()
+    ctx_created = False
+    try:
+        cuda = ctypes.CDLL(cuda_lib_name)
+        nvcuvid = ctypes.CDLL(cuvid_lib_name)
+        if int(cuda.cuInit(0)) != 0:
+            return ([], "")
+        dev = ctypes.c_int()
+        if int(cuda.cuDeviceGet(ctypes.byref(dev), 0)) != 0:
+            return ([], "")
+        if int(cuda.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev)) != 0:
+            return ([], "")
+        ctx_created = True
+
+        codecs: list[str] = []
+        max_w = 0
+        max_h = 0
+        for label, codec_id, bit_depth_minus_8 in _NVDEC_PROBE_TARGETS:
+            caps = _CuvidDecodeCaps()
+            caps.eCodecType = codec_id
+            caps.eChromaFormat = 1  # cudaVideoChromaFormat_420
+            caps.nBitDepthMinus8 = bit_depth_minus_8
+            rc = int(nvcuvid.cuvidGetDecoderCaps(ctypes.byref(caps)))
+            if rc == 0 and caps.bIsSupported:
+                if label == "HEVC" and "HEVC 10-bit" in codecs:
+                    continue
+                if label == "VP9" and "VP9 10-bit" in codecs:
+                    continue
+                codecs.append(label)
+                if int(caps.nMaxWidth) * int(caps.nMaxHeight) > max_w * max_h:
+                    max_w = int(caps.nMaxWidth)
+                    max_h = int(caps.nMaxHeight)
+
+        max_res = f"{max_w}x{max_h}" if max_w > 0 and max_h > 0 else ""
+        return (codecs, max_res)
+    except Exception:
+        return ([], "")
+    finally:
+        if ctx_created and cuda is not None and ctx:
+            try:
+                cuda.cuCtxDestroy_v2(ctx)
+            except Exception:
+                pass
 
 
 @dataclass
@@ -21,6 +107,8 @@ class HardwareDecodeDiagnostics:
     vaapi_codecs: list[str] = field(default_factory=list)
     nvdec_available: bool = False
     nvdec_detail: str = ""
+    nvdec_codecs: list[str] = field(default_factory=list)
+    nvdec_max_resolution: str = ""
     vulkan_available: bool = False
     vulkan_detail: str = ""
     audio_server: str = ""
@@ -33,10 +121,54 @@ class HardwareDecodeDiagnostics:
         return self.vaapi_available or self.nvdec_available
 
     @property
+    def has_hevc_hwdec(self) -> bool:
+        """True when active NVDEC or VA-API explicitly supports HEVC/H.265 decoding."""
+        if any(c.startswith("HEVC") for c in self.nvdec_codecs):
+            return True
+        if any(c.startswith("HEVC") for c in self.vaapi_codecs):
+            return True
+        return False
+
+    @property
+    def has_modern_uhd_hwdec(self) -> bool:
+        """True when hardware decode supports at least one modern 4K/8K codec (HEVC/VP9/AV1)."""
+        modern = ("HEVC", "VP9", "AV1")
+        if self.nvdec_codecs:
+            return any(c.startswith(modern) for c in self.nvdec_codecs)
+        if self.vaapi_codecs:
+            return any(c.startswith(modern) for c in self.vaapi_codecs)
+        return self.nvdec_available or self.vaapi_available
+
+    @property
+    def recommended_quality_profile(self) -> str:
+        """Suggest a balanced/fast/high-quality scaling profile suited to this machine's GPU & CPU."""
+        if self.is_virtual_gpu:
+            return "fast"
+        if not self.has_modern_uhd_hwdec and self.cpu_cores <= 4:
+            return "fast"
+        if not self.has_modern_uhd_hwdec or self.cpu_cores <= 4:
+            return "balanced"
+        return "high-quality"
+
+    @property
     def uhd_readiness_summary(self) -> str:
         if self.nvdec_available:
+            if self.nvdec_codecs:
+                supported = ", ".join(self.nvdec_codecs)
+                if self.has_modern_uhd_hwdec:
+                    return f"4K / 8K Hardware Decode Ready (NVIDIA NVDEC: {supported})"
+                return (
+                    f"Partial Hardware Decode (NVIDIA NVDEC: {supported}; "
+                    f"HEVC/VP9/AV1 fall back to {self.cpu_cores}-core CPU software decode)"
+                )
             return "4K / 8K Hardware Decode Ready (NVIDIA NVDEC)"
         if self.vaapi_available:
+            if self.vaapi_codecs and not self.has_modern_uhd_hwdec:
+                codecs = ", ".join(self.vaapi_codecs)
+                return (
+                    f"Partial Hardware Decode (VA-API: {codecs}; "
+                    f"HEVC/VP9/AV1 fall back to {self.cpu_cores}-core CPU software decode)"
+                )
             codecs = ", ".join(self.vaapi_codecs) if self.vaapi_codecs else "VA-API"
             return f"4K / 8K Hardware Decode Ready ({codecs})"
         if self.is_virtual_gpu:
@@ -119,12 +251,27 @@ def probe_hardware_capabilities() -> HardwareDecodeDiagnostics:
                 else "No VA-API render driver detected (libva / mesa-va-drivers)"
             )
 
-    # 4. NVIDIA NVDEC / CUDA probe
+    # 4. NVIDIA NVDEC / CUDA probe (with real per-codec CUVIDDECODECAPS query)
     has_nvidia_dev = Path("/dev/nvidia0").exists()
     has_cuda = bool(ctypes.util.find_library("cuda") or ctypes.util.find_library("nvcuvid"))
     if has_nvidia_dev and has_cuda:
         diag.nvdec_available = True
-        diag.nvdec_detail = "/dev/nvidia0 + libcuda/libnvcuvid available"
+        nv_codecs, nv_max_res = _probe_nvdec_codecs()
+        diag.nvdec_codecs = nv_codecs
+        diag.nvdec_max_resolution = nv_max_res
+        if nv_codecs:
+            missing_modern = [
+                c for c in ("HEVC", "VP9", "AV1")
+                if not any(sc.startswith(c) for sc in nv_codecs)
+            ]
+            parts = [", ".join(nv_codecs)]
+            if nv_max_res:
+                parts.append(f"max {nv_max_res}")
+            if missing_modern:
+                parts.append(f"no {'/'.join(missing_modern)}")
+            diag.nvdec_detail = f"/dev/nvidia0 + libnvcuvid ({'; '.join(parts)})"
+        else:
+            diag.nvdec_detail = "/dev/nvidia0 + libcuda/libnvcuvid available"
     elif has_cuda:
         diag.nvdec_detail = "CUDA library found without active /dev/nvidia0 device"
     else:

@@ -59,6 +59,60 @@ def build_lavfi_video_filters(adj: VideoAdjustments) -> str:
     return ",".join(filters)
 
 
+def build_mpv_quality_options(video_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Compute libmpv scaling, FBO, HDR peak, framedrop & software-decode options from video config."""
+    profile = str(video_cfg.get("quality_profile", "high-quality") or "high-quality").lower()
+    fast_sw = bool(video_cfg.get("fast_sw_decode", False))
+    deep10 = bool(video_cfg.get("deep_color_10bit", True))
+
+    if profile == "fast":
+        opts: dict[str, Any] = {
+            "scale": "bilinear",
+            "cscale": "bilinear",
+            "dscale": "bilinear",
+            "correct-downscaling": False,
+            "linear-downscaling": False,
+            "sigmoid-upscaling": False,
+            "hdr-compute-peak": False,
+            "framedrop": "decoder+vo",
+            "vd-lavc-framedrop": "nonref",
+            "vd-lavc-fast": True,
+            "vd-lavc-skiploopfilter": "all" if fast_sw else "nonref",
+        }
+    elif profile == "balanced":
+        opts = {
+            "scale": "bicubic_fast",
+            "cscale": "bilinear",
+            "dscale": "mitchell",
+            "correct-downscaling": True,
+            "linear-downscaling": False,
+            "sigmoid-upscaling": False,
+            "hdr-compute-peak": False,
+            "framedrop": "decoder+vo",
+            "vd-lavc-framedrop": "nonref",
+            "vd-lavc-fast": fast_sw,
+            "vd-lavc-skiploopfilter": "all" if fast_sw else "nonref",
+        }
+    else:
+        opts = {
+            "scale": "spline36",
+            "cscale": "spline36",
+            "dscale": "mitchell",
+            "correct-downscaling": True,
+            "linear-downscaling": True,
+            "sigmoid-upscaling": True,
+            "hdr-compute-peak": True,
+            "framedrop": "decoder+vo" if fast_sw else "vo",
+            "vd-lavc-framedrop": "nonref",
+            "vd-lavc-fast": fast_sw,
+            "vd-lavc-skiploopfilter": "all" if fast_sw else "default",
+        }
+
+    opts["fbo-format"] = "rgba16f" if deep10 else "rgba8"
+    opts["dither-depth"] = "auto" if deep10 else "no"
+    return opts
+
+
 @dataclass
 class BackendProbeResult:
     name: str

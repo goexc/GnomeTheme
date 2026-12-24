@@ -154,6 +154,37 @@ class HiFiAndUhdTests(unittest.TestCase):
         self.assertIsInstance(diag, HardwareDecodeDiagnostics)
         self.assertGreaterEqual(diag.cpu_cores, 1)
         self.assertTrue(bool(diag.uhd_readiness_summary))
+        self.assertIn(diag.recommended_quality_profile, ("high-quality", "balanced", "fast"))
+
+    def test_nvdec_partial_vs_modern_uhd_readiness_and_recommended_profile(self) -> None:
+        # Legacy Maxwell Gen1 (e.g. GTX 750 Ti GM107): H.264/MPEG2 only, no HEVC/VP9/AV1, 4-core CPU
+        legacy = HardwareDecodeDiagnostics(
+            gpu_adapters=["NVIDIA GeForce GTX 750 Ti"],
+            nvdec_available=True,
+            nvdec_codecs=["H.264", "MPEG2"],
+            nvdec_max_resolution="4096x4096",
+            cpu_cores=4,
+        )
+        self.assertTrue(legacy.has_hwdec)
+        self.assertFalse(legacy.has_hevc_hwdec)
+        self.assertFalse(legacy.has_modern_uhd_hwdec)
+        self.assertEqual(legacy.recommended_quality_profile, "fast")
+        self.assertIn("Partial Hardware Decode", legacy.uhd_readiness_summary)
+        self.assertIn("HEVC/VP9/AV1", legacy.uhd_readiness_summary)
+
+        # Modern RTX GPU with HEVC 10-bit & AV1 + 8-core CPU
+        modern = HardwareDecodeDiagnostics(
+            gpu_adapters=["NVIDIA GeForce RTX 4060"],
+            nvdec_available=True,
+            nvdec_codecs=["H.264", "HEVC 10-bit", "VP9 10-bit", "AV1"],
+            nvdec_max_resolution="8192x8192",
+            cpu_cores=8,
+        )
+        self.assertTrue(modern.has_hevc_hwdec)
+        self.assertTrue(modern.has_modern_uhd_hwdec)
+        self.assertEqual(modern.recommended_quality_profile, "high-quality")
+        self.assertIn("4K / 8K Hardware Decode Ready", modern.uhd_readiness_summary)
+        self.assertIn("HEVC 10-bit", modern.uhd_readiness_summary)
 
 
 if __name__ == "__main__":

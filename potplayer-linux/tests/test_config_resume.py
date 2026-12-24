@@ -7,10 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from potplayer.app import _apply_first_run_hw_defaults
 from potplayer.core.config import ConfigStore
+from potplayer.engine.hw_probe import HardwareDecodeDiagnostics
 from potplayer.core.media_types import (
     MediaStats,
     format_filesize,
@@ -93,6 +96,35 @@ class ConfigAndResumeTests(unittest.TestCase):
         sw_stats = MediaStats(video_codec="h264", width=1920, height=1080, hwdec_current="no")
         self.assertFalse(sw_stats.is_hwdec_active)
         self.assertEqual(sw_stats.short_codec_badge, "H.264 · 1080p")
+
+    def test_first_run_hw_defaults_only_apply_when_config_missing(self) -> None:
+        legacy_hw = HardwareDecodeDiagnostics(
+            nvdec_available=True,
+            nvdec_codecs=["H.264", "MPEG2"],
+            cpu_cores=4,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            # Fresh install (config file does not exist yet): auto-tuned to fast/8-bit/fast_sw_decode
+            fresh_path = Path(td) / "fresh.json"
+            fresh = ConfigStore(path=fresh_path)
+            with mock.patch("potplayer.app.probe_hardware_capabilities", return_value=legacy_hw):
+                _apply_first_run_hw_defaults(fresh)
+            self.assertEqual(fresh.get("video.quality_profile"), "fast")
+            self.assertFalse(fresh.get("video.deep_color_10bit"))
+            self.assertTrue(fresh.get("video.fast_sw_decode"))
+
+            # Existing config file: user's explicit settings must never be overwritten
+            existing_path = Path(td) / "existing.json"
+            existing_path.write_text(
+                json.dumps({"video": {"quality_profile": "high-quality", "deep_color_10bit": True}}),
+                encoding="utf-8",
+            )
+            existing = ConfigStore(path=existing_path)
+            with mock.patch("potplayer.app.probe_hardware_capabilities", return_value=legacy_hw):
+                _apply_first_run_hw_defaults(existing)
+            self.assertEqual(existing.get("video.quality_profile"), "high-quality")
+            self.assertTrue(existing.get("video.deep_color_10bit"))
+            self.assertFalse(existing.get("video.fast_sw_decode"))
 
 
 if __name__ == "__main__":

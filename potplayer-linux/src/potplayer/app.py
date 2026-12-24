@@ -55,7 +55,26 @@ def run_diagnostics() -> int:
     print(f"  Vulkan        : {'OK' if hw.vulkan_available else 'UNAVAILABLE':<12} | {hw.vulkan_detail}")
     print(f"  Audio Server  : {hw.audio_server} (ALSA: {'yes' if hw.alsa_available else 'no'})")
     print(f"  4K/8K Status  : {hw.uhd_readiness_summary}")
+    print(f"  Recommended   : quality_profile={hw.recommended_quality_profile}")
     return 0
+
+
+def _apply_first_run_hw_defaults(config: ConfigStore) -> None:
+    """Tune initial rendering profile once on brand-new installs for legacy GPUs / low-core CPUs."""
+    if config.path.is_file():
+        return
+    try:
+        hw = probe_hardware_capabilities()
+    except Exception:
+        return
+    rec = hw.recommended_quality_profile
+    if rec == "fast":
+        config.set("video.quality_profile", "fast")
+        config.set("video.deep_color_10bit", False)
+        config.set("video.fast_sw_decode", True)
+    elif rec == "balanced":
+        config.set("video.quality_profile", "balanced")
+        config.set("video.deep_color_10bit", False)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -90,6 +109,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         pass
 
     config = ConfigStore()
+    _apply_first_run_hw_defaults(config)
 
     # Single-instance PotPlayer IPC check
     allow_multi = args.new_instance or bool(config.get("general.multiple_instances", False))

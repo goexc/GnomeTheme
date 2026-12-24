@@ -94,6 +94,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "quality_profile": "high-quality",      # high-quality | balanced | fast
         "hdr_tone_mapping": "bt.2446a",         # bt.2446a | auto | hable | reinhard | mobius | clip
         "deep_color_10bit": True,               # 16-bit internal FBO + auto dither for 10-bit 4K/8K HDR
+        "fast_sw_decode": False,                # Skip in-loop deblocking & enable fast lavc path for software decode
         "demuxer_cache_mb": 400,                # High-bitrate 4K/8K demuxer forward cache (MiB)
         "vd_lavc_threads": 0,                   # 0 = auto all CPU threads for software decode
         "deinterlace": False,

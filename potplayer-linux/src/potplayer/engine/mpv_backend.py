@@ -30,6 +30,7 @@ from .base import (
     MediaBackend,
     build_lavfi_audio_filters,
     build_lavfi_video_filters,
+    build_mpv_quality_options,
 )
 from .libmpv_ctypes import (
     GET_PROC_ADDR_CB,
@@ -442,6 +443,8 @@ class LibMpvBackend(MediaBackend):
             "hwdec-codecs": "all",
             "vd-lavc-dr": "yes",
             "vd-lavc-threads": "0",
+            "framedrop": "decoder+vo",
+            "vd-lavc-framedrop": "nonref",
             "fbo-format": "rgba16f",
             "dither-depth": "auto",
             "scale": "spline36",
@@ -861,40 +864,17 @@ class LibMpvBackend(MediaBackend):
         self._mpv.set_property_string("vf", vf_str)
 
     def apply_video_quality_settings(self, video_cfg: dict[str, Any]) -> None:
-        """Apply live 4K/8K rendering profile, HDR tone-mapping, 10-bit pipeline & cache size."""
-        profile = str(video_cfg.get("quality_profile", "high-quality")).lower()
-        if profile == "fast":
-            self._mpv.set_property_string("scale", "bilinear")
-            self._mpv.set_property_string("cscale", "bilinear")
-            self._mpv.set_property_string("dscale", "bilinear")
-            self._mpv.set_property_flag("correct-downscaling", False)
-            self._mpv.set_property_flag("linear-downscaling", False)
-            self._mpv.set_property_flag("sigmoid-upscaling", False)
-            self._mpv.set_property_flag("hdr-compute-peak", False)
-        elif profile == "balanced":
-            self._mpv.set_property_string("scale", "bicubic_fast")
-            self._mpv.set_property_string("cscale", "bilinear")
-            self._mpv.set_property_string("dscale", "mitchell")
-            self._mpv.set_property_flag("correct-downscaling", True)
-            self._mpv.set_property_flag("linear-downscaling", False)
-            self._mpv.set_property_flag("sigmoid-upscaling", False)
-            self._mpv.set_property_flag("hdr-compute-peak", True)
-        else:
-            self._mpv.set_property_string("scale", "spline36")
-            self._mpv.set_property_string("cscale", "spline36")
-            self._mpv.set_property_string("dscale", "mitchell")
-            self._mpv.set_property_flag("correct-downscaling", True)
-            self._mpv.set_property_flag("linear-downscaling", True)
-            self._mpv.set_property_flag("sigmoid-upscaling", True)
-            self._mpv.set_property_flag("hdr-compute-peak", True)
+        """Apply live 4K/8K rendering profile, HDR tone-mapping, 10-bit pipeline, swdec & cache size."""
+        qopts = build_mpv_quality_options(video_cfg)
+        for prop_name, prop_val in qopts.items():
+            if isinstance(prop_val, bool):
+                self._mpv.set_property_flag(prop_name, prop_val)
+            else:
+                self._mpv.set_property_string(prop_name, str(prop_val))
 
         tm = str(video_cfg.get("hdr_tone_mapping", "bt.2446a") or "bt.2446a")
         self._mpv.set_property_string("tone-mapping", tm)
         self._mpv.set_property_string("gamut-mapping-mode", "perceptual")
-
-        deep10 = bool(video_cfg.get("deep_color_10bit", True))
-        self._mpv.set_property_string("fbo-format", "rgba16f" if deep10 else "rgba8")
-        self._mpv.set_property_string("dither-depth", "auto" if deep10 else "no")
 
         cache_mb = max(64, min(1024, int(video_cfg.get("demuxer_cache_mb", 400))))
         back_mb = max(32, min(256, cache_mb // 3))
