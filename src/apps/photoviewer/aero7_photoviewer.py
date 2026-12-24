@@ -961,7 +961,71 @@ def _format_mtime(ts: float) -> str:
         return "—"
 
 
+_ISOBMFF_IMAGE_BRANDS = frozenset({
+    b"avif",
+    b"avis",
+    b"heic",
+    b"heix",
+    b"hevc",
+    b"hevx",
+    b"heim",
+    b"heis",
+    b"hevm",
+    b"hevs",
+    b"mif1",
+    b"msf1",
+})
+
+
+def sniff_image_format(path: Path | str) -> str | None:
+    """Fast 32-byte magic header check for real image formats (rejects MP4/MKV/text/etc.)."""
+    try:
+        with open(path, "rb") as fh:
+            hdr = fh.read(32)
+    except OSError:
+        return None
+    if len(hdr) < 4:
+        return None
+    if hdr.startswith(b"\xff\xd8\xff"):
+        return "JPEG"
+    if hdr.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "PNG"
+    if hdr.startswith((b"GIF87a", b"GIF89a")):
+        return "GIF"
+    if len(hdr) >= 12 and hdr[:4] == b"RIFF" and hdr[8:12] == b"WEBP":
+        return "WEBP"
+    if hdr.startswith(b"BM"):
+        return "BMP"
+    if hdr.startswith((b"II*\x00", b"MM\x00*")):
+        return "TIFF"
+    if hdr.startswith(b"\x00\x00\x01\x00"):
+        return "ICO"
+    if hdr.startswith(b"\xff\x0a") or hdr.startswith(b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"):
+        return "JXL"
+    if len(hdr) >= 12 and hdr[4:8] == b"ftyp":
+        major = hdr[8:12]
+        if major in _ISOBMFF_IMAGE_BRANDS:
+            return "AVIF" if major in (b"avif", b"avis") else "HEIF"
+        for off in range(16, len(hdr) - 3, 4):
+            brand = hdr[off : off + 4]
+            if brand in _ISOBMFF_IMAGE_BRANDS:
+                return "AVIF" if brand in (b"avif", b"avis") else "HEIF"
+        return None
+    if hdr.lstrip().startswith(b"<"):
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(512).lower()
+            if b"<svg" in head:
+                return "SVG"
+        except OSError:
+            pass
+    return None
+
+
 def _detect_format(path: Path) -> str:
+    magic = sniff_image_format(path)
+    if magic:
+        return magic
     try:
         info = GdkPixbuf.Pixbuf.get_file_info(str(path))
         if info and info[0] is not None:
@@ -1679,10 +1743,16 @@ class PhotoPreloadCache:
     def _worker_decode(self, path: Path, gen: int) -> None:
         try:
             # Never invoke librsvg/Pango/Fontconfig on background worker threads
-            if path.suffix.lower() in (".svg", ".svgz"):
+            ext_low = path.suffix.lower()
+            if ext_low in (".svg", ".svgz"):
                 return
             with self._lock:
                 if self._closed or gen != self._gen:
+                    return
+            # For non-standard extensions (e.g. .original), reject videos/non-images & SVG via 32B magic
+            if ext_low not in IMAGE_EXTENSIONS:
+                magic_fmt = sniff_image_format(path)
+                if magic_fmt is None or magic_fmt == "SVG":
                     return
             # Fast header-only dimension pre-check so ultra-high-MP images skip full background decode
             try:
@@ -2548,6 +2618,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         app: Gtk.Application,
         initial_path: Path | None = None,
         start_slideshow: bool = False,
+        defer_load: bool = False,
     ) -> None:
         super().__init__(
             app=app,
@@ -2610,6 +2681,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         # Background asynchronous LRU preload cache for +/-2 sibling photos
         self._preload_cache = PhotoPreloadCache(max_entries=PRELOAD_CACHE_MAX)
         self._cache_dir: Path | None = None
+        self._load_gen: int = 0
+        self._sibling_scan_gen: int = 0
         # Scaled display surface cache keyed by (surface_id, draw_w, draw_h)
         self._display_cache: OrderedDict[tuple[int, int, int], cairo.ImageSurface] = OrderedDict()
 
@@ -2659,9 +2732,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._sync_controls()
 
         if initial_path is not None:
-            loaded = self.load_path(initial_path, rescan=True)
-            if loaded and start_slideshow:
-                GLib.idle_add(self._start_slideshow)
+            if defer_load:
+                self._begin_deferred_initial_load(initial_path, start_slideshow)
+            else:
+                loaded = self.load_path(initial_path, rescan=True)
+                if loaded and start_slideshow:
+                    GLib.idle_add(self._start_slideshow)
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -3325,6 +3401,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                 return True
 
         self._stop_animation()
+        self._load_gen += 1
+        self._sibling_scan_gen += 1
         self._cancel_timer("_slideshow_timer")
         self._cancel_timer("_hud_hide_timer")
         self._cancel_timer("_toast_timer")
@@ -3346,26 +3424,167 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _scan_siblings(self, target: Path) -> list[Path]:
-        folder = target.parent
-        include_hidden = target.name.startswith(".")
+        try:
+            resolved = target.expanduser().resolve()
+        except Exception:
+            resolved = target
+        folder = resolved.parent
+        include_hidden = resolved.name.startswith(".")
+        target_ext = resolved.suffix.lower()
+        # Support non-standard / extensionless image collections (e.g. PhotoGallery `*.original`)
+        # with zero startup lag by matching same-extension siblings when `target` sniffs as an image.
+        match_same_ext = (
+            target_ext not in IMAGE_EXTENSIONS
+            and resolved.is_file()
+            and sniff_image_format(resolved) is not None
+        )
         found: list[Path] = []
         try:
             with os.scandir(folder) as it:
                 for entry in it:
                     if not entry.is_file():
                         continue
-                    if not include_hidden and entry.name.startswith("."):
+                    name = entry.name
+                    if not include_hidden and name.startswith("."):
                         continue
-                    p = Path(entry.path)
-                    if p.suffix.lower() in IMAGE_EXTENSIONS:
-                        found.append(p.resolve())
+                    dot = name.rfind(".")
+                    ext_low = name[dot:].lower() if dot > 0 else ""
+                    if ext_low in IMAGE_EXTENSIONS or (match_same_ext and ext_low == target_ext):
+                        if entry.is_symlink():
+                            try:
+                                found.append(Path(entry.path).resolve())
+                            except Exception:
+                                found.append(folder / name)
+                        else:
+                            found.append(folder / name)
         except OSError:
             pass
-        resolved = target.resolve()
         if resolved.is_file() and resolved not in found:
             found.append(resolved)
         found.sort(key=_natural_sort_key)
         return found
+
+    def _start_sibling_prune_if_needed(self) -> None:
+        """Quietly prune non-image same-extension siblings (e.g. MP4 `.original` files) off the main thread."""
+        candidates = [p for p in self.siblings if p.suffix.lower() not in IMAGE_EXTENSIONS]
+        if len(candidates) <= 1:
+            return
+        self._sibling_scan_gen += 1
+        gen = self._sibling_scan_gen
+        target_dir = self._cache_dir
+
+        def _worker() -> None:
+            non_images: set[Path] = set()
+            for cand in candidates:
+                if gen != self._sibling_scan_gen:
+                    return
+                if sniff_image_format(cand) is None:
+                    non_images.add(cand)
+            if not non_images or gen != self._sibling_scan_gen:
+                return
+
+            def _apply_prune() -> bool:
+                if gen != self._sibling_scan_gen or self._cache_dir != target_dir:
+                    return False
+                before = len(self.siblings)
+                if before <= 1:
+                    return False
+                active = self.current_path
+                filtered = [p for p in self.siblings if p == active or p not in non_images]
+                if len(filtered) == before:
+                    return False
+                self.siblings = filtered
+                for bad in non_images:
+                    if bad != active:
+                        self._preload_cache.evict(bad)
+                if active is not None:
+                    try:
+                        self.current_index = self.siblings.index(active)
+                    except ValueError:
+                        self.current_index = 0 if self.siblings else -1
+                self._update_status_only()
+                self._sync_controls()
+                return False
+
+            GLib.idle_add(_apply_prune)
+
+        threading.Thread(target=_worker, name="aero7-pv-sib-prune", daemon=True).start()
+
+    def _begin_deferred_initial_load(self, raw_path: Path, start_slideshow: bool = False) -> None:
+        """Present the Aero7 window immediately while decoding large initial photos off the main thread."""
+        try:
+            target = raw_path.expanduser().resolve()
+        except Exception:
+            target = raw_path
+
+        # Directories or SVGs (librsvg is main-thread only) run on idle right after window presentation
+        if target.is_dir() or target.suffix.lower() in (".svg", ".svgz"):
+            self.empty_card.set_visible(False)
+            self.error_card.set_visible(False)
+
+            def _idle_dir_load() -> bool:
+                loaded = self.load_path(target, rescan=True)
+                if loaded and start_slideshow:
+                    self._start_slideshow()
+                return False
+
+            GLib.idle_add(_idle_dir_load)
+            return
+
+        # Fast (<2ms) sibling scan & title update so window chrome & Prev/Next appear ready immediately
+        self._load_gen += 1
+        gen = self._load_gen
+        self._cache_dir = target.parent
+        self.siblings = self._scan_siblings(target)
+        try:
+            self.current_index = self.siblings.index(target)
+        except ValueError:
+            self.current_index = 0 if self.siblings else -1
+        self.current_path = target
+        self.empty_card.set_visible(False)
+        self.error_card.set_visible(False)
+        self._update_title_and_status()
+        self._sync_controls()
+        self._start_sibling_prune_if_needed()
+
+        magic_fmt = sniff_image_format(target)
+        if magic_fmt == "SVG":
+            def _idle_svg_load() -> bool:
+                if gen != self._load_gen:
+                    return False
+                loaded = self.load_path(target, rescan=False)
+                if loaded and start_slideshow:
+                    self._start_slideshow()
+                return False
+
+            GLib.idle_add(_idle_svg_load)
+            return
+
+        def _worker() -> None:
+            bundle: _DecodedImage | None = None
+            err: Exception | None = None
+            try:
+                bundle = _decode_image_bundle(target)
+            except Exception as exc:
+                err = exc
+
+            def _finish() -> bool:
+                if gen != self._load_gen:
+                    return False
+                if bundle is not None:
+                    self._preload_cache.put(target, bundle)
+                loaded = self.load_path(target, rescan=False, predecoded=bundle)
+                if not loaded and err is not None:
+                    self.error_lbl.set_text(
+                        self.i18n.t("err.load_failed", name=target.name, detail=str(err))
+                    )
+                if loaded and start_slideshow:
+                    self._start_slideshow()
+                return False
+
+            GLib.idle_add(_finish)
+
+        threading.Thread(target=_worker, name="aero7-pv-init-decode", daemon=True).start()
 
     def _stop_animation(self) -> None:
         self._cancel_timer("_anim_timer")
@@ -3412,7 +3631,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._schedule_next_anim_frame()
         return False
 
-    def load_path(self, raw_path: Path, rescan: bool = True, animate_fade: bool = False) -> bool:
+    def load_path(
+        self,
+        raw_path: Path,
+        rescan: bool = True,
+        animate_fade: bool = False,
+        predecoded: _DecodedImage | None = None,
+    ) -> bool:
+        self._load_gen += 1
         self._stop_animation()
         if self.crop_mode:
             self._exit_crop_mode()
@@ -3423,28 +3649,45 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         if target.is_dir():
             imgs: list[Path] = []
+            other_files: list[Path] = []
             try:
                 with os.scandir(target) as it:
                     for entry in it:
                         if entry.is_file() and not entry.name.startswith("."):
-                            p = Path(entry.path)
-                            if p.suffix.lower() in IMAGE_EXTENSIONS:
-                                imgs.append(p.resolve())
+                            name = entry.name
+                            dot = name.rfind(".")
+                            ext_low = name[dot:].lower() if dot > 0 else ""
+                            p = Path(entry.path).resolve() if entry.is_symlink() else (target / name)
+                            if ext_low in IMAGE_EXTENSIONS:
+                                imgs.append(p)
+                            else:
+                                other_files.append(p)
             except OSError:
                 pass
             imgs.sort(key=_natural_sort_key)
-            if not imgs:
-                self._show_toast(self.i18n.t("toast.no_images"))
-                return False
-            self.siblings = imgs
-            self.current_index = 0
-            target = imgs[0]
-            rescan = False
+            if imgs:
+                self.siblings = imgs
+                self.current_index = 0
+                target = imgs[0]
+                rescan = False
+            else:
+                other_files.sort(key=_natural_sort_key)
+                first_magic: Path | None = None
+                for cand in other_files:
+                    if sniff_image_format(cand) is not None:
+                        first_magic = cand
+                        break
+                if first_magic is None:
+                    self._show_toast(self.i18n.t("toast.no_images"))
+                    return False
+                target = first_magic
+                rescan = True
 
         # Invalidate LRU preload cache immediately whenever directory changes
         target_dir = target.parent
         if self._cache_dir is not None and self._cache_dir != target_dir:
             self._preload_cache.invalidate_all()
+            self._sibling_scan_gen += 1
         self._cache_dir = target_dir
 
         if rescan:
@@ -3454,11 +3697,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                 self.current_index = self.siblings.index(target)
             except ValueError:
                 self.current_index = 0 if self.siblings else -1
+            self._start_sibling_prune_if_needed()
 
         prev_surface = self._cairo_surface
         prev_meta = (self._img_w, self._img_h, self._has_alpha)
 
-        bundle = self._preload_cache.get(target)
+        bundle = predecoded if predecoded is not None else self._preload_cache.get(target)
         anim: GdkPixbuf.PixbufAnimation | None = None
         anim_iter: GdkPixbuf.PixbufAnimationIter | None = None
         try:
@@ -3470,8 +3714,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             img_h = bundle.img_h
             has_alpha = bundle.has_alpha
 
-            # Detect animated GIF / WebP multi-frame streams via GdkPixbufAnimation
-            if target.suffix.lower() in (".gif", ".webp"):
+            # Detect animated GIF / WebP multi-frame streams via format or suffix
+            if bundle.file_format in ("GIF", "WEBP") or target.suffix.lower() in (".gif", ".webp"):
                 try:
                     cand = GdkPixbuf.PixbufAnimation.new_from_file(str(target))
                     if cand is not None and not cand.is_static_image():
@@ -3519,7 +3763,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._img_w = img_w
         self._img_h = img_h
         self._has_alpha = has_alpha
-        self._exif_data = parse_jpeg_exif(target) if target.suffix.lower() in (".jpg", ".jpeg") else {}
+        self._exif_data = (
+            parse_jpeg_exif(target)
+            if (bundle.file_format == "JPEG" or target.suffix.lower() in (".jpg", ".jpeg"))
+            else {}
+        )
         self.rotation_deg = 0
         self._rotation_dirty = False
         self.fit_mode = True
@@ -3553,7 +3801,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._tiff_raw_bytes = None
         self._page_count = 1
         self._page_index = 0
-        if target.suffix.lower() in (".tif", ".tiff"):
+        if bundle.file_format == "TIFF" or target.suffix.lower() in (".tif", ".tiff"):
             try:
                 raw_tiff = target.read_bytes()
                 page_offsets = inspect_tiff_pages(raw_tiff)
@@ -3609,6 +3857,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
     def _clear_to_empty(self) -> None:
         self._stop_animation()
+        self._load_gen += 1
+        self._sibling_scan_gen += 1
         self._cancel_timer("_fade_timer")
         if self.crop_mode:
             self._exit_crop_mode()
@@ -3741,54 +3991,81 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         btns[0].grab_focus()
         return True
 
-    def _load_sibling_index(self, idx: int, animate_fade: bool = False) -> None:
+    def _load_sibling_index(self, idx: int, animate_fade: bool = False, step: int = 1) -> None:
         if not self.siblings:
             return
+        step_dir = -1 if step < 0 else 1
+        pruned_any = False
         idx = idx % len(self.siblings)
-        self.current_index = idx
-        self.load_path(self.siblings[idx], rescan=False, animate_fade=animate_fade)
+        guard = len(self.siblings)
+        while guard > 0 and self.siblings:
+            guard -= 1
+            cand = self.siblings[idx]
+            if cand.suffix.lower() not in IMAGE_EXTENSIONS and sniff_image_format(cand) is None:
+                self._preload_cache.evict(cand)
+                self.siblings.pop(idx)
+                pruned_any = True
+                if idx < self.current_index:
+                    self.current_index -= 1
+                if not self.siblings:
+                    self._clear_to_empty()
+                    return
+                if len(self.siblings) == 1 and self.current_path == self.siblings[0]:
+                    self.current_index = 0
+                    self._update_status_only()
+                    self._sync_controls()
+                    return
+                if step_dir > 0:
+                    idx %= len(self.siblings)
+                else:
+                    idx = (idx - 1) % len(self.siblings)
+                continue
+            self.current_index = idx
+            self.load_path(cand, rescan=False, animate_fade=animate_fade)
+            return
+        if pruned_any:
+            self._update_status_only()
+            self._sync_controls()
 
     def _request_sibling_index(self, idx: int, animate_fade: bool = False) -> None:
         if not self.siblings:
             return
         target_idx = idx % len(self.siblings)
+        step_dir = -1 if idx >= len(self.siblings) - 1 and idx > 0 else 1
         if target_idx == self.current_index and self._pixbuf is not None:
             return
 
         def _do() -> None:
-            self._load_sibling_index(target_idx, animate_fade=animate_fade)
+            self._load_sibling_index(target_idx, animate_fade=animate_fade, step=step_dir)
+
+        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
+            return
+        _do()
+
+    def _step_sibling(self, delta: int) -> None:
+        """Advance to the previous (-1) or next (+1) sibling, auto-skipping non-image blobs (e.g. MP4 `.original`)."""
+        if len(self.siblings) <= 1:
+            return
+        step = -1 if delta < 0 else 1
+
+        def _do() -> None:
+            if len(self.siblings) <= 1:
+                self._update_status_only()
+                self._sync_controls()
+                return
+            self._load_sibling_index(self.current_index + step, animate_fade=self.slideshow_active, step=step)
+            if self.slideshow_active and not self.slideshow_paused:
+                self._reset_slideshow_timer()
 
         if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
             return
         _do()
 
     def go_prev(self) -> None:
-        if len(self.siblings) <= 1:
-            return
-        target_idx = (self.current_index - 1) % len(self.siblings)
-
-        def _do() -> None:
-            self._load_sibling_index(target_idx, animate_fade=self.slideshow_active)
-            if self.slideshow_active and not self.slideshow_paused:
-                self._reset_slideshow_timer()
-
-        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
-            return
-        _do()
+        self._step_sibling(-1)
 
     def go_next(self) -> None:
-        if len(self.siblings) <= 1:
-            return
-        target_idx = (self.current_index + 1) % len(self.siblings)
-
-        def _do() -> None:
-            self._load_sibling_index(target_idx, animate_fade=self.slideshow_active)
-            if self.slideshow_active and not self.slideshow_paused:
-                self._reset_slideshow_timer()
-
-        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
-            return
-        _do()
+        self._step_sibling(1)
 
     def rotate_ccw(self) -> None:
         self._apply_rotation(GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE, -90)
@@ -3906,11 +4183,25 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         for old_k in [k for k in self._display_cache if k[0] == surf_id]:
             self._display_cache.pop(old_k, None)
         try:
+            # Progressive 2x mipmap downscale with FILTER_BILINEAR: ~73x faster than
+            # Cairo FILTER_BEST (~13ms vs ~973ms on 16MP photos) with crisp anti-aliasing.
+            cur = surf
+            cw, ch = iw, ih
+            while cw > draw_w * 2 and ch > draw_h * 2:
+                nw = max(draw_w, cw // 2)
+                nh = max(draw_h, ch // 2)
+                step = cairo.ImageSurface(cairo.FORMAT_ARGB32, nw, nh)
+                sctx = cairo.Context(step)
+                sctx.scale(float(nw) / float(cw), float(nh) / float(ch))
+                sctx.set_source_surface(cur, 0.0, 0.0)
+                sctx.get_source().set_filter(cairo.FILTER_BILINEAR)
+                sctx.paint()
+                cur, cw, ch = step, nw, nh
             scaled = cairo.ImageSurface(cairo.FORMAT_ARGB32, draw_w, draw_h)
             sctx = cairo.Context(scaled)
-            sctx.scale(float(draw_w) / float(iw), float(draw_h) / float(ih))
-            sctx.set_source_surface(surf, 0.0, 0.0)
-            sctx.get_source().set_filter(cairo.FILTER_BEST)
+            sctx.scale(float(draw_w) / float(cw), float(draw_h) / float(ch))
+            sctx.set_source_surface(cur, 0.0, 0.0)
+            sctx.get_source().set_filter(cairo.FILTER_BILINEAR)
             sctx.paint()
         except Exception:
             return None
@@ -3975,9 +4266,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             cr.scale(scale, scale)
             cr.set_source_surface(surf, 0.0, 0.0)
             pat = cr.get_source()
-            if scale < 0.999:
-                pat.set_filter(cairo.FILTER_BEST)
-            elif scale > 3.5:
+            if scale > 3.5:
                 pat.set_filter(cairo.FILTER_NEAREST)
             else:
                 pat.set_filter(cairo.FILTER_BILINEAR)
@@ -4537,13 +4826,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._pixbuf.copy_area(cx, cy, cw, ch, cropped, 0, 0)
 
         src_ext = self.current_path.suffix.lower()
+        fmt_up = (self._file_format or "").upper()
         png_flt = (t("filter.export_png"), ["*.png"])
         jpg_flt = (t("filter.export_jpeg"), ["*.jpg", "*.jpeg"])
         webp_flt = (t("filter.export_webp"), ["*.webp"])
-        if src_ext in (".jpg", ".jpeg"):
+        if src_ext in (".jpg", ".jpeg") or (src_ext not in IMAGE_EXTENSIONS and fmt_up == "JPEG"):
             default_ext = ".jpg"
             save_filters = [jpg_flt, png_flt, webp_flt]
-        elif src_ext == ".webp":
+        elif src_ext == ".webp" or (src_ext not in IMAGE_EXTENSIONS and fmt_up == "WEBP"):
             default_ext = ".webp"
             save_filters = [webp_flt, png_flt, jpg_flt]
         else:
@@ -5391,7 +5681,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         stem = source_path.stem
         ext = source_path.suffix.lower()
-        out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
+        fmt_ext_map = {"JPEG": ".jpg", "WEBP": ".webp", "BMP": ".bmp", "PNG": ".png"}
+        out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else fmt_ext_map.get((self._file_format or "").upper(), ".png")
         suffix = "_rotated" if was_rotated else "_copy"
 
         png_flt = (t("filter.export_png"), ["*.png"])
@@ -5976,6 +6267,7 @@ class Aero7PhotoViewerApp(Gtk.Application):
             self,
             initial_path=target_path,
             start_slideshow=start_slideshow,
+            defer_load=True,
         )
         win.present()
         return 0

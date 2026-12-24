@@ -772,6 +772,67 @@ class TestPhotoViewerRuntimeBehavior(unittest.TestCase):
             hidden_siblings = [p.name for p in win._scan_siblings(root / ".secret.png")]
             self.assertIn(".secret.png", hidden_siblings)
 
+    def test_non_standard_extension_siblings_magic_sniff_and_mp4_auto_skip(self) -> None:
+        """Non-standard extensions (e.g. PhotoGallery `.original`) support Prev/Next, skip MP4s & avoid FILTER_BEST."""
+        pv = self.pv_mod
+        with tempfile.TemporaryDirectory(prefix="w12p3_pv_orig_") as td:
+            root = Path(td)
+            jpeg_hdr = b"\xff\xd8\xff\xe0" + b"\x00" * 28
+            png_hdr = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+            webp_hdr = b"RIFF\x24\x00\x00\x00WEBP" + b"\x00" * 20
+            mp4_hdr = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 8
+            avif_hdr = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif" + b"\x00" * 8
+
+            (root / "1.original").write_bytes(jpeg_hdr)
+            (root / "2.original").write_bytes(png_hdr)
+            (root / "10.original").write_bytes(webp_hdr)
+            (root / "2414.original").write_bytes(mp4_hdr)
+            (root / "11.original").write_bytes(avif_hdr)
+            (root / "notes.txt").write_text("hello", encoding="utf-8")
+
+            self.assertEqual(pv.sniff_image_format(root / "1.original"), "JPEG")
+            self.assertEqual(pv.sniff_image_format(root / "2.original"), "PNG")
+            self.assertEqual(pv.sniff_image_format(root / "10.original"), "WEBP")
+            self.assertEqual(pv.sniff_image_format(root / "11.original"), "AVIF")
+            self.assertIsNone(pv.sniff_image_format(root / "2414.original"))
+            self.assertIsNone(pv.sniff_image_format(root / "notes.txt"))
+
+            win = pv.Aero7PhotoViewerWindow.__new__(pv.Aero7PhotoViewerWindow)
+            siblings = win._scan_siblings(root / "1.original")
+            names = [p.name for p in siblings]
+            self.assertEqual(names, ["1.original", "2.original", "10.original", "11.original", "2414.original"])
+            self.assertNotIn("notes.txt", names)
+
+            # Wrapping Prev from 1.original skips 2414.original (MP4) and lands on 11.original
+            loaded: list[Path] = []
+            win.siblings = list(siblings)
+            win.current_index = 0
+            win.current_path = siblings[0]
+            win._pixbuf = object()
+            win.slideshow_active = False
+            win.slideshow_paused = False
+            win._rotation_dirty = False
+            win._rot_prompt_open = False
+            win._preload_cache = types.SimpleNamespace(evict=lambda _p: None)
+            win._update_status_only = lambda: False
+            win._sync_controls = lambda: None
+            win.load_path = lambda p, **_kw: (loaded.append(p), setattr(win, "current_path", p), True)[2]
+
+            win.go_prev()
+            self.assertEqual([p.name for p in loaded], ["11.original"])
+            self.assertNotIn("2414.original", [p.name for p in win.siblings])
+
+            win.go_next()
+            self.assertEqual([p.name for p in loaded], ["11.original", "1.original"])
+
+            # Verify canvas downscaling uses progressive 2x bilinear mipmap (never slow Cairo FILTER_BEST)
+            pv_src = (SRC_DIR / "apps" / "photoviewer" / "aero7_photoviewer.py").read_text(encoding="utf-8")
+            m = re.search(r"def _get_scaled_display_surface\(.*?\n    def ", pv_src, flags=re.DOTALL)
+            self.assertIsNotNone(m)
+            self.assertNotIn("cairo.FILTER_BEST", m.group(0))
+            self.assertIn("cairo.FILTER_BILINEAR", m.group(0))
+            self.assertIn("defer_load=True", pv_src)
+
     def test_zoom_clamping_fit_scale_and_zoom_step_helpers(self) -> None:
         win = self.pv_mod.Aero7PhotoViewerWindow.__new__(self.pv_mod.Aero7PhotoViewerWindow)
         win.canvas = types.SimpleNamespace(
