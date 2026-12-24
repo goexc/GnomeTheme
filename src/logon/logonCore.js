@@ -48,9 +48,11 @@ import {
     getAvailableGdmSessions,
     hideTopPanel,
     isPowerActionExplicitlyDenied,
+    reapplySelectedGdmSession,
     restoreTopPanel,
     toggleA11yMenu,
     updateImeIndicator,
+    watchGdmGreeterSession,
 } from './logonChrome.js';
 import {
     buildOtherUserForm,
@@ -110,6 +112,7 @@ export class Win7LogonEngine {
         this._authPromptSignals = [];
         this._ismSignals = [];
         this._userWallSignals = [];
+        this._greeterSignals = [];
         this._timers = new Set();
 
         this._styledActors = new Map();
@@ -183,6 +186,9 @@ export class Win7LogonEngine {
         this._userChoseSwitch = false;
         this._autoSelectedSingleUser = false;
         this._pendingOtherUserPassword = null;
+        this._userSelectedGdmSessionId = null;
+        this._watchedGreeter = null;
+        this._reapplyingGdmSession = false;
 
         // Async logind CanHibernate capability cache & HighContrast theme restore state
         this._canHibernateCache = null;
@@ -649,13 +655,19 @@ export class Win7LogonEngine {
     _toggleA11yMenu(dialog, anchor, m) { return toggleA11yMenu(this, dialog, anchor, m); }
     _closeActivePopup(opts) { return closeActivePopup(this, opts); }
     _isPowerActionExplicitlyDenied(sysActions, action) { return isPowerActionExplicitlyDenied(sysActions, action); }
+    _watchGdmGreeterSession(dialog) { return watchGdmGreeterSession(this, dialog); }
+    _reapplySelectedGdmSession(dialog) { return reapplySelectedGdmSession(this, dialog); }
 
     // === DIALOG WATCHING & ORCHESTRATION ===
 
     _watchDialog(dialog) {
         this._disconnectList(this._dialogSignals);
+        this._disconnectList(this._greeterSignals);
+        this._watchedGreeter = null;
         this._activeDialog = dialog;
         this._overlayParent = this._resolveOverlayParent(dialog);
+        if (this._mode === 'gdm')
+            watchGdmGreeterSession(this, dialog);
 
         this._sub(this._dialogSignals, dialog, 'destroy', () => {
             if (this._activeDialog === dialog)
@@ -936,6 +948,8 @@ export class Win7LogonEngine {
         this._caretWiredEntries = new WeakSet();
         this._disconnectList(this._dialogSignals);
         this._disconnectList(this._userWallSignals);
+        this._disconnectList(this._greeterSignals);
+        this._watchedGreeter = null;
         disconnectInputSourceManager(this);
         this._removeAllInjectedActors();
         this._restorePasswordPeekIcons();
@@ -980,6 +994,9 @@ export class Win7LogonEngine {
         this._userChoseSwitch = false;
         this._autoSelectedSingleUser = false;
         this._pendingOtherUserPassword = null;
+        this._userSelectedGdmSessionId = null;
+        this._watchedGreeter = null;
+        this._reapplyingGdmSession = false;
         this._canHibernateCache = null;
         this._canHibernateProbing = false;
     }

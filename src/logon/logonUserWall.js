@@ -162,6 +162,7 @@ export function invokeSwitchUser(engine, dialog) {
         engine._enteringOtherUserMode = false;
         engine._gdmOtherUserMode = false;
         engine._pendingOtherUserPassword = null;
+        engine._userSelectedGdmSessionId = null;
         if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
             engine._otherUserPassEntry.text = '';
         engine._syncCapsLockBalloon?.(dialog?._authPrompt);
@@ -311,6 +312,10 @@ export function buildOtherUserForm(engine, dialog, authPrompt, m) {
 export function submitOtherUserForm(engine, dialog, authPrompt) {
     if (!authPrompt || authPrompt.is_finalized?.())
         return;
+    // Re-entrancy guard: ignore duplicate Enter/click while already handing off credentials,
+    // otherwise the second call would read the cleared password field and overwrite it with ''.
+    if (engine._authUiState && engine._authUiState !== 'input')
+        return;
     const username = String(engine._otherUserNameEntry?.text || '').trim();
     if (!username) {
         engine._otherUserNameEntry?.grab_key_focus?.();
@@ -327,6 +332,7 @@ export function submitOtherUserForm(engine, dialog, authPrompt) {
         if (!activeUser || activeUser === username) {
             engine._pendingOtherUserPassword = null;
             engine._setAuthUiState(authPrompt, 'loading');
+            engine._reapplySelectedGdmSession?.(dialog);
             try {
                 authPrompt._passwordEntry.reactive = true;
                 authPrompt._passwordEntry.text = password;
@@ -427,6 +433,7 @@ export function activateGdmUserTile(engine, dialog, user, stockItem) {
     engine._closeActivePopup();
     engine._gdmOtherUserMode = false;
     engine._pendingOtherUserPassword = null;
+    engine._userSelectedGdmSessionId = null;
     const targetItem = stockItem || dialog?._userList?.getItemFromUserName?.(user?.get_user_name?.()) || null;
     if (!targetItem)
         return;
@@ -458,6 +465,7 @@ export function activateGdmOtherUserTile(engine, dialog) {
     engine._enteringOtherUserMode = true;
     engine._gdmOtherUserMode = true;
     engine._pendingOtherUserPassword = null;
+    engine._userSelectedGdmSessionId = null;
     engine._renderedIdentityKey = '';
     if (engine._otherUserNameEntry && !engine._otherUserNameEntry.is_finalized?.())
         engine._otherUserNameEntry.text = '';

@@ -2249,17 +2249,75 @@ export function toggleImeMenu(engine, dialog, anchor, m, sources) {
     });
 }
 
+export function watchGdmGreeterSession(engine, dialog) {
+    if (engine._mode !== 'gdm' || !dialog || dialog.is_finalized?.())
+        return;
+    const greeter = dialog._greeter || null;
+    if (!greeter || engine._watchedGreeter === greeter)
+        return;
+    engine._disconnectList(engine._greeterSignals);
+    engine._watchedGreeter = greeter;
+    engine._sub(engine._greeterSignals, greeter, 'default-session-name-changed', (_client, sessionId) => {
+        if (engine._destroyed || !engine._enabled || engine._circuitTripped)
+            return;
+        if (engine._reapplyingGdmSession || !engine._userSelectedGdmSessionId)
+            return;
+        if (sessionId !== engine._userSelectedGdmSessionId)
+            reapplySelectedGdmSession(engine, dialog);
+    });
+}
+
+export function reapplySelectedGdmSession(engine, dialog) {
+    if (engine._mode !== 'gdm' || engine._destroyed || !dialog || dialog.is_finalized?.())
+        return false;
+    const sessionId = engine._userSelectedGdmSessionId;
+    if (!sessionId || engine._reapplyingGdmSession)
+        return false;
+
+    watchGdmGreeterSession(engine, dialog);
+    const greeter = dialog._greeter || null;
+    engine._reapplyingGdmSession = true;
+    try {
+        if (greeter && typeof greeter.call_select_session_sync === 'function') {
+            greeter.call_select_session_sync(sessionId, null);
+        } else if (greeter && typeof greeter.call_select_session === 'function') {
+            greeter.call_select_session(sessionId, null, (sourceGreeter, res) => {
+                try {
+                    sourceGreeter.call_select_session_finish?.(res);
+                } catch (err) {
+                    _logOnce(`reapply-session:${sessionId}`, err, `Failed to select GDM session ${sessionId}`);
+                }
+            });
+        }
+        try {
+            dialog._authMenuButton?.setActiveItem?.({ sectionName: 'Session Type', id: sessionId });
+        } catch (err) {
+            _logOnce(`reapply-session-ui:${sessionId}`, err, `Failed to update GDM session button (${sessionId})`);
+        }
+        return true;
+    } catch (err) {
+        _logOnce(`reapply-session:${sessionId}`, err, `Failed to re-apply GDM session ${sessionId}`);
+        return false;
+    } finally {
+        engine._reapplyingGdmSession = false;
+    }
+}
+
 export function toggleSessionMenu(engine, dialog, anchor, m) {
     const sessions = getAvailableGdmSessions(engine, dialog);
     if (sessions.length === 0)
         return;
 
-    let activeSessionId = null;
-    try {
-        const activeItem = dialog?._authMenuButton?.getActiveItem?.({ sectionName: 'Session Type' });
-        activeSessionId = activeItem?.id || null;
-    } catch (err) {
-        _logOnce('session-active', err, 'Failed to query active GDM session');
+    watchGdmGreeterSession(engine, dialog);
+
+    let activeSessionId = engine._userSelectedGdmSessionId || null;
+    if (!activeSessionId) {
+        try {
+            const activeItem = dialog?._authMenuButton?.getActiveItem?.({ sectionName: 'Session Type' });
+            activeSessionId = activeItem?.id || null;
+        } catch (err) {
+            _logOnce('session-active', err, 'Failed to query active GDM session');
+        }
     }
 
     const items = sessions.map((s) => ({
@@ -2268,35 +2326,8 @@ export function toggleSessionMenu(engine, dialog, anchor, m) {
         checked: s.id === activeSessionId,
         onClick: () => {
             const sessionId = s.id;
-            const greeter = dialog?._greeter;
-            const applySessionSelection = () => {
-                if (engine._destroyed || !dialog || dialog.is_finalized?.())
-                    return;
-                try {
-                    dialog._authMenuButton?.setActiveItem?.({ sectionName: 'Session Type', id: sessionId });
-                } catch (err) {
-                    _logOnce(`select-session-ui:${sessionId}`, err, `Failed to update GDM session button (${sessionId})`);
-                }
-            };
-            try {
-                if (greeter && typeof greeter.call_select_session === 'function') {
-                    greeter.call_select_session(sessionId, null, (sourceGreeter, res) => {
-                        try {
-                            sourceGreeter.call_select_session_finish(res);
-                            applySessionSelection();
-                        } catch (err) {
-                            _logOnce(`select-session:${sessionId}`, err, `Failed to select GDM session ${sessionId}`);
-                        }
-                    });
-                } else if (greeter && typeof greeter.call_select_session_sync === 'function') {
-                    greeter.call_select_session_sync(sessionId, null);
-                    applySessionSelection();
-                } else {
-                    applySessionSelection();
-                }
-            } catch (err) {
-                _logOnce(`select-session:${sessionId}`, err, `Failed to select GDM session ${sessionId}`);
-            }
+            engine._userSelectedGdmSessionId = sessionId;
+            reapplySelectedGdmSession(engine, dialog);
         },
     }));
 

@@ -1091,6 +1091,11 @@ export function dismissErrorState(engine, authPrompt) {
 
     // Cleanly cancel any in-flight or stale PAM verification session before resetting/restarting
     cancelActivePamSession(authPrompt);
+    // Clear stale GNOME 49 startPreemptiveInput() state left over by _onVerificationFailed()
+    if ('_preemptiveInput' in authPrompt)
+        authPrompt._preemptiveInput = false;
+    if ('_preemptiveAnswer' in authPrompt)
+        authPrompt._preemptiveAnswer = null;
 
     if (wasOtherUser) {
         engine._enteringOtherUserMode = true;
@@ -1528,6 +1533,8 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
     authPrompt.add_child(engine._switchUserRow);
 
     // 6. Wire AuthPrompt lifecycle signals cleanly
+    if (engine._mode === 'gdm')
+        engine._watchGdmGreeterSession?.(dialog);
     engine._sub(engine._authPromptSignals, authPrompt, 'loading', (_p, isLoading) => {
         if (isLoading)
             setAuthUiState(engine, authPrompt, 'loading');
@@ -1536,18 +1543,26 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'verification-complete', () => {
         engine._pendingOtherUserPassword = null;
+        if (engine._mode === 'gdm')
+            engine._reapplySelectedGdmSession?.(dialog);
         setAuthUiState(engine, authPrompt, 'welcome');
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'notify::verification-status', () => {
         syncAuthPromptState(engine, authPrompt);
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'prompted', () => {
+        if (engine._mode === 'gdm')
+            engine._watchGdmGreeterSession?.(dialog);
         if (engine._mode === 'gdm' && engine._gdmOtherUserMode &&
             engine._pendingOtherUserPassword !== null &&
             authPrompt._entry === authPrompt._passwordEntry) {
             const pw = engine._pendingOtherUserPassword;
             engine._pendingOtherUserPassword = null;
             setAuthUiState(engine, authPrompt, 'loading');
+            // Re-assert user's chosen session AFTER LoginDialog._updateSessions() &
+            // default-session-name-changed (e.g. AccountsService Session=gnome for root)
+            // and BEFORE handing off the password to PAM.
+            engine._reapplySelectedGdmSession?.(dialog);
             try {
                 authPrompt._passwordEntry.reactive = true;
                 authPrompt._passwordEntry.text = pw;
@@ -1561,6 +1576,9 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
             }
             return;
         }
+
+        if (engine._mode === 'gdm')
+            engine._reapplySelectedGdmSession?.(dialog);
 
         syncEntryHint();
         engine._refreshWin7IdentityHeader(dialog, authPrompt, m);
@@ -1591,6 +1609,8 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         }
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'reset', (_p, resetType) => {
+        if (engine._mode === 'gdm')
+            engine._watchGdmGreeterSession?.(dialog);
         const isReuseUsername = resetType === RESET_TYPE.REUSE_USERNAME;
         // GNOME Shell 49 AuthServices auto-selects `gdm-password` during the first
         // `begin({ userName })` via `reset({ softReset: true })` -> `ResetType.REUSE_USERNAME`

@@ -1033,6 +1033,242 @@ console.log('LOGON_OTHER_USER_G49_OK');
 """
         self.assertEqual(_run_node_eval(js), "LOGON_OTHER_USER_G49_OK")
 
+    def test_14_gdm_other_user_session_selection_preserved_and_reentrancy_guard(self) -> None:
+        """Fix #14: Preserve GDM Other User chosen session (e.g. aero7-dwm) across _updateSessions/REUSE_USERNAME/default-session-name-changed & guard double submit."""
+        chrome_src = _strip_js_comments((LOGON_DIR / "logonChrome.js").read_text(encoding="utf-8"))
+        ap_src = _strip_js_comments((LOGON_DIR / "logonAuthPrompt.js").read_text(encoding="utf-8"))
+        uw_src = _strip_js_comments((LOGON_DIR / "logonUserWall.js").read_text(encoding="utf-8"))
+        core_src = _strip_js_comments((LOGON_DIR / "logonCore.js").read_text(encoding="utf-8"))
+
+        self.assertIn("export function watchGdmGreeterSession", chrome_src)
+        self.assertIn("export function reapplySelectedGdmSession", chrome_src)
+        self.assertIn("this._userSelectedGdmSessionId = null;", core_src)
+        self.assertIn("engine._reapplySelectedGdmSession?.(dialog)", ap_src)
+        self.assertIn("if (engine._authUiState && engine._authUiState !== 'input')", uw_src)
+        self.assertIn("authPrompt._preemptiveInput = false;", ap_src)
+
+        watch_m = re.search(r"export function watchGdmGreeterSession\s*\([^)]*\)\s*\{", chrome_src)
+        reapply_m = re.search(r"export function reapplySelectedGdmSession\s*\([^)]*\)\s*\{", chrome_src)
+        toggle_m = re.search(r"export function toggleSessionMenu\s*\([^)]*\)\s*\{", chrome_src)
+        sub_m = re.search(r"export function submitOtherUserForm\s*\([^)]*\)\s*\{", uw_src)
+        sync_m = re.search(r"export function syncAuthPromptState\s*\([^)]*\)\s*\{", ap_src)
+        prompted_m = re.search(r"engine\._sub\(engine\._authPromptSignals,\s*authPrompt,\s*'prompted',\s*\(\)\s*=>\s*\{", ap_src)
+        vc_m = re.search(r"engine\._sub\(engine\._authPromptSignals,\s*authPrompt,\s*'verification-complete',\s*\(\)\s*=>\s*\{", ap_src)
+        reset_m = re.search(r"engine\._sub\(engine\._authPromptSignals,\s*authPrompt,\s*'reset',\s*\(_p,\s*resetType\)\s*=>\s*\{", ap_src)
+        for m in (watch_m, reapply_m, toggle_m, sub_m, sync_m, prompted_m, vc_m, reset_m):
+            self.assertIsNotNone(m)
+
+        def _extract_fn(src: str, m: re.Match[str]) -> str:
+            body, _ = _extract_brace_block(src, m.end() - 1)
+            return (src[m.start() : m.end() - 1] + body).replace("export function ", "function ")
+
+        watch_fn = _extract_fn(chrome_src, watch_m)
+        reapply_fn = _extract_fn(chrome_src, reapply_m)
+        toggle_fn = _extract_fn(chrome_src, toggle_m)
+        sub_fn = _extract_fn(uw_src, sub_m)
+        sync_fn = _extract_fn(ap_src, sync_m)
+        prompted_body, _ = _extract_brace_block(ap_src, prompted_m.end() - 1)
+        vc_body, _ = _extract_brace_block(ap_src, vc_m.end() - 1)
+        reset_body, _ = _extract_brace_block(ap_src, reset_m.end() - 1)
+
+        js = f"""
+const AUTH_STATUS = {{ NOT_VERIFYING: 0, VERIFYING: 1, VERIFICATION_FAILED: 2, VERIFICATION_SUCCEEDED: 3, VERIFICATION_CANCELLED: 4, VERIFICATION_IN_PROGRESS: 5 }};
+const RESET_TYPE = {{ PROVIDE_USERNAME: 0, DONT_PROVIDE_USERNAME: 1, REUSE_USERNAME: 2 }};
+const _logOnce = (k, e, m) => {{ throw new Error(`Unexpected logOnce ${{k}}: ${{m}}: ${{e}}`); }};
+const mapLogonAuthErrorMessage = (_e, t) => t || 'err';
+const syncEntryHint = () => {{}};
+const syncCapsLockBalloon = () => {{}};
+const refocusPasswordEntry = () => {{}};
+const cancelBtn = null;
+const mainBox = {{ visible: true }};
+const m = {{}};
+const getAvailableGdmSessions = () => [
+  {{ id: 'aero7-dwm', name: 'Aero7 DWM (Win7 Glass)' }},
+  {{ id: 'gnome', name: 'GNOME' }},
+];
+let lastOpenedMenu = null;
+function openWin32PopupMenu(_e, _d, kind, _a, _m, opts) {{ lastOpenedMenu = {{ kind, ...opts }}; }}
+function setAuthUiState(engine, _ap, nextState) {{
+  engine._authUiState = nextState;
+  if (nextState === 'error' || nextState === 'welcome') engine._pendingOtherUserPassword = null;
+}}
+
+{watch_fn}
+{reapply_fn}
+{toggle_fn}
+{sub_fn}
+{sync_fn}
+
+function makeHarness() {{
+  const selectedSessions = [];
+  const answered = [];
+  const greeterSignals = {{}};
+  const promptSignals = {{}};
+  let activeMenuSession = null;
+  let menuItemsPopulated = false;
+
+  const greeter = {{
+    connect(sig, fn) {{ (greeterSignals[sig] ||= []).push(fn); return greeterSignals[sig].length; }},
+    disconnect() {{}},
+    emit(sig, ...args) {{ (greeterSignals[sig] || []).forEach(fn => fn(this, ...args)); }},
+    call_select_session_sync(id) {{ selectedSessions.push(id); }},
+  }};
+
+  const authMenuButton = {{
+    getActiveItem() {{ return activeMenuSession ? {{ id: activeMenuSession }} : null; }},
+    clearItems() {{ activeMenuSession = null; menuItemsPopulated = false; }},
+    populate() {{ menuItemsPopulated = true; }},
+    setActiveItem({{ id }}) {{
+      if (!menuItemsPopulated) return;
+      activeMenuSession = id;
+      // Mirrors GNOME Shell loginDialog.js L615: active-item-changed -> call_select_session_sync
+      greeter.call_select_session_sync(id, null);
+    }},
+  }};
+
+  // LoginDialog connects its own _onDefaultSessionChanged FIRST (before aero7-logon)
+  greeter.connect('default-session-name-changed', (_c, sessionId) => {{
+    authMenuButton.setActiveItem({{ sectionName: 'Session Type', id: sessionId }});
+  }});
+
+  const makeEntry = () => ({{ text: '', reactive: true, grab_key_focus() {{}}, clutter_text: {{ emit() {{}} }} }});
+  const authPrompt = {{
+    _textEntry: makeEntry(),
+    _passwordEntry: makeEntry(),
+    _entry: null,
+    _queryingService: null,
+    _preemptiveAnswer: null,
+    _message: {{ opacity: 0, text: '', has_style_class_name: () => false }},
+    verificationStatus: AUTH_STATUS.NOT_VERIFYING,
+    updateEntry(secret) {{ this._entry = secret ? this._passwordEntry : this._textEntry; }},
+    clear() {{ this._entry.text = ''; this._textEntry.text = ''; this._passwordEntry.text = ''; }},
+    getAnswer() {{ const a = this._preemptiveAnswer ?? this._entry.text; this._preemptiveAnswer = null; return a; }},
+    emit(sig, ...args) {{ (promptSignals[sig] || []).forEach(fn => fn(this, ...args)); }},
+    on(sig, fn) {{ (promptSignals[sig] ||= []).push(fn); }},
+    reset(opts = {{}}) {{
+      this.verificationStatus = AUTH_STATUS.NOT_VERIFYING;
+      this._queryingService = null;
+      this.clear();
+      this.updateEntry(true);
+      this.emit('reset', opts.softReset ? RESET_TYPE.REUSE_USERNAME : RESET_TYPE.PROVIDE_USERNAME);
+    }},
+    begin({{ userName }}) {{
+      this.verificationStatus = AUTH_STATUS.VERIFYING;
+      syncAuthPromptState(engine, this);
+      this._lastBeginUser = userName;
+    }},
+    _activateNext() {{
+      this.verificationStatus = AUTH_STATUS.VERIFICATION_IN_PROGRESS;
+      if (this._queryingService) answered.push([this._queryingService, this._entry.text]);
+      else {{ this._preemptiveAnswer = this._entry.text; this.emit('next'); }}
+    }},
+  }};
+  authPrompt._entry = authPrompt._textEntry;
+
+  const dialog = {{
+    _userName: null,
+    _greeter: greeter,
+    _authMenuButton: authMenuButton,
+    _hideUserListAskForUsernameAndBeginVerification() {{
+      authPrompt.updateEntry(false);
+      this._nextReady = true;
+    }},
+  }};
+  authPrompt.on('next', () => {{
+    if (!dialog._nextReady) return;
+    dialog._nextReady = false;
+    const ans = authPrompt.getAnswer();
+    dialog._userName = ans;
+    // Mirrors LoginDialog._askForUsernameAndBeginVerification(): clears & repopulates sessions!
+    authMenuButton.clearItems();
+    authMenuButton.populate();
+    authPrompt.clear();
+    authPrompt.begin({{ userName: ans }});
+  }});
+
+  const engine = {{
+    _mode: 'gdm',
+    _enabled: true,
+    _destroyed: false,
+    _circuitTripped: false,
+    _gdmOtherUserMode: true,
+    _enteringOtherUserMode: false,
+    _pendingOtherUserPassword: null,
+    _userSelectedGdmSessionId: null,
+    _watchedGreeter: null,
+    _reapplyingGdmSession: false,
+    _greeterSignals: [],
+    _authUiState: 'input',
+    _refocusEntryOnPrompt: false,
+    _otherUserFormBox: {{ visible: true }},
+    _otherUserNameEntry: makeEntry(),
+    _otherUserPassEntry: makeEntry(),
+    _errorOkBtn: {{ grab_key_focus() {{}} }},
+    _t: (k) => k,
+    _sub(list, obj, sig, fn) {{ const id = obj.connect(sig, fn); list.push([obj, id]); }},
+    _disconnectList(list) {{ list.length = 0; }},
+    _setAuthUiState: (ap, st) => setAuthUiState(engine, ap, st),
+    _refreshWin7IdentityHeader: () => {{}},
+    _scheduleIdle: (fn) => fn(),
+    _watchGdmGreeterSession: (d) => watchGdmGreeterSession(engine, d),
+    _reapplySelectedGdmSession: (d) => reapplySelectedGdmSession(engine, d),
+  }};
+
+  authPrompt.on('prompted', () => {prompted_body});
+  authPrompt.on('verification-complete', () => {vc_body});
+  authPrompt.on('reset', (_p, resetType) => {reset_body});
+
+  return {{ engine, dialog, authPrompt, greeter, selectedSessions, answered }};
+}}
+
+// Case 1: User selects Aero7 DWM on Other User BEFORE entering root -> GDM AccountsService emits default 'gnome' -> MUST end on 'aero7-dwm'!
+{{
+  const {{ engine, dialog, authPrompt, greeter, selectedSessions, answered }} = makeHarness();
+  dialog._hideUserListAskForUsernameAndBeginVerification();
+
+  // Open session menu BEFORE username is entered & click Aero7 DWM
+  toggleSessionMenu(engine, dialog, null, m);
+  const dwmItem = lastOpenedMenu.items.find(i => i.label.includes('Aero7 DWM'));
+  dwmItem.onClick();
+  if (engine._userSelectedGdmSessionId !== 'aero7-dwm') throw new Error('Session choice not persisted');
+
+  // Re-opening session menu before submit MUST show Aero7 DWM checked even before _authMenuButton is populated
+  toggleSessionMenu(engine, dialog, null, m);
+  if (!lastOpenedMenu.items.find(i => i.label.includes('Aero7 DWM')).checked)
+    throw new Error('Checkmark missing on pre-submit Other User session menu');
+
+  // Submit root + password, AND simulate rapid duplicate Enter (re-entrancy guard!)
+  engine._otherUserNameEntry.text = 'root';
+  engine._otherUserPassEntry.text = 'RootPass123!';
+  submitOtherUserForm(engine, dialog, authPrompt);
+  submitOtherUserForm(engine, dialog, authPrompt); // duplicate Enter while loading MUST be ignored!
+  if (engine._pendingOtherUserPassword !== 'RootPass123!')
+    throw new Error('Duplicate Enter wiped pending password: ' + JSON.stringify(engine._pendingOtherUserPassword));
+
+  // GNOME 49 soft-reset (REUSE_USERNAME) + AccountsService reports root's saved session = 'gnome'
+  authPrompt.reset({{ softReset: true }});
+  authPrompt.begin({{ userName: 'root' }});
+  greeter.emit('default-session-name-changed', 'gnome');
+
+  // PAM asks for password -> prompted -> password handed off -> verification-complete
+  authPrompt._queryingService = 'gdm-password';
+  authPrompt.updateEntry(true);
+  authPrompt.emit('prompted');
+  authPrompt.emit('verification-complete');
+
+  if (answered.length !== 1 || answered[0][1] !== 'RootPass123!')
+    throw new Error('Wrong PAM password handoff: ' + JSON.stringify(answered));
+  const finalSession = selectedSessions[selectedSessions.length - 1];
+  if (finalSession !== 'aero7-dwm')
+    throw new Error('Expected final GDM session aero7-dwm, got ' + finalSession + ' history=' + JSON.stringify(selectedSessions));
+  if (dialog._authMenuButton.getActiveItem()?.id !== 'aero7-dwm')
+    throw new Error('authMenuButton active item drifted to ' + JSON.stringify(dialog._authMenuButton.getActiveItem()));
+}}
+
+console.log('LOGON_OTHER_USER_SESSION_OK');
+"""
+        self.assertEqual(_run_node_eval(js), "LOGON_OTHER_USER_SESSION_OK")
+
 
 if __name__ == "__main__":
     unittest.main()
