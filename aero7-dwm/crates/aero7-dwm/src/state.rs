@@ -71,7 +71,7 @@ use smithay::{
     },
     xwayland::X11Wm,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     config::{LaunchConfig, SsdHitRegion},
@@ -286,6 +286,7 @@ pub struct Aero7DwmState {
     pub cascade_index: i32,
     pub pending_spawn_cmds: Vec<Vec<String>>,
     pub spawned_children: Vec<Child>,
+    pub last_child_reap: Instant,
 
     pub shell: ShellState,
     pub damage: DamageController,
@@ -494,6 +495,7 @@ impl Aero7DwmState {
             cascade_index: 0,
             pending_spawn_cmds: Vec::new(),
             spawned_children: Vec::new(),
+            last_child_reap: Instant::now(),
             shell,
             damage: DamageController::default(),
             session_lock: SessionLockRuntime::default(),
@@ -818,6 +820,11 @@ impl Aero7DwmState {
 
     /// Advance per-frame animations, auto-hide, D-Bus bridge IPC, WGestures IPC & idle lock check.
     pub fn tick_animations(&mut self) {
+        if !self.spawned_children.is_empty()
+            && self.last_child_reap.elapsed() >= Duration::from_millis(500)
+        {
+            self.reap_exited_children();
+        }
         // Poll D-Bus bridge FIRST so async `settings_changed` pushes apply immediately on this tick!
         if self.shell.dbus_bridge.poll_io() {
             self.damage.mark_dirty();
@@ -1901,10 +1908,25 @@ impl Aero7DwmState {
         }
     }
 
+    /// Non-blocking reap of exited spawned client children so short-lived or closed apps never leave `<defunct>` zombies.
+    pub fn reap_exited_children(&mut self) -> usize {
+        self.last_child_reap = Instant::now();
+        reap_child_handles(&mut self.spawned_children)
+    }
+
     pub fn spawn_client_command(&mut self, argv: &[String]) {
-        let Some((prog, args)) = argv.split_first() else {
+        self.reap_exited_children();
+        let (effective_argv, appended_no_sandbox) =
+            adjust_client_argv_for_uid(argv, current_effective_uid());
+        let Some((prog, args)) = effective_argv.split_first() else {
             return;
         };
+        if appended_no_sandbox {
+            warn!(
+                prog = %prog,
+                "Running compositor as UID 0; appended --no-sandbox for Chromium-based client"
+            );
+        }
         let mut cmd = Command::new(prog);
         cmd.args(args)
             .env("WAYLAND_DISPLAY", &self.socket_name)
@@ -1972,4 +1994,138 @@ fn find_lock_binary() -> String {
         }
     }
     resolve_bin_command("aero7-dwm-lock")
+}
+
+fn current_effective_uid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: `geteuid` is an async-signal-safe POSIX libc call with no preconditions.
+    unsafe { geteuid() }
+}
+
+fn is_chromium_browser_binary(prog: &str) -> bool {
+    let base = std::path::Path::new(prog)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(prog)
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "google-chrome"
+            | "google-chrome-stable"
+            | "google-chrome-beta"
+            | "google-chrome-unstable"
+            | "chrome"
+            | "chromium"
+            | "chromium-browser"
+            | "microsoft-edge"
+            | "microsoft-edge-stable"
+            | "microsoft-edge-beta"
+            | "brave-browser"
+            | "brave"
+    )
+}
+
+/// Under a root (`euid == 0`) graphical session, Chromium-based browsers unconditionally abort
+/// unless `--no-sandbox` is passed. Keep non-root sessions untouched (`euid != 0`).
+pub(crate) fn adjust_client_argv_for_uid(argv: &[String], euid: u32) -> (Vec<String>, bool) {
+    let mut out = argv.to_vec();
+    if euid != 0 {
+        return (out, false);
+    }
+    let Some(prog) = out.first() else {
+        return (out, false);
+    };
+    if is_chromium_browser_binary(prog) && !out[1..].iter().any(|a| a == "--no-sandbox") {
+        out.insert(1, "--no-sandbox".to_string());
+        return (out, true);
+    }
+    (out, false)
+}
+
+pub(crate) fn reap_child_handles(children: &mut Vec<Child>) -> usize {
+    if children.is_empty() {
+        return 0;
+    }
+    let before = children.len();
+    children.retain_mut(|child| match child.try_wait() {
+        Ok(Some(status)) => {
+            debug!(pid = child.id(), %status, "Reaped exited client child process");
+            false
+        }
+        Ok(None) => true,
+        Err(err) => {
+            debug!(pid = child.id(), ?err, "Failed to poll spawned child; dropping handle");
+            false
+        }
+    });
+    before - children.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_adjust_client_argv_for_uid_root_chromium_guard() {
+        let chrome = vec![
+            "/usr/bin/google-chrome-stable".to_string(),
+            "--new-window".to_string(),
+        ];
+
+        // Non-root sessions remain completely untouched (sandbox preserved)
+        let (non_root, added) = adjust_client_argv_for_uid(&chrome, 1000);
+        assert!(!added);
+        assert_eq!(non_root, chrome);
+
+        // UID 0 appends --no-sandbox when missing
+        let (root_chrome, added) = adjust_client_argv_for_uid(&chrome, 0);
+        assert!(added);
+        assert_eq!(
+            root_chrome,
+            vec![
+                "/usr/bin/google-chrome-stable",
+                "--no-sandbox",
+                "--new-window",
+            ]
+        );
+
+        // Does not duplicate --no-sandbox when already present
+        let already = vec![
+            "/usr/bin/chromium".to_string(),
+            "--no-sandbox".to_string(),
+        ];
+        let (deduped, added) = adjust_client_argv_for_uid(&already, 0);
+        assert!(!added);
+        assert_eq!(deduped, already);
+
+        // Non-Chromium apps under UID 0 are never modified
+        let calc = vec!["/root/.local/bin/aero7-calc".to_string()];
+        let (root_calc, added) = adjust_client_argv_for_uid(&calc, 0);
+        assert!(!added);
+        assert_eq!(root_calc, calc);
+    }
+
+    #[test]
+    fn test_reap_child_handles_clears_exited_processes() {
+        let mut children = Vec::new();
+        let child = Command::new("/bin/true")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn /bin/true");
+        children.push(child);
+
+        let mut reaped = 0;
+        for _ in 0..50 {
+            reaped += reap_child_handles(&mut children);
+            if children.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(reaped, 1);
+        assert!(children.is_empty());
+    }
 }

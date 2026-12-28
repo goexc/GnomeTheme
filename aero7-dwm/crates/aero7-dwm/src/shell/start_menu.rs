@@ -6,10 +6,11 @@
 //! - Split Shutdown button + popup (`Lock`, `Log off`, `Restart`, `Shut down`, `Exit DWM`)
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, hash_map::DefaultHasher},
     fs,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use smithay::{
@@ -515,6 +516,7 @@ pub enum LeftListRow {
         title_key: &'static str,
     },
     SearchResult {
+        app_key: Option<String>,
         label: String,
         subtitle: String,
         icon_name: String,
@@ -527,6 +529,7 @@ pub enum LeftListRow {
         expanded: bool,
     },
     CategoryApp {
+        app_key: String,
         label: String,
         icon_name: String,
         argv: Vec<String>,
@@ -615,6 +618,9 @@ pub struct StartMenuState {
     pub left_scroll_offset: usize,
     pub shutdown_popup_open: bool,
     pub apps_scanned: bool,
+    /// Fingerprint of XDG `.desktop` directories/files from the last automatic scan.
+    /// `None` when `apps_scanned` was set manually (e.g. unit tests injecting mock apps).
+    pub desktop_dirs_fingerprint: Option<u64>,
     pub mfu_loaded: bool,
     pub mfu_counts: BTreeMap<String, u64>,
     pub desktop_apps: Vec<DesktopAppEntry>,
@@ -657,6 +663,7 @@ impl StartMenuState {
             left_scroll_offset: 0,
             shutdown_popup_open: false,
             apps_scanned: false,
+            desktop_dirs_fingerprint: None,
             mfu_loaded: false,
             mfu_counts: BTreeMap::new(),
             desktop_apps: Vec::new(),
@@ -677,11 +684,32 @@ impl StartMenuState {
         }
     }
 
-    pub fn ensure_scanned(&mut self) {
+    /// Scan XDG `.desktop` directories on first open and automatically hot-refresh whenever
+    /// any directory or `.desktop` file is added, removed, or edited in place.
+    /// Preserves manually injected mock `desktop_apps` when `apps_scanned` was set directly
+    /// without a recorded directory fingerprint.
+    pub fn ensure_scanned_in(&mut self, dirs: &[PathBuf]) -> bool {
         if !self.apps_scanned {
-            self.desktop_apps = scan_system_desktop_apps();
+            let fp = compute_desktop_dirs_fingerprint(dirs);
+            self.desktop_apps = scan_desktop_apps_in(dirs);
+            self.desktop_dirs_fingerprint = Some(fp);
             self.apps_scanned = true;
+            return true;
         }
+        if let Some(prev_fp) = self.desktop_dirs_fingerprint {
+            let cur_fp = compute_desktop_dirs_fingerprint(dirs);
+            if cur_fp != prev_fp {
+                self.desktop_apps = scan_desktop_apps_in(dirs);
+                self.desktop_dirs_fingerprint = Some(cur_fp);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn ensure_scanned(&mut self) {
+        let dirs = default_desktop_app_dirs();
+        self.ensure_scanned_in(&dirs);
         if !self.mfu_loaded {
             self.mfu_counts = load_mfu_from_path(&mfu_storage_path());
             self.mfu_loaded = true;
@@ -1093,6 +1121,7 @@ impl StartMenuState {
                     || item.bin_name.to_ascii_lowercase().contains(&q)
                 {
                     program_rows.push(LeftListRow::SearchResult {
+                        app_key: Some(item.bin_name.to_string()),
                         label: lbl.to_string(),
                         subtitle: sub.to_string(),
                         icon_name: item.icon_name.to_string(),
@@ -1118,6 +1147,7 @@ impl StartMenuState {
                     });
                     if !dup {
                         program_rows.push(LeftListRow::SearchResult {
+                            app_key: Some(app.id.clone()),
                             label: loc.to_string(),
                             subtitle: if app.comment.is_empty() {
                                 app.id.clone()
@@ -1154,6 +1184,7 @@ impl StartMenuState {
                 .to_ascii_lowercase();
                 if hay.contains(&q) {
                     cp_rows.push(LeftListRow::SearchResult {
+                        app_key: Some("aero7-control-panel".to_string()),
                         label: label.to_string(),
                         subtitle: t(lang, "start.item.controlpanel").to_string(),
                         icon_name: page.icon_name.to_string(),
@@ -1176,6 +1207,7 @@ impl StartMenuState {
                 let full = path.to_string_lossy().into_owned();
                 if fname.to_ascii_lowercase().contains(&q) || full.to_ascii_lowercase().contains(&q) {
                     file_rows.push(LeftListRow::SearchResult {
+                        app_key: None,
                         label: if fname.is_empty() { full.clone() } else { fname },
                         subtitle: path
                             .parent()
@@ -1197,6 +1229,7 @@ impl StartMenuState {
                     .collect();
                 if !parts.is_empty() {
                     program_rows.push(LeftListRow::SearchResult {
+                        app_key: None,
                         label: format!("{}: {}", t(lang, "start.run_command"), self.search_query.trim()),
                         subtitle: parts[0].clone(),
                         icon_name: "system-run".to_string(),
@@ -1255,6 +1288,7 @@ impl StartMenuState {
                 if expanded {
                     for app in apps.iter().take(12) {
                         rows.push(LeftListRow::CategoryApp {
+                            app_key: app.id.clone(),
                             label: app.localized_name(lang).to_string(),
                             icon_name: if app.icon_name.is_empty() {
                                 app.id.clone()
@@ -1661,8 +1695,15 @@ impl StartMenuState {
                 self.close_menu();
                 Some(maybe_elevate_argv(argv, elevated))
             }
-            LeftListRow::SearchResult { argv, .. } | LeftListRow::CategoryApp { argv, .. } => {
-                if let Some(cmd0) = argv.first() {
+            LeftListRow::CategoryApp { app_key, argv, .. } => {
+                self.record_launch(&app_key);
+                self.close_menu();
+                Some(maybe_elevate_argv(argv, elevated))
+            }
+            LeftListRow::SearchResult { app_key, argv, .. } => {
+                if let Some(key) = app_key {
+                    self.record_launch(&key);
+                } else if let Some(cmd0) = argv.first() {
                     let key = Path::new(cmd0)
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -2563,7 +2604,7 @@ impl StartMenuRenderer {
         };
         let eff_jl = hov_jl.or(kbd_jl);
         let sig = format!(
-            "{:?}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}",
+            "{:?}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{}|{}|{:?}|{:.2}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}",
             hovered_row,
             eff_place,
             eff_shutdown,
@@ -2588,7 +2629,9 @@ impl StartMenuRenderer {
             menu.jumplist_tasks.len(),
             menu.mfu_counts.values().sum::<u64>(),
             menu.avatar_cache.is_some() as u8,
-            cleartype_dpi()
+            cleartype_dpi(),
+            menu.desktop_dirs_fingerprint,
+            menu.desktop_apps.len()
         );
         if sig == self.last_sig && self.menu_buf.is_some() {
             return self.menu_buf.as_ref();
@@ -3434,22 +3477,80 @@ impl StartMenuRenderer {
     }
 }
 
-/// Scan standard XDG application directories (`/usr/share/applications` + `~/.local/share/applications`).
-pub fn scan_system_desktop_apps() -> Vec<DesktopAppEntry> {
-    let dirs = [
+/// Standard XDG application directories in strict user-override-first priority order.
+pub fn default_desktop_app_dirs() -> Vec<PathBuf> {
+    vec![
         user_home_dir().join(".local/share/applications"),
         PathBuf::from("/usr/local/share/applications"),
         PathBuf::from("/usr/share/applications"),
-    ];
+    ]
+}
+
+/// Lightweight deterministic metadata fingerprint across XDG `.desktop` directories and files.
+/// Detects newly added overrides, deletions, symlink retargets, and in-place `.desktop` edits
+/// without reading file contents when nothing has changed.
+pub fn compute_desktop_dirs_fingerprint(dirs: &[PathBuf]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for dir in dirs {
+        dir.hash(&mut hasher);
+        let Ok(dir_meta) = fs::metadata(dir) else {
+            false.hash(&mut hasher);
+            continue;
+        };
+        true.hash(&mut hasher);
+        if let Ok(mod_time) = dir_meta.modified() {
+            if let Ok(dur) = mod_time.duration_since(UNIX_EPOCH) {
+                dur.as_secs().hash(&mut hasher);
+                dur.subsec_nanos().hash(&mut hasher);
+            }
+        }
+        let Ok(rd) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut entries: Vec<(std::ffi::OsString, PathBuf)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if p.extension().and_then(|ext| ext.to_str()) == Some("desktop") {
+                    Some((e.file_name(), p))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (fname, path) in entries {
+            fname.hash(&mut hasher);
+            if let Ok(meta) = fs::metadata(&path) {
+                true.hash(&mut hasher);
+                meta.len().hash(&mut hasher);
+                if let Ok(mod_time) = meta.modified() {
+                    if let Ok(dur) = mod_time.duration_since(UNIX_EPOCH) {
+                        dur.as_secs().hash(&mut hasher);
+                        dur.subsec_nanos().hash(&mut hasher);
+                    }
+                }
+            } else {
+                false.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+/// Scan `.desktop` application entries across `dirs` in priority order (first matching `id` wins).
+pub fn scan_desktop_apps_in(dirs: &[PathBuf]) -> Vec<DesktopAppEntry> {
     let mut apps = Vec::new();
     let mut seen_ids = Vec::new();
-    for dir in &dirs {
+    for dir in dirs {
         let Ok(rd) = fs::read_dir(dir) else { continue };
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
-                continue;
-            }
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("desktop"))
+            .collect();
+        paths.sort();
+        for path in paths {
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
@@ -4079,5 +4180,109 @@ Keywords=browser;internet;
                 "power popup row {idx} misaligned"
             );
         }
+    }
+
+    #[test]
+    fn test_start_menu_desktop_hot_refresh_override_and_in_place_edit() {
+        let base = std::env::temp_dir().join(format!(
+            "aero7_start_menu_hot_refresh_{}",
+            std::process::id()
+        ));
+        let user_apps = base.join("user_apps");
+        let sys_apps = base.join("sys_apps");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&user_apps).expect("create user_apps");
+        fs::create_dir_all(&sys_apps).expect("create sys_apps");
+
+        let sys_chrome = sys_apps.join("google-chrome.desktop");
+        fs::write(
+            &sys_chrome,
+            "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/usr/bin/google-chrome-stable %U\nCategories=Network;WebBrowser;\n",
+        )
+        .expect("write sys chrome desktop");
+
+        let dirs = vec![user_apps.clone(), sys_apps.clone()];
+        let mut sm = StartMenuState::new();
+
+        // 1. First scan picks up system google-chrome.desktop
+        assert!(sm.ensure_scanned_in(&dirs));
+        assert!(sm.apps_scanned);
+        assert!(sm.desktop_dirs_fingerprint.is_some());
+        let first = sm
+            .desktop_apps
+            .iter()
+            .find(|a| a.id == "google-chrome")
+            .expect("chrome entry");
+        assert_eq!(first.exec_argv, vec!["/usr/bin/google-chrome-stable"]);
+
+        // 2. Unchanged directories reuse cache without rescanning
+        assert!(!sm.ensure_scanned_in(&dirs));
+
+        // 3. Adding a user-level override triggers automatic hot refresh
+        let user_chrome = user_apps.join("google-chrome.desktop");
+        fs::write(
+            &user_chrome,
+            "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/root/.local/bin/google-chrome %U\nCategories=Network;WebBrowser;\n",
+        )
+        .expect("write user chrome override");
+        assert!(sm.ensure_scanned_in(&dirs));
+        let overridden = sm
+            .desktop_apps
+            .iter()
+            .find(|a| a.id == "google-chrome")
+            .expect("overridden chrome entry");
+        assert_eq!(overridden.exec_argv, vec!["/root/.local/bin/google-chrome"]);
+
+        // 4. Editing the existing override in-place (same filename) also invalidates fingerprint
+        fs::write(
+            &user_chrome,
+            "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/root/.local/bin/google-chrome --incognito %U\nCategories=Network;WebBrowser;\n",
+        )
+        .expect("edit user chrome override");
+        assert!(sm.ensure_scanned_in(&dirs));
+        let edited = sm
+            .desktop_apps
+            .iter()
+            .find(|a| a.id == "google-chrome")
+            .expect("edited chrome entry");
+        assert_eq!(
+            edited.exec_argv,
+            vec!["/root/.local/bin/google-chrome", "--incognito"]
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_start_menu_all_programs_mfu_uses_desktop_id() {
+        let mut sm = StartMenuState::new();
+        sm.apps_scanned = true;
+        sm.mfu_loaded = true;
+        sm.desktop_apps.push(
+            parse_desktop_entry(
+                "google-chrome",
+                "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/usr/bin/google-chrome-stable %U\nCategories=Network;WebBrowser;\n",
+            )
+            .expect("parse chrome desktop"),
+        );
+
+        // Expand Internet category in All Programs and launch Google Chrome
+        sm.all_programs_mode = true;
+        assert!(sm.activate_left_row(0, Lang::En).is_none());
+        let launched = sm
+            .activate_left_row(1, Lang::En)
+            .expect("launch google-chrome");
+        assert_eq!(launched, vec!["/usr/bin/google-chrome-stable"]);
+
+        // MFU key matches DesktopAppEntry.id ("google-chrome"), not binary basename ("google-chrome-stable")
+        assert_eq!(sm.mfu_counts.get("google-chrome").copied(), Some(1));
+        assert!(!sm.mfu_counts.contains_key("google-chrome-stable"));
+
+        // Default left pane now ranks Google Chrome in the dynamic MFU list
+        let rows = sm.build_left_rows(Lang::En);
+        assert!(rows.iter().any(|r| matches!(
+            r,
+            LeftListRow::MfuApp { app_key, .. } if app_key == "google-chrome"
+        )));
     }
 }
